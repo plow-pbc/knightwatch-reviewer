@@ -139,3 +139,10 @@ COMPLEXITY_OWNERS=()
 # so no PR can allowlist its own author.
 #   e.g. declare -A TRUSTED_AUTHORS=([your-org]="octocat")
 declare -A TRUSTED_AUTHORS=()
+
+# REVIEW_ON_REQUEST — tracked repos reviewed ONLY when someone comments
+# /<prefix>-review (whole PR) or /<prefix>-update-review (new commits): no
+# review on open, no re-review after the stability window. For a repo whose
+# owner wants the reviewer on call rather than polling. "owner/repo" slugs.
+#   e.g. REVIEW_ON_REQUEST=("other-org/just-this-repo")
+REVIEW_ON_REQUEST=()

@@ -223,6 +223,10 @@ It is a **standing vouch, and nothing more**: an allowlisted author's PRs are ad
 
 The list is operator-owned by construction: it lives in the reviewer's manifest, outside every repo it governs, so no PR can allowlist its own author.
 
+### Review on request
+
+A repo listed in `REVIEW_ON_REQUEST=("owner/repo" …)` in the same manifest is still tracked, but reviewed only when someone comments `/srosro-review` or `/srosro-update-review`: no review on open, none after the stability window.
+
 ### kid prior-art
 
 A DRY pre-pass: before the specialists run, `lib/review-one-pr.sh` runs [`kid`](https://github.com/srosro/knightwatch-kid) (`keepitdry`) against a semantic index of your canonical code and surfaces existing code similar to each new block, so the reviewer can flag duplication. It runs for every reviewed repo — `ORGS`-covered ones included — whose index exists at `$KWR_CLONE_ROOT/<name>`; a `KID_PATHS` entry overrides that path.
