@@ -1788,6 +1788,18 @@ for row in "${RT12_MATRIX[@]}"; do
     [ "$q12" -eq "$rwant" ] \
         || { echo "FAIL RT12 [$rlabel]: expected $rwant spec(s), got $q12"; cat "$LOG_FILE"; exit 1; }
 done
+# Removing the repo from REVIEW_ON_REQUEST moves neither updatedAt nor runs/,
+# so the skip's watermark must not outlive the setting (same premise as RT11).
+rm -f "$STATE_DIR/queue.json"; rm -rf "$STATE_DIR/seen-updated"
+clear_seeded_runs
+printf '[]\n' > "$MOCK_COMMENTS_FILE"
+MOCK_ON_REQUEST="cncorp/plow" MOCK_PR_UPDATED_AT="2026-08-10T06:00:00Z" MOCK_PR_AUTHOR="someuser" run_orchestrator
+[ -f "$STATE_DIR/seen-updated/cncorp_plow__1" ] \
+    || { echo "FAIL RT12 [setting removed]: the on-request skip left no watermark"; cat "$LOG_FILE"; exit 1; }
+MOCK_PR_UPDATED_AT="2026-08-10T06:00:00Z" MOCK_PR_AUTHOR="someuser" run_orchestrator
+q12=$(jq '.specs | length' "$STATE_DIR/queue.json" 2>/dev/null || echo 0); q12=${q12:-0}
+[ "$q12" -eq 1 ] \
+    || { echo "FAIL RT12 [setting removed]: got $q12 spec(s) — the on-request watermark outlived the setting"; cat "$LOG_FILE"; exit 1; }
 clear_seeded_runs
 seed_run "cncorp_plow" "1" "20260429T100000000Z" "abc123" "COMMENT" >/dev/null
 
