@@ -251,7 +251,7 @@ refresh_queue() {
         # this the override could never be seen — the comment carrying it would
         # never be read. The idle-skip above keeps it cheap: an unreviewable PR is
         # only re-read when its updatedAt moves, which is when a vouch arrives.
-        if [ -n "$KNOWN_SHA" ] || [ "$AUTHOR_ADMISSIBLE" != true ]; then
+        if [ -n "$KNOWN_SHA" ] || [ "$AUTHOR_ADMISSIBLE" != true ] || is_review_on_request "$REPO"; then
             # Cutoff timestamp sources from runs/ (meta.json.started_at)
             # — single source of truth since state.json was retired in
             # PR #38. started_at is stamped at run init (line ~165 of
@@ -358,6 +358,17 @@ refresh_queue() {
                     fi
                 fi
             fi
+        fi
+
+        # Watermarked like the nothing-to-dispatch skip below, so the next
+        # comment (which bumps updatedAt) is what re-evaluates this PR.
+        if [ "$FORCE_REVIEW" != true ] && is_review_on_request "$REPO"; then
+            log "$PR_ID: review-on-request repo — no /${BOT_CMD_PREFIX}-review trigger, not reviewing"
+            if [ -n "$PR_UPDATED_AT" ]; then
+                mkdir -p "$(dirname "$SEEN_UPDATED_FILE")"
+                printf '%s' "$PR_UPDATED_AT" > "$SEEN_UPDATED_FILE"
+            fi
+            continue
         fi
 
         # Re-fetch the live head before judging a trigger "nothing to diff".
