@@ -31,6 +31,11 @@ declare -A SOURCE_PATHS=()
 # makes `${TRUSTED_AUTHORS[$repo]:-}` an ARITHMETIC subscript, which dies under
 # `set -u` on a repo slug rather than defaulting to empty.
 declare -A TRUSTED_AUTHORS=()
+# REVIEW_ON_REQUEST — "owner/repo" slugs reviewed only when a comment asks
+# (/<prefix>-review or /<prefix>-update-review): no first review on open and
+# no re-review after the stability window. The repo stays tracked in REPOS or
+# ORGS; this narrows when review.sh dispatches, nothing else.
+declare -a REVIEW_ON_REQUEST=()
 # ORGS — GitHub orgs reviewed in FULL: every non-archived open PR in the org
 # is eligible, discovered via one batched `search(user:<org> …)` per owner per
 # tick (NOT a per-repo fan-out — see lib/pr-enumerate.sh). A newly-created repo
@@ -211,6 +216,11 @@ repo_clone_path() {
 # single owner of that convention. The loop materializes it for REPOS, which the
 # host timers iterate; the worker calls it for the repo under review, because an
 # ORGS-covered repo is never enumerated into REPOS in the container manifest.
+is_review_on_request() {
+    local r
+    for r in "${REVIEW_ON_REQUEST[@]}"; do [ "${r,,}" = "${1,,}" ] && return 0; done
+    return 1
+}
 kid_path_for() { printf '%s' "${KID_PATHS[$1]:-$(repo_clone_path "$1")}"; }
 for _full in "${REPOS[@]}"; do
     KID_PATHS[$_full]=$(kid_path_for "$_full")

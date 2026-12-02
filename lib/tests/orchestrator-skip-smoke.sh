@@ -87,6 +87,7 @@ declare -A KID_PATHS=()
 # reaches it. Empty (the default) means nobody is allowlisted, which is what
 # every pre-existing scenario expects.
 declare -A TRUSTED_AUTHORS=(["cncorp"]="${MOCK_ALLOWLISTED:-}")
+REVIEW_ON_REQUEST=(${MOCK_ON_REQUEST:-})
 CONF
 
 # Sandbox HOME and prepend its bin dir to PATH so the stubbed `gh`
@@ -1762,6 +1763,46 @@ for row in "${RT11_MATRIX[@]}"; do
 done
 clear_seeded_runs
 
+# --- RT12: a REVIEW_ON_REQUEST repo is reviewed only when a comment asks. A
+# trusted author's PR would otherwise get a first review on open and a
+# re-review after every push; on this repo both wait for /srosro-review or
+# /srosro-update-review. Rows share the arrange/act and differ in runs/ (none
+# = never reviewed; a seeded older head = a push since the last review) and
+# whether the thread carries a trigger.
+# Fields: label | seeded reviewed_sha ("" = none) | expected specs | comments JSON ("" = none)
+RT12_MATRIX=(
+  "never reviewed, no comment||0"
+  "pushed since last review, no comment|older_sha_999|0"
+  "never reviewed, /srosro-review||1|[{\"id\":9001,\"created_at\":\"2026-08-10T03:00:00Z\",\"user\":{\"login\":\"someuser\"},\"body\":\"/srosro-review\"}]"
+  "pushed since last review, /srosro-update-review|older_sha_999|1|[{\"id\":9002,\"created_at\":\"2026-08-10T03:00:00Z\",\"user\":{\"login\":\"someuser\"},\"body\":\"/srosro-update-review\"}]"
+)
+echo "  scenario RT12: REVIEW_ON_REQUEST reviews only on a trigger (${#RT12_MATRIX[@]} rows)..."
+for row in "${RT12_MATRIX[@]}"; do
+    IFS='|' read -r rlabel rsha rwant rcomments <<<"$row"
+    rm -f "$STATE_DIR/queue.json"; rm -rf "$STATE_DIR/seen-updated"
+    clear_seeded_runs
+    [ -n "$rsha" ] && seed_run "cncorp_plow" "1" "20260429T100000000Z" "$rsha" "COMMENT" >/dev/null
+    printf '%s\n' "${rcomments:-[]}" > "$MOCK_COMMENTS_FILE"
+    MOCK_ON_REQUEST="cncorp/plow" MOCK_PR_AUTHOR="someuser" run_orchestrator
+    q12=$(jq '.specs | length' "$STATE_DIR/queue.json" 2>/dev/null || echo 0); q12=${q12:-0}
+    [ "$q12" -eq "$rwant" ] \
+        || { echo "FAIL RT12 [$rlabel]: expected $rwant spec(s), got $q12"; cat "$LOG_FILE"; exit 1; }
+done
+# Removing the repo from REVIEW_ON_REQUEST moves neither updatedAt nor runs/,
+# so the skip's watermark must not outlive the setting (same premise as RT11).
+rm -f "$STATE_DIR/queue.json"; rm -rf "$STATE_DIR/seen-updated"
+clear_seeded_runs
+printf '[]\n' > "$MOCK_COMMENTS_FILE"
+MOCK_ON_REQUEST="cncorp/plow" MOCK_PR_UPDATED_AT="2026-08-10T06:00:00Z" MOCK_PR_AUTHOR="someuser" run_orchestrator
+[ -f "$STATE_DIR/seen-updated/cncorp_plow__1" ] \
+    || { echo "FAIL RT12 [setting removed]: the on-request skip left no watermark"; cat "$LOG_FILE"; exit 1; }
+MOCK_PR_UPDATED_AT="2026-08-10T06:00:00Z" MOCK_PR_AUTHOR="someuser" run_orchestrator
+q12=$(jq '.specs | length' "$STATE_DIR/queue.json" 2>/dev/null || echo 0); q12=${q12:-0}
+[ "$q12" -eq 1 ] \
+    || { echo "FAIL RT12 [setting removed]: got $q12 spec(s) — the on-request watermark outlived the setting"; cat "$LOG_FILE"; exit 1; }
+clear_seeded_runs
+seed_run "cncorp_plow" "1" "20260429T100000000Z" "abc123" "COMMENT" >/dev/null
+
 
 # NOTE: the HOST-PATH scenario that once occupied this slot was deleted here.
 # (It is unrelated to the RT6 above, which fences trigger-selector anchoring;
@@ -1772,4 +1813,4 @@ clear_seeded_runs
 # that scenario to describe. Deleted rather than left dormant: it can no longer
 # reach a branch that exists.
 
-echo "  PASS (27 scenarios: no-comments, bare-mention, /srosro-review, marker-self-filter, single-account, untrusted-trigger-comment, indeterminate-trigger-defer, warm-author-verdict-spares-the-probe, /srosro-update-review-same-sha, decline-posted-once-per-round, decline-re-arms-after-a-review, failed-decline-watermarked-no-retry-storm, stale-enumerated-head-dispatches, /srosro-approve-not-a-review, lock-contention-on-shared-state-dir, missing-worker-fail-loud, worker-timeout-enforced, page-2-trigger-pagination-fence, post-load-tmpdir-placement-fence, runs/-sourced-skip, runs/-sourced-dispatch, slash-cutoff-from-runs, no-state-json-residue, dispatcher-tick-at-passthrough, idle-skip-unchanged-updatedat, idle-skip-changed-updatedat-fetches, inflight-not-double-enumerated)"
+echo "  PASS (28 scenarios: review-on-request-trigger-only, no-comments, bare-mention, /srosro-review, marker-self-filter, single-account, untrusted-trigger-comment, indeterminate-trigger-defer, warm-author-verdict-spares-the-probe, /srosro-update-review-same-sha, decline-posted-once-per-round, decline-re-arms-after-a-review, failed-decline-watermarked-no-retry-storm, stale-enumerated-head-dispatches, /srosro-approve-not-a-review, lock-contention-on-shared-state-dir, missing-worker-fail-loud, worker-timeout-enforced, page-2-trigger-pagination-fence, post-load-tmpdir-placement-fence, runs/-sourced-skip, runs/-sourced-dispatch, slash-cutoff-from-runs, no-state-json-residue, dispatcher-tick-at-passthrough, idle-skip-unchanged-updatedat, idle-skip-changed-updatedat-fetches, inflight-not-double-enumerated)"

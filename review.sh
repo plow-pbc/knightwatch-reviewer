@@ -98,6 +98,14 @@ WORKER_TIMEOUT="${WORKER_TIMEOUT:-90m}"
 # process-group signal entirely — that residual is accepted, not fixed here.)
 WORKER_KILL_AFTER="${WORKER_KILL_AFTER:-30s}"
 
+# mark_seen — record the state refresh_queue just evaluated and found nothing
+# to dispatch, for its idle-skip gate. Reads the caller's per-PR locals.
+mark_seen() {
+    [ -n "$PR_UPDATED_AT" ] || return 0
+    mkdir -p "$(dirname "$SEEN_UPDATED_FILE")"
+    printf '%s' "$SEEN_KEY" > "$SEEN_UPDATED_FILE"
+}
+
 # refresh_queue — enumerate open PRs, run per-PR eligibility, and write
 # the eligible-PR specs to the shared queue. Called by the elected
 # enumerator container only. On enumerate failure, leaves the prior
@@ -118,7 +126,7 @@ refresh_queue() {
     local FORCE_REVIEW FORCE_WHOLE_PR TRIGGER_USER TRIGGER_BODY
     local REVIEWED_AT_ISO COMMENTS_JSON WHOLE_TRIGGER INCREMENTAL_TRIGGER
     local TRIGGER_JSON LAST_COMMIT_DATE LAST_COMMIT_TS AGE_SECS spec WAIT_SINCE
-    local PR_UPDATED_AT SEEN_UPDATED_FILE LAST_SEEN_UPDATED_AT
+    local PR_UPDATED_AT SEEN_UPDATED_FILE LAST_SEEN_UPDATED_AT SEEN_KEY
     local DECLINED_ALREADY DECLINE_ERR DECLINE_HEADER LIVE_SHA
     while IFS= read -r PR_JSON; do
         REPO=$(echo "$PR_JSON" | jq -r '.repository.nameWithOwner')
@@ -184,6 +192,10 @@ refresh_queue() {
         SEEN_UPDATED_FILE="$STATE_DIR/seen-updated/${REPO_SLUG_FOR_GATE}__${PR_NUM}"
         LAST_SEEN_UPDATED_AT=""
         [ -f "$SEEN_UPDATED_FILE" ] && LAST_SEEN_UPDATED_AT=$(cat "$SEEN_UPDATED_FILE")
+        # The REVIEW_ON_REQUEST setting is part of the evaluated state: flipping
+        # it moves neither updatedAt nor KNOWN_SHA, so it must miss the watermark.
+        SEEN_KEY="$PR_UPDATED_AT"
+        is_review_on_request "$REPO" && SEEN_KEY+=" on-request"
         # The watermark is written ONLY on paths that decided "nothing to
         # dispatch", so a watermark equal to the current updatedAt already means
         # "this exact state was fully evaluated and needed nothing" — which makes
@@ -207,7 +219,7 @@ refresh_queue() {
         # CURRENT head has never been read. Free to ask, so the idle tick stays
         # API-silent (RT2): it reads config already in memory. Self-limiting
         # too — the bypass ends when a review lands on this head.
-        if [ -n "$PR_UPDATED_AT" ] && [ "$PR_UPDATED_AT" = "$LAST_SEEN_UPDATED_AT" ] \
+        if [ -n "$PR_UPDATED_AT" ] && [ "$SEEN_KEY" = "$LAST_SEEN_UPDATED_AT" ] \
                 && { [ "$KNOWN_SHA" = "$PR_SHA" ] || ! is_allowlisted_author "$REPO" "$PR_AUTHOR"; }; then
             continue
         fi
@@ -251,7 +263,7 @@ refresh_queue() {
         # this the override could never be seen — the comment carrying it would
         # never be read. The idle-skip above keeps it cheap: an unreviewable PR is
         # only re-read when its updatedAt moves, which is when a vouch arrives.
-        if [ -n "$KNOWN_SHA" ] || [ "$AUTHOR_ADMISSIBLE" != true ]; then
+        if [ -n "$KNOWN_SHA" ] || [ "$AUTHOR_ADMISSIBLE" != true ] || is_review_on_request "$REPO"; then
             # Cutoff timestamp sources from runs/ (meta.json.started_at)
             # — single source of truth since state.json was retired in
             # PR #38. started_at is stamped at run init (line ~165 of
@@ -358,6 +370,14 @@ refresh_queue() {
                     fi
                 fi
             fi
+        fi
+
+        # Watermarked like the nothing-to-dispatch skip below, so the next
+        # comment (which bumps updatedAt) is what re-evaluates this PR.
+        if [ "$FORCE_REVIEW" != true ] && is_review_on_request "$REPO"; then
+            log "$PR_ID: review-on-request repo — no /${BOT_CMD_PREFIX}-review trigger, not reviewing"
+            mark_seen
+            continue
         fi
 
         # Re-fetch the live head before judging a trigger "nothing to diff".
@@ -483,10 +503,7 @@ This request stays open and fires automatically on your next push. To force a wh
             # gate (above) can avoid re-fetching comments while nothing changes.
             # Written only here, on the nothing-to-dispatch path — a dispatched
             # (or never-reviewed) head is never watermarked, so it re-evaluates.
-            if [ -n "$PR_UPDATED_AT" ]; then
-                mkdir -p "$(dirname "$SEEN_UPDATED_FILE")"
-                printf '%s' "$PR_UPDATED_AT" > "$SEEN_UPDATED_FILE"
-            fi
+            mark_seen
             continue
         fi
 
@@ -661,10 +678,7 @@ ${NOTICE_BODY}" >/dev/null 2>"$NOTICE_ERR" \
             # sibling decline POST (scenario 7d): a permanent failure would
             # otherwise re-POST every tick forever, feeding the rate limit this
             # branch exists to stop.
-            if [ -n "$PR_UPDATED_AT" ]; then
-                mkdir -p "$(dirname "$SEEN_UPDATED_FILE")"
-                printf '%s' "$PR_UPDATED_AT" > "$SEEN_UPDATED_FILE"
-            fi
+            mark_seen
             continue
         fi
 
