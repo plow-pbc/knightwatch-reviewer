@@ -433,6 +433,26 @@ class TestRepoHealth(unittest.TestCase):
         self.assertEqual(m["repos"][0]["unsearched"], unsearched)
         self.assertEqual([a for a in m["attention"] if a["panel"] == "o/r"], [])
 
+    def test_sibling_dropped_from_current_allowlist_clears_historical_gap(self):
+        with TemporaryDirectory() as root:
+            clone, rundir = Path(root, "r"), Path(root, "run")
+            subprocess.run(["git", "init", "-q", str(clone)], check=True)
+            subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", "git@github.com:o/r.git"], check=True)
+            (clone / ".knightwatch").mkdir()
+            (clone / ".knightwatch" / "siblings").write_text("# allowlist\no/b  # still a sibling\n")
+            subprocess.run(["git", "-C", str(clone), "add", ".knightwatch"], check=True)
+            subprocess.run(["git", "-C", str(clone), "-c", "user.name=T", "-c", "user.email=t@example.com",
+                            "commit", "-qm", "siblings"], check=True)
+            rundir.mkdir()
+            (rundir / "meta.json").write_text(json.dumps({"repo": "o/r", "pr_num": 1, "status": "completed", "finished_at": "z"}))
+            (rundir / "search-roots.md").write_text("o/b missing no-source-path\no/retired missing no-source-path\n")
+            runs = [status_collect.run_record(rundir, NOW - 60, Path(root))]
+
+            m = status_page.build(src([], repos=status_page.source_repos(runs, root)), {}, NOW)
+
+        self.assertEqual(len(m["repos"][0]["unsearched"]), 2)
+        self.assertEqual([a["text"] for a in m["attention"] if a["panel"] == "o/r"], ["1 sibling not searched"])
+
 
 class TestRender(unittest.TestCase):
     def test_snapshot_streams_current_source_readiness_helper(self):
