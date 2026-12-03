@@ -224,9 +224,13 @@ def _attention(m, resolved_sources):
     for r in m["repos"] or []:
         if r["red"]:
             out.append((r["repo"], "Prior-art index stale", _ssh("journalctl -u pr-reviewer-kid-refresh -n 100")))
-        # Historical run coverage stays visible in the repo row; attention follows today's config.
+        # Historical run coverage stays visible in the repo row; attention follows today's config:
+        # a sibling that now has a source, or that the repo's current allowlist dropped, is no gap.
+        # Without a deployed clone the allowlist is unknown (None), so every gap counts.
+        allowlist = r.get("allowlist")
         gaps = [u[0] for u in r.get("unsearched") or []
-                if u[1] == "missing" and u[0] not in resolved_sources]
+                if u[1] == "missing" and u[0] not in resolved_sources
+                and (allowlist is None or u[0] in allowlist)]
         if gaps:
             out.append((r["repo"], f"{len(gaps)} sibling{'s' * (len(gaps) > 1)} not searched",
                         _ssh(f"grep -n -A60 SOURCE_PATHS {shlex.quote(str(REPO_DIR / 'docker/secrets/manifest/repos.conf'))}")))
@@ -438,7 +442,10 @@ def source_repos(runs, clone_root):
                 marker = (kid / ".stale").read_text().partition("\n")[0]
             except FileNotFoundError:
                 marker = None
-            row.update(review_md=has("REVIEW.md"), siblings=has(".knightwatch/siblings"),
+            siblings = subprocess.run(["git", "-C", str(clone), "show", "HEAD:.knightwatch/siblings"],
+                                      capture_output=True, text=True)
+            row.update(review_md=has("REVIEW.md"), siblings=siblings.returncode == 0,
+                       allowlist=[w for line in siblings.stdout.splitlines() for w in line.partition("#")[0].split()],
                        kid="refreshing" if marker == "reason=refreshing" else "stale" if marker is not None
                        else "fresh" if (kid / ".indexed-sha").exists() else "none")
         rows.append(row)
