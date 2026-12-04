@@ -315,7 +315,30 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
         "api -X POST repos/acme/widgets/issues/7/comments -f body=<!-- knightwatch-cli:review -->\n## knightwatch: APPROVED\n\nReviewed commit {}.",
         fx.head
     )));
-    assert!(posted.contains("The change is ready.\n\nVERDICT: APPROVE\n\n---\n<sub>A local review by the knightwatch CLI"));
+    // The final review, then each other step's output, collapsed.
+    assert!(posted.contains(
+        "The change is ready.\n\nVERDICT: APPROVE\n\n<details><summary>intent</summary>\n\nInferred intent: Add b."
+    ));
+    assert!(posted.contains("<details><summary>shape</summary>\n\nNo probes.\n\n</details>"));
+    assert!(posted.ends_with(
+        "</details>\n\n---\n<sub>A local review by the knightwatch CLI, run with this account's gh login.</sub>\n --jq .html_url\n"
+    ));
+    assert!(
+        first["findings"]
+            .as_str()
+            .unwrap()
+            .ends_with("accepted/aggregator.md")
+    );
+    assert_eq!(checked["findings"], first["findings"]);
+    // The same head again is answered from the saved review: no kitchen.
+    let opens = |fx: &Fx| fx.calls().iter().filter(|c| *c == "open --detach").count();
+    fs::remove_file(fx.kh.join("posted")).unwrap();
+    assert_eq!(fx.answer(&["review", &url], "Adds b."), first);
+    assert_eq!(opens(&fx), 1);
+    assert_eq!(fs::read_to_string(fx.kh.join("posted")).unwrap(), posted);
+    let forced = fx.answer(&["review", &url, "--force"], "Adds b.");
+    assert_eq!((opens(&fx), &forced["verdict"]), (2, &first["verdict"]));
+    assert_ne!(forced["report"], first["report"]);
     // Later reviews edit that comment: the gh user's, with the marker.
     fs::write(
         fx.kh.join("comments"),
@@ -412,9 +435,16 @@ fn review_refuses_approval_when_pending_ci_fails_before_the_kitchen_finishes() {
     // Failing to post changes neither the verdict nor the exit code.
     fs::write(fx.kh.join("post-fails"), "").unwrap();
     let out = fx.command().args(["review", &url]).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    // Progress while the kitchen ran, then the failed post.
+    assert!(
+        lines[0].starts_with("knightwatch: ") && lines[0].contains(" steps done (0m0"),
+        "{stderr}"
+    );
     assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
-        "knightwatch: could not post to the PR: gh failed: HTTP 403: Resource not accessible\n"
+        lines.last().unwrap(),
+        &"knightwatch: could not post to the PR: gh failed: HTTP 403: Resource not accessible"
     );
     let verdict: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(1), "{verdict}");

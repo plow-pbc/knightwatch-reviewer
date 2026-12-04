@@ -5,6 +5,7 @@ use crate::guidance::Outcome;
 use crate::pr::Pr;
 use crate::review::Reason;
 use std::fmt::Write;
+use std::path::Path;
 
 const PAGE_START: &str = r#"<!doctype html>
 <html lang="en">
@@ -83,13 +84,20 @@ pub(crate) fn render(
     html
 }
 
-/// The PR comment: `render`'s inputs as Markdown, led by the CLI's marker.
+/// GitHub's limit on a comment's length, in characters.
+const COMMENT_LIMIT: usize = 65536;
+
+/// The PR comment: `render`'s inputs as Markdown, led by the CLI's marker,
+/// then each other step's accepted output, collapsed. Steps that don't fit
+/// GitHub's limit are left out, from the last, for a pointer to `report`.
 pub(crate) fn markdown(
     pr: &Pr,
     verdict: &str,
     reasons: &[Reason],
     guidance: Option<(&str, Option<Outcome>)>,
     review: Option<&str>,
+    steps: &[(String, String)],
+    report: &Path,
 ) -> String {
     let mut md = format!(
         "{}\n## knightwatch: {verdict}\n\nReviewed commit {}.\n",
@@ -109,7 +117,31 @@ pub(crate) fn markdown(
     if let Some(review) = review {
         md += &format!("\n\n---\n\n{}", review.trim());
     }
-    md + "\n\n---\n<sub>A local review by the knightwatch CLI, run with this account's gh login.</sub>\n"
+    let sections: Vec<String> = steps
+        .iter()
+        .map(|(step, text)| {
+            format!(
+                "\n\n<details><summary>{step}</summary>\n\n{}\n\n</details>",
+                text.trim()
+            )
+        })
+        .collect();
+    let footer = "\n\n---\n<sub>A local review by the knightwatch CLI, run with this account's gh login.</sub>\n";
+    let mut kept = sections.len();
+    loop {
+        let mut body = md.clone() + &sections[..kept].concat();
+        if kept < sections.len() {
+            body += &format!(
+                "\n\nThe other steps' output didn't fit here; the full report is local at {}.",
+                report.display()
+            );
+        }
+        body += footer;
+        if kept == 0 || body.chars().count() <= COMMENT_LIMIT {
+            return body;
+        }
+        kept -= 1;
+    }
 }
 
 fn list<'a>(html: &mut String, title: &str, items: impl Iterator<Item = &'a str>) {
@@ -128,4 +160,41 @@ fn escaped(text: &str) -> String {
     let mut html = String::new();
     comrak::html::escape(&mut html, text).unwrap();
     html
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pr::PrUrl;
+
+    #[test]
+    fn the_comment_drops_steps_from_the_end_to_fit_github() {
+        let pr = Pr {
+            url: PrUrl::parse("https://github.com/acme/widgets/pull/7").unwrap(),
+            title: String::new(),
+            body: String::new(),
+            author: String::new(),
+            head_sha: "abc".into(),
+            base_branch: String::new(),
+            visibility: String::new(),
+            linked_issues: vec![],
+        };
+        let comment = |size: usize| {
+            let steps: Vec<(String, String)> = ["shape", "tests", "copy"]
+                .iter()
+                .map(|s| (s.to_string(), "x".repeat(size)))
+                .collect();
+            let report = Path::new("/r/report.html");
+            markdown(&pr, "APPROVED", &[], None, Some("Ready."), &steps, report)
+        };
+        let small = comment(10);
+        assert_eq!(small.matches("<details><summary>").count(), 3);
+        assert!(!small.contains("full report"));
+        let big = comment(25_000);
+        assert!(big.chars().count() <= COMMENT_LIMIT);
+        assert!(
+            big.contains("<summary>tests</summary>") && !big.contains("<summary>copy</summary>")
+        );
+        assert!(big.contains("the full report is local at /r/report.html.\n\n---\n<sub>"));
+    }
 }

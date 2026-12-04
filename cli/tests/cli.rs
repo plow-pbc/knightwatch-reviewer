@@ -414,6 +414,7 @@ fn check_reports_saved_verdicts_for_the_exact_head_and_lists_history() {
         same_head,
         json!({
             "pr": URL, "head_sha": HEAD, "verdict": review["verdict"], "reasons": [],
+            "findings": review["findings"],
             "reviews": [{"sha": HEAD, "verdict": "APPROVED", "at": AT, "report": review["report"]}],
         })
     );
@@ -435,6 +436,9 @@ fn check_reports_saved_verdicts_for_the_exact_head_and_lists_history() {
     let (code, checked) = check(HEAD);
     assert_eq!(code, review_code);
     assert_eq!(checked["reasons"], later_review["reasons"]);
+    assert_eq!(checked["findings"], later_review["findings"]);
+    assert!(Path::new(checked["findings"].as_str().unwrap()).ends_with("accepted/aggregator.md"));
+    assert_eq!(next_head["findings"], Value::Null);
     assert_eq!(checked["reviews"][0]["report"], later_review["report"]);
     assert_eq!(checked["reviews"][1]["report"], review["report"]);
 }

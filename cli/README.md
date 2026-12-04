@@ -45,8 +45,8 @@ A full review runs roughly 15–20 AI agents and takes several minutes (about 5 
 
 `knightwatch --help` is the complete guide for people and AI agents: commands, how long a review takes and how to run one, the JSON output, every reason a commit isn't approved and what to do about it, and where results are kept.
 
-- **`knightwatch review <PR URL> [--guidance "TEXT"]`**
-  Runs a full review of the PR's latest commit, posts the result to the PR, and prints the verdict. `--guidance` is free text—for example:
+- **`knightwatch review <PR URL> [--guidance "TEXT"] [--force]`**
+  Runs a full review of the PR's latest commit, posts the result to the PR, and prints the verdict. While it runs, it prints a progress line on stderr as each step is done (`knightwatch: 6/18 steps done (2m10s)`). If that commit already has a complete review run with the same guidance, it answers from that review in seconds, without starting a kitchen, and posts it again; `--force` runs a new review anyway. `--guidance` is free text—for example:
   ```bash
   knightwatch review https://github.com/owner/repo/pull/42 \
     --guidance "run just test"
@@ -80,6 +80,7 @@ Illustrative `knightwatch check` output:
   "head_sha": "a1b2c3d4",
   "verdict": "APPROVED",
   "reasons": [],
+  "findings": "/Users/you/.knightwatch/repos/owner/repo/pr-42/a1b2c3d4/20261203T180500Z-1a2b/accepted/aggregator.md",
   "reviews": [
     {
       "sha": "a1b2c3d4",
@@ -115,7 +116,7 @@ All of these must hold on the PR's **latest commit**:
 
 ## What it doesn't do
 
-- **One PR comment, no approvals or labels.** Each `review` posts its verdict, reasons, the reviewed commit, any guidance result and the final editor's review as one comment on the PR, with your `gh` login; later reviews edit that comment in place. The comment includes the `--guidance` text, so don't put secrets in it. `check` and `merge` post nothing. If posting fails, the verdict stands: `comment` is `null` and stderr says why.
+- **One PR comment, no approvals or labels.** Each `review` posts its verdict, reasons, the reviewed commit, any guidance result and the final editor's review as one comment on the PR, followed by each other step's output in a collapsed section (the last ones are left out if the comment would pass GitHub's size limit), with your `gh` login; later reviews edit that comment in place. The comment includes the `--guidance` text, so don't put secrets in it. `check` and `merge` post nothing. If posting fails, the verdict stands: `comment` is `null` and stderr says why.
 - **Not the hosted bot.** It runs locally on demand, not as a polling service.
 - **No built-in sandbox.** It is meant for your own code on your own machine. Reviewers are instructed to stay read-only (like the hosted bot's), but if you need isolation, run it inside a container. The final review is posted to the PR, so review only PRs whose text you trust.
 

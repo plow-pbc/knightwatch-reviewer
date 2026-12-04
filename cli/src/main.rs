@@ -15,9 +15,11 @@ PR's latest pushed commit. Each review posts its result as one PR comment
 with your gh login, edited in place by later reviews.
 
 Commands (URL is https://github.com/OWNER/REPO/pull/N):
-  knightwatch review URL [--guidance \"TEXT\"]
+  knightwatch review URL [--guidance \"TEXT\"] [--force]
       Review the latest pushed commit (unpushed work is not seen), then
-      post the verdict and the final editor's review to the PR.
+      post the verdict, the final editor's review and each step's output
+      to the PR. A commit with a complete review run with the same
+      guidance is answered from it in seconds; --force reviews it again.
       Use --guidance to run code during review. Its text appears in the
       PR comment:
         knightwatch review https://github.com/acme/app/pull/7 \\
@@ -33,20 +35,22 @@ Running it as an agent:
   A review runs 15-20 agents in a private kitchen of its own (yours gets no
   tickets or reports) and takes several minutes, about 5 for a 100-line PR;
   it stops at 60 minutes. Run it in the background, or with a 10-minute tool
-  timeout. Each review spends model tokens: run check first, and don't
-  review a commit again once it has a complete review. One review at a time
-  per PR. Never run merge without the human's explicit OK for that PR;
-  APPROVED is not permission to merge.
+  timeout. While it runs, stderr gets a line as each step is done. Each
+  review spends model tokens: don't --force a commit that has a complete
+  review. One review at a time per PR. Never run merge without the human's
+  explicit OK for that PR; APPROVED is not permission to merge.
 
 Output: one JSON object on stdout.
   review  pr, head_sha, verdict, reasons, pending (leftovers on an
-          approval), report (the HTML report's path), comment (the PR
-          comment's URL; null, with a stderr line, if posting failed)
-  check   pr, head_sha, verdict, reasons, reviews (newest first: sha,
-          verdict, at, report)
+          approval), report (the HTML report's path), findings (the final
+          editor's review, accepted/aggregator.md, or null), comment (the
+          PR comment's URL; null, with a stderr line, if posting failed)
+  check   pr, head_sha, verdict, reasons, findings, reviews (newest
+          first: sha, verdict, at, report)
   merge   check's fields, plus merged
   Exit 0: approved (merge: merged). Exit 1: not approved (merge: nothing
-  merged). Exit 2: anything else, with one \"knightwatch: ...\" stderr line.
+  merged). Exit 2: anything else, with a last \"knightwatch: ...\" stderr
+  line saying why.
 
 Reasons, each {\"code\", \"message\"}, and what to do:
   needs_changes      The final editor requested changes. Read its review,
@@ -95,8 +99,11 @@ fn run(args: &[String]) -> Result<i32, String> {
             println!("knightwatch {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
-        ["review", url] => review(url, None),
-        ["review", url, "--guidance", text] => review(url, Some(text)),
+        ["review", url] => review(url, None, false),
+        ["review", url, "--force"] => review(url, None, true),
+        ["review", url, "--guidance", text] => review(url, Some(text), false),
+        ["review", url, "--guidance", text, "--force"]
+        | ["review", url, "--force", "--guidance", text] => review(url, Some(text), true),
         ["check", url] => Ok(print_result(&storage::check(&PrUrl::parse(url)?)?)),
         ["merge", url] => merge(url, &[]),
         ["merge", url, "--", ref options @ ..] => merge(url, options),
@@ -121,27 +128,41 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
 }
 
-fn review(url: &str, guidance: Option<&str>) -> Result<i32, String> {
+fn review(url: &str, guidance: Option<&str>, force: bool) -> Result<i32, String> {
     let pr = pr::look_up(&PrUrl::parse(url)?)?;
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
     let stop = stop_on_signal()?;
-    let kitchen = Kitchen::from_env(&home);
-    let finished = review::run(
-        &pr,
-        &home,
-        &pr.url.git_url(),
-        &pr::gh,
-        &kitchen,
-        review::Options {
-            guidance,
-            deadline: review::DEADLINE,
-        },
-        &stop,
-    )?;
-    let mut result = review::finalize(&pr, &finished.folder, &finished.at, &finished.final_ci)?;
+    // A complete review of this head with this guidance is answered again.
+    let saved = match force {
+        true => None,
+        false => storage::History::load(&home, &pr.url)?
+            .reusable(&pr.head_sha, guidance)
+            .map(|(answer, folder)| (answer, folder.to_path_buf())),
+    };
+    let (mut result, folder) = match saved {
+        Some(saved) => saved,
+        None => {
+            let finished = review::run(
+                &pr,
+                &home,
+                &pr.url.git_url(),
+                &pr::gh,
+                &Kitchen::from_env(&home),
+                review::Options {
+                    guidance,
+                    deadline: review::DEADLINE,
+                },
+                &stop,
+            )?;
+            let f = &finished;
+            (
+                review::finalize(&pr, &f.folder, &f.at, &f.final_ci)?,
+                f.folder.clone(),
+            )
+        }
+    };
     let _watch = Watch::new(&stop, None);
-    let body =
-        std::fs::read_to_string(finished.folder.join("comment.md")).map_err(|e| e.to_string());
+    let body = std::fs::read_to_string(folder.join("comment.md")).map_err(|e| e.to_string());
     result["comment"] = match body.and_then(|body| github::post_review(&pr::gh, &pr.url, &body)) {
         Ok(url) => url.into(),
         Err(e) => {
