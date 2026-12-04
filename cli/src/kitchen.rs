@@ -1,0 +1,143 @@
+//! The review's own kitchen (§3.2), driven through the `kitchen` CLI.
+//!
+//! It is opened in the review folder, which is in no git repository, so
+//! kitchen names its wiki after that folder instead of the reviewed repo's
+//! `origin`: the review kitchen never sees the repo's wiki.
+
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub const MIN_RELEASE: u32 = 15;
+
+pub struct Kitchen {
+    pub program: PathBuf,
+    /// `$KITCHEN_HOME`, else `~/.kitchen`: where kitchen keeps locks and wikis.
+    pub root: PathBuf,
+}
+
+impl Kitchen {
+    pub fn from_env(home: &Path) -> Kitchen {
+        Kitchen {
+            program: "kitchen".into(),
+            root: std::env::var_os("KITCHEN_HOME")
+                .map_or_else(|| home.join(".kitchen"), PathBuf::from),
+        }
+    }
+
+    /// stdout of `kitchen <args>` run in `dir`. The caller's own kitchen
+    /// variables are dropped, so a review started inside a kitchen opens,
+    /// tickets and closes a kitchen of its own, never the caller's.
+    fn run(&self, dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
+        let mut cmd = Command::new(&self.program);
+        cmd.args(args).stdin(Stdio::null());
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("KITCHEN_") && key != "KITCHEN_HOME" {
+                cmd.env_remove(key);
+            }
+        }
+        if let Some(dir) = dir {
+            cmd.current_dir(dir);
+        }
+        let out = cmd.output().map_err(|e| {
+            format!("couldn't run kitchen: {e}; install kitchen release {MIN_RELEASE} or newer")
+        })?;
+        if !out.status.success() {
+            let text = String::from_utf8_lossy(if out.stderr.is_empty() {
+                &out.stdout
+            } else {
+                &out.stderr
+            });
+            return Err(format!(
+                "kitchen {} failed: {}",
+                args.join(" "),
+                text.trim()
+            ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// `kitchen --version` prints `kitchen 0.1.0 (15)`; the release is in
+    /// the parentheses.
+    pub fn check_version(&self) -> Result<(), String> {
+        let out = self.run(None, &["--version"])?;
+        let release = out
+            .rsplit_once('(')
+            .and_then(|(_, r)| r.split(')').next()?.trim().parse::<u32>().ok());
+        match release {
+            Some(r) if r >= MIN_RELEASE => Ok(()),
+            _ => Err(format!(
+                "knightwatch needs kitchen release {MIN_RELEASE} or newer, found {:?}; run kitchen update",
+                out.trim()
+            )),
+        }
+    }
+
+    /// Opens a detached kitchen in `folder` and finds its ID.
+    pub fn open(&self, folder: &Path) -> Result<Session<'_>, String> {
+        let opened = self.run(Some(folder), &["open", "--detach"]);
+        // A failed open can still leave a kitchen running in the folder;
+        // finding it lets the session close it.
+        let session = self.id_of(folder).map(|id| Session {
+            kitchen: self,
+            id,
+            wiki: opened.as_ref().ok().and_then(|out| {
+                let v: Value = serde_json::from_str(out).ok()?;
+                v["wiki_created"].as_str().map(PathBuf::from)
+            }),
+        });
+        opened.and(session)
+    }
+
+    /// `kitchen open` prints a tmux socket, not the ID: `kitchen ls` has it,
+    /// by folder.
+    fn id_of(&self, folder: &Path) -> Result<String, String> {
+        let folder = folder.canonicalize().map_err(|e| e.to_string())?;
+        let ls: Value = serde_json::from_str(&self.run(None, &["ls"])?)
+            .map_err(|e| format!("kitchen ls printed something unexpected: {e}"))?;
+        ls["kitchens"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|k| k["cwd"].as_str().map(Path::new) == Some(folder.as_path()))
+            .and_then(|k| k["id"].as_str())
+            .map(String::from)
+            .ok_or_else(|| format!("kitchen ls has no kitchen for {}", folder.display()))
+    }
+}
+
+/// An open review kitchen. Dropping it closes the kitchen and removes what
+/// kitchen leaves behind: its lock file and the review's own wiki.
+pub struct Session<'a> {
+    kitchen: &'a Kitchen,
+    pub id: String,
+    /// The wiki `kitchen open` created for this review.
+    wiki: Option<PathBuf>,
+}
+
+impl Session<'_> {
+    pub fn ticket_sous(&self, text: &str) -> Result<(), String> {
+        self.kitchen
+            .run(None, &["ticket", "sous", text, "--kitchen-id", &self.id])
+            .map(drop)
+    }
+}
+
+impl Drop for Session<'_> {
+    fn drop(&mut self) {
+        let _ = self.kitchen.run(None, &["close", "--kitchen-id", &self.id]);
+        let lock = self
+            .kitchen
+            .root
+            .join("locks")
+            .join(format!("{}.lock", self.id));
+        let _ = fs::remove_file(lock);
+        let _ = match &self.wiki {
+            Some(wiki) => fs::remove_dir_all(wiki),
+            // A failed open printed no wiki; kitchen names a plain folder's
+            // wiki like its ID, and an empty one is all it can have.
+            None => fs::remove_dir(self.kitchen.root.join("wiki").join(&self.id)),
+        };
+    }
+}
