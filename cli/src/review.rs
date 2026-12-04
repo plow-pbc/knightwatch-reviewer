@@ -10,7 +10,8 @@ use crate::prompts::{self, Facts};
 use crate::stage::{self, Staged};
 use crate::storage::{History, pr_dir, read_optional};
 use crate::worktree::Worktree;
-use crate::{complexity, rounds};
+use crate::{complexity, report, rounds};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
@@ -149,6 +150,21 @@ pub fn run(
     })
 }
 
+#[derive(Serialize)]
+pub(crate) struct Reason {
+    code: &'static str,
+    pub(crate) message: String,
+}
+
+impl Reason {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
 /// Publish the verdict last so readers only see complete records.
 pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, String> {
     let folder = folder
@@ -168,9 +184,10 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
         .and_then(|text| formats::parse_aggregator(text).ok())
     {
         Some(AggregatorVerdict::Approve { pending: items }) => pending = items,
-        Some(AggregatorVerdict::Comment) => reasons.push(json!({
-            "code": "needs_changes", "message": "The final editor requested changes."
-        })),
+        Some(AggregatorVerdict::Comment) => reasons.push(Reason::new(
+            "needs_changes",
+            "The final editor requested changes.",
+        )),
         None => missing.push("aggregator".to_string()),
     }
     if plan.frozen_intent.is_none() && accepted("intent")?.is_none() {
@@ -189,19 +206,21 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
         }
     }
     match ci {
-        Ci::Read(_) if !ci.failed().is_empty() => reasons.push(json!({
-            "code": "ci_failed", "message": "CI failed on the reviewed commit."
-        })),
-        Ci::Unreadable(error) => reasons.push(json!({
-            "code": "review_incomplete", "message": format!("CI could not be read: {error}")
-        })),
+        Ci::Read(_) if !ci.failed().is_empty() => reasons.push(Reason::new(
+            "ci_failed",
+            "CI failed on the reviewed commit.",
+        )),
+        Ci::Unreadable(error) => reasons.push(Reason::new(
+            "review_incomplete",
+            format!("CI could not be read: {error}"),
+        )),
         Ci::Read(_) => {}
     }
     if !missing.is_empty() {
-        reasons.push(json!({
-            "code": "review_incomplete",
-            "message": format!("Missing accepted output for {}.", missing.join(", "))
-        }));
+        reasons.push(Reason::new(
+            "review_incomplete",
+            format!("Missing accepted output for {}.", missing.join(", ")),
+        ));
     }
 
     let verdict = if reasons.is_empty() {
@@ -210,8 +229,8 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
         "NOT APPROVED"
     };
     let report = folder.join("report.html");
-    fs::write(&report, format!("<h1>{verdict}</h1>\n"))
-        .map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
+    let html = report::render(pr, verdict, &reasons, &pending, aggregator.as_deref());
+    fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
     let result = json!({
         "pr": pr.url.url(), "head_sha": pr.head_sha, "verdict": verdict,
         "reasons": reasons, "pending": pending, "report": report
