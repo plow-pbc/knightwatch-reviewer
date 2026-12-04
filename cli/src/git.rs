@@ -1,17 +1,19 @@
 //! git, run as the user runs it.
 
+use crate::child;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 fn output(dir: &Path, args: &[&str]) -> Result<Output, String> {
-    Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        // A fetch that needs a password fails instead of waiting for one.
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("couldn't run git in {}: {e}", dir.display()))
+    child::output(
+        Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            // A fetch that needs a password fails instead of waiting for one.
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null()),
+    )?
+    .map_err(|e| format!("couldn't run git in {}: {e}", dir.display()))
 }
 
 /// stdout of a git command that must succeed.

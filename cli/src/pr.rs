@@ -138,12 +138,13 @@ fn json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
 /// Runs `gh` and returns its stdout. A failure is one of three messages:
 /// not signed in, no such PR, or anything else with gh's own text.
 pub fn gh(args: &[&str]) -> Result<String, String> {
-    let out = Command::new("gh")
-        .args(args)
-        .env("GH_PROMPT_DISABLED", "1")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("couldn't run gh, the GitHub CLI: {e}"))?;
+    let out = crate::child::output(
+        Command::new("gh")
+            .args(args)
+            .env("GH_PROMPT_DISABLED", "1")
+            .stdin(Stdio::null()),
+    )?
+    .map_err(|e| format!("couldn't run gh, the GitHub CLI: {e}"))?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
