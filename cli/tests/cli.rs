@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const URL: &str = "https://github.com/acme/widgets/pull/7";
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -51,12 +52,33 @@ case "{mode}" in
   down) echo "error connecting to api.github.com" >&2; exit 1 ;;
 esac
 case "$1 $2" in
-  "pr view") printf '{{"title":"Add widget totals","body":"Totals.","author":{{"login":"octo"}},"headRefOid":"%s","baseRefName":"main"}}\n' "${{FAKE_GH_HEAD:-{HEAD}}}" ;;
+  "pr view")
+    if [ "$5" = state ]; then
+      [ -f "{merge_args}" ] || {{ echo 'looked up merge state before attempting merge' >&2; exit 1; }}
+      case "{mode}" in
+        queued) echo '{{"state":"OPEN"}}' ;;
+        *) echo '{{"state":"MERGED"}}' ;;
+      esac
+    else
+      printf '{{"title":"Add widget totals","body":"Totals.","author":{{"login":"octo"}},"headRefOid":"%s","baseRefName":"main"}}\n' "${{FAKE_GH_HEAD:-{HEAD}}}"
+    fi ;;
   "repo view") echo '{{"visibility":"PUBLIC"}}' ;;
+  "pr merge")
+    printf '<%s>\n' "$@" > "{merge_args}"
+    if git rev-parse --git-dir >/dev/null 2>&1; then
+      echo 'merge ran inside a git repository' >&2; exit 1
+    fi
+    case "{mode}" in
+      refused) echo 'the head commit did not match' >&2; exit 1 ;;
+      queued) echo 'Added pull request to merge queue' >&2 ;;
+      stalled) printf '%s\n' "$$" > "{merge_pid}"; exec sleep 30 ;;
+    esac ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
 esac
 "#,
         log = dir.join("calls").display(),
+        merge_args = dir.join("merge-args").display(),
+        merge_pid = dir.join("merge-pid").display(),
     );
     let gh = dir.join("gh");
     fs::write(&gh, script).unwrap();
@@ -76,20 +98,23 @@ fn run_with(bin: &Path, mode: &str, args: &[&str]) -> (Run, tempfile::TempDir) {
 }
 
 fn invoke(bin: &Path, dir: &Path, head: &str, args: &[&str]) -> Run {
-    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
-    let out = Command::new(bin)
-        .args(args)
-        .env("PATH", path)
-        .env("HOME", dir)
-        .env("FAKE_GH_HEAD", head)
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    let out = command(bin, dir, head, args).output().unwrap();
     Run {
         code: out.status.code().unwrap(),
         stdout: String::from_utf8(out.stdout).unwrap(),
         stderr: String::from_utf8(out.stderr).unwrap(),
     }
+}
+
+fn command(bin: &Path, dir: &Path, head: &str, args: &[&str]) -> Command {
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+    let mut cmd = Command::new(bin);
+    cmd.args(args)
+        .env("PATH", path)
+        .env("HOME", dir)
+        .env("FAKE_GH_HEAD", head)
+        .current_dir(dir);
+    cmd
 }
 
 fn bin() -> PathBuf {
@@ -164,19 +189,200 @@ fn the_three_gh_failures_say_which_it_was() {
 }
 
 #[test]
-fn guidance_and_merge_are_not_built_yet() {
-    for (args, name) in [
-        (
-            vec!["review", URL, "--guidance", "run just test"],
-            "review --guidance",
-        ),
-        (vec!["merge", URL, "--", "--squash"], "merge"),
-    ] {
-        assert_eq!(
-            fails(&run("ok", &args)),
-            format!("knightwatch: {name} isn't built yet")
-        );
+fn guidance_is_not_built_yet() {
+    let result = run("ok", &["review", URL, "--guidance", "run just test"]);
+    assert_eq!(
+        fails(&result),
+        "knightwatch: review --guidance isn't built yet"
+    );
+}
+
+fn merge_fixture(mode: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fake_gh(dir.path(), mode);
+    let pr = pr();
+    let folder = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
+    assert_eq!(
+        finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap()["verdict"],
+        "APPROVED"
+    );
+    dir
+}
+
+#[test]
+fn merge_skips_gh_merge_when_the_latest_head_has_no_approval() {
+    let dir = merge_fixture("ok");
+    let pr = pr();
+    let rejected = finished_review(dir.path(), &pr, "20261204T093500Z-bbbb", None);
+    finalize(&pr, &rejected, AT, &failed_ci()).unwrap();
+    for (head, reason) in [(NEXT, "no_review"), (HEAD, "ci_failed")] {
+        let run = invoke(&bin(), dir.path(), head, &["merge", URL, "--", "--squash"]);
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert!(run.stderr.is_empty());
+        let value: Value = serde_json::from_str(&run.stdout).unwrap();
+        assert_eq!(value["verdict"], "NOT APPROVED");
+        assert_eq!(value["merged"], false);
+        assert_eq!(value["reasons"][0]["code"], reason);
+        println!("merge exit {} {}", run.code, run.stdout.trim_end());
     }
+    assert!(!dir.path().join("merge-args").exists());
+    let calls = fs::read_to_string(dir.path().join("calls")).unwrap();
+    assert_eq!(
+        calls,
+        format!("pr view {URL} --json headRefOid\n").repeat(2)
+    );
+}
+
+#[test]
+fn merge_pins_the_current_approved_head_and_forwards_options_outside_git() {
+    let dir = merge_fixture("ok");
+    assert!(
+        Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(dir.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let run = invoke(
+        &bin(),
+        dir.path(),
+        HEAD,
+        &[
+            "merge",
+            URL,
+            "--",
+            "--squash",
+            "--subject",
+            "Fix  this PR",
+            "--body=Body with spaces",
+            "--delete-branch",
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.stderr.is_empty());
+    let value: Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(value["merged"], true);
+    assert_eq!(value["head_sha"], HEAD);
+    assert_eq!(value["verdict"], "APPROVED");
+    assert_eq!(value["reviews"][0]["sha"], HEAD);
+    let merge_args = fs::read_to_string(dir.path().join("merge-args")).unwrap();
+    assert_eq!(
+        merge_args,
+        format!(
+            "<pr>\n<merge>\n<{URL}>\n<--match-head-commit>\n<{HEAD}>\n<--squash>\n<--subject>\n<Fix  this PR>\n<--body=Body with spaces>\n<--delete-branch>\n"
+        )
+    );
+    let calls = fs::read_to_string(dir.path().join("calls")).unwrap();
+    assert!(calls.ends_with(&format!("pr view {URL} --json state\n")));
+    println!(
+        "merge exit {} {}\nfake gh argv:\n{merge_args}",
+        run.code,
+        run.stdout.trim_end()
+    );
+}
+
+#[test]
+fn merge_reports_gh_refusal_or_unmerged_state_as_an_error() {
+    for (mode, message) in [
+        ("refused", "the head commit did not match"),
+        ("queued", "Added pull request to merge queue"),
+    ] {
+        let dir = merge_fixture(mode);
+        let run = invoke(&bin(), dir.path(), HEAD, &["merge", URL, "--", "--squash"]);
+        assert!(fails(&run).contains(message), "{}", run.stderr);
+        assert!(dir.path().join("merge-args").exists());
+        let calls = fs::read_to_string(dir.path().join("calls")).unwrap();
+        assert_eq!(
+            calls.ends_with(&format!("pr view {URL} --json state\n")),
+            mode == "queued"
+        );
+        println!("merge exit {} {}", run.code, run.stderr.trim_end());
+    }
+}
+
+#[test]
+fn merge_cannot_override_the_approved_head_pin() {
+    let dir = merge_fixture("ok");
+    let joined = format!("--match-head-commit={NEXT}");
+    for options in [vec!["--match-head-commit", NEXT], vec![&joined]] {
+        let mut args = vec!["merge", URL, "--", "--squash"];
+        args.extend(options);
+        let run = invoke(&bin(), dir.path(), HEAD, &args);
+        assert!(fails(&run).contains("--match-head-commit"));
+    }
+    assert!(!dir.path().join("merge-args").exists());
+}
+
+#[test]
+fn merge_rejects_auto_merge_without_calling_gh_merge() {
+    let dir = merge_fixture("ok");
+    for option in ["--auto", "--auto=true", "--auto=false"] {
+        let run = invoke(&bin(), dir.path(), HEAD, &["merge", URL, "--", option]);
+        assert!(
+            !dir.path().join("merge-args").exists(),
+            "gh pr merge was called with {option}"
+        );
+        assert!(fails(&run).contains("--auto"));
+    }
+}
+
+#[test]
+fn ctrl_c_stops_a_stalled_gh_merge() {
+    let dir = merge_fixture("stalled");
+    let mut cli = command(&bin(), dir.path(), HEAD, &["merge", URL, "--", "--squash"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    let gh_pid = loop {
+        if let Ok(text) = fs::read_to_string(dir.path().join("merge-pid"))
+            && let Ok(pid) = text.trim().parse::<u32>()
+        {
+            break pid;
+        }
+        if Instant::now() >= until || cli.try_wait().unwrap().is_some() {
+            let _ = cli.kill();
+            let out = cli.wait_with_output().unwrap();
+            panic!(
+                "fake gh never reached merge: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let signal = |name: &str, pid: u32| {
+        Command::new("kill")
+            .args([name, &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    let interrupted = signal("-INT", cli.id());
+    let until = Instant::now() + Duration::from_secs(5);
+    while cli.try_wait().unwrap().is_none() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let gh_stopped = !signal("-0", gh_pid);
+    if !gh_stopped {
+        signal("-KILL", gh_pid);
+    }
+    let _ = cli.kill();
+    let out = cli.wait_with_output().unwrap();
+    assert!(interrupted && gh_stopped, "Ctrl-C left fake gh running");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "knightwatch: interrupted\n"
+    );
+    assert!(
+        !fs::read_to_string(dir.path().join("calls"))
+            .unwrap()
+            .contains("--json state")
+    );
 }
 
 #[test]
