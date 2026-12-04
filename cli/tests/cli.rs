@@ -7,6 +7,7 @@ use knightwatch::github::{Check, CheckState, Ci};
 use knightwatch::pr::{Pr, PrUrl};
 use knightwatch::prompts::{Facts, assemble};
 use knightwatch::review::finalize;
+use knightwatch::storage::History;
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -239,6 +240,34 @@ fn check_reports_saved_verdicts_for_the_exact_head_and_lists_history() {
 }
 
 #[test]
+fn incomplete_review_is_listed_but_cannot_be_an_incremental_baseline() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_gh(dir.path(), "ok");
+    let mut pr = pr();
+    let first = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
+    finalize(&pr, &first, AT, &Ci::Read(vec![])).unwrap();
+    pr.head_sha = NEXT.into();
+    let next = finished_review(dir.path(), &pr, "20261204T093500Z-bbbb", None);
+    fs::remove_file(next.join("accepted/critic-shape.md")).unwrap();
+    let incomplete = finalize(&pr, &next, "2026-12-04T09:35:00Z", &Ci::Read(vec![])).unwrap();
+    assert_eq!(incomplete["reasons"][0]["code"], "review_incomplete");
+    assert!(next.join("accepted/aggregator.md").exists());
+
+    let shown = invoke(&bin(), dir.path(), NEXT, &["check", URL]);
+    assert_eq!(shown.code, 1);
+    let shown: Value = serde_json::from_str(&shown.stdout).unwrap();
+    assert_eq!(shown["reviews"].as_array().unwrap().len(), 2);
+    assert_eq!(shown["reviews"][0]["sha"], NEXT);
+    assert_eq!(shown["reviews"][0]["verdict"], "NOT APPROVED");
+
+    let history = History::load(dir.path(), &pr.url).unwrap();
+    let earlier = history.earlier().unwrap();
+    assert_eq!(earlier.len(), 1, "{earlier:?}");
+    assert_eq!(earlier[0].sha, HEAD);
+    println!("check lists the incomplete review; the baseline remains {HEAD}");
+}
+
+#[test]
 fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
     let dir = tempfile::tempdir().unwrap();
     let pr = pr();
@@ -285,6 +314,7 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
             &format!("20261204T09300{index}Z-aaaa"),
             None,
         );
+        fs::write(folder.join("result.json"), r#"{"done":true,"gave_up":[]}"#).unwrap();
         if !step.is_empty() {
             let accepted = folder.join(format!("accepted/{step}.md"));
             match output {
@@ -305,10 +335,6 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
             serde_json::from_str(&fs::read_to_string(folder.join("verdict.json")).unwrap())
                 .unwrap();
         assert_eq!(saved.as_object_mut().unwrap().remove("at"), Some(json!(AT)));
-        assert_eq!(
-            saved.as_object_mut().unwrap().remove("guidance"),
-            Some(Value::Null)
-        );
         assert_eq!(saved, result);
         println!("{expected} {detail}: {}", reasons[0]);
     }
