@@ -315,6 +315,19 @@ fn merge_cannot_override_the_approved_head_pin() {
 }
 
 #[test]
+fn merge_rejects_auto_merge_without_calling_gh_merge() {
+    let dir = merge_fixture("ok");
+    for option in ["--auto", "--auto=true", "--auto=false"] {
+        let run = invoke(&bin(), dir.path(), HEAD, &["merge", URL, "--", option]);
+        assert!(
+            !dir.path().join("merge-args").exists(),
+            "gh pr merge was called with {option}"
+        );
+        assert!(fails(&run).contains("--auto"));
+    }
+}
+
+#[test]
 fn ctrl_c_stops_a_stalled_gh_merge() {
     let dir = merge_fixture("stalled");
     let mut cli = command(&bin(), dir.path(), HEAD, &["merge", URL, "--", "--squash"])

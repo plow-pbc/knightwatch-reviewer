@@ -21,6 +21,12 @@ pub fn run(url: &PrUrl, options: &[&str]) -> Result<Value, String> {
             "{HEAD_PIN} is set by knightwatch to the approved commit"
         ));
     }
+    if options
+        .iter()
+        .any(|option| *option == "--auto" || option.starts_with("--auto="))
+    {
+        return Err("--auto can merge a later, unreviewed commit".into());
+    }
     let dir = tempfile::tempdir().map_err(|e| format!("couldn't create merge directory: {e}"))?;
     let head = result["head_sha"].as_str().unwrap();
     let pr_url = url.url();
