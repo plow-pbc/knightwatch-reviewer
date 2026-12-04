@@ -1,8 +1,11 @@
 //! knightwatch: runs a knightwatch review of a GitHub pull request on the
 //! developer's own machine, and answers APPROVED or NOT APPROVED.
 
+pub mod git;
 pub mod pr;
 pub mod prompts;
+pub mod stage;
+pub mod worktree;
 
 /// Exit codes: approved or merged; not approved; anything else.
 pub const EXIT_APPROVED: i32 = 0;
