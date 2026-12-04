@@ -43,6 +43,8 @@ A full review runs roughly 15–20 AI agents and takes several minutes (about 5 
 
 ## Commands
 
+`knightwatch --help` is the complete guide for people and AI agents: commands, how long a review takes and how to run one, the JSON output, every reason a commit isn't approved and what to do about it, and where results are kept.
+
 - **`knightwatch review <PR URL> [--guidance "TEXT"]`**
   Runs a full review of the PR's latest commit and prints the verdict. `--guidance` is free text—for example:
   ```bash
@@ -58,7 +60,7 @@ A full review runs roughly 15–20 AI agents and takes several minutes (about 5 
   Returns `APPROVED` or `NOT APPROVED` for the PR's latest commit from saved reviews, along with the PR's review history. Does not start a review.
 
 - **`knightwatch merge <PR URL> [-- extra gh merge options]`**
-  Merges the PR using your own `gh` login, only if the latest commit is `APPROVED`. Pins the merge to that exact commit (`gh pr merge --match-head-commit`), so a push after approval can't sneak in.
+  Merges the PR using your own `gh` login, only if the latest commit is `APPROVED`. Pins the merge to that exact commit (`gh pr merge --match-head-commit`), so a push after approval can't sneak in. `--auto` is refused, since it could merge a later, unreviewed commit.
 
 ## Output and exit codes
 
