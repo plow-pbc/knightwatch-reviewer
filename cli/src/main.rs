@@ -2,7 +2,7 @@ use knightwatch::child::Watch;
 use knightwatch::kitchen::Kitchen;
 use knightwatch::pr::{self, PrUrl};
 use knightwatch::prompts::{self, Facts};
-use knightwatch::{merge, print_error, print_result, review, storage};
+use knightwatch::{github, merge, print_error, print_result, review, storage};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -137,7 +137,9 @@ fn review(url: &str, guidance: Option<&str>) -> Result<i32, String> {
     )?;
     let mut result = review::finalize(&pr, &finished.folder, &finished.at, &finished.final_ci)?;
     let _watch = Watch::new(&stop, None);
-    result["comment"] = match review::post(&pr::gh, &pr, &finished.folder, &result) {
+    let body =
+        std::fs::read_to_string(finished.folder.join("comment.md")).map_err(|e| e.to_string());
+    result["comment"] = match body.and_then(|body| github::post_review(&pr::gh, &pr.url, &body)) {
         Ok(url) => url.into(),
         Err(e) => {
             print_error(&format!("could not post to the PR: {e}"));
