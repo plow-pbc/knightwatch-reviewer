@@ -139,7 +139,10 @@ esac
             &remote,
             &head_only_gh(&self.head),
             &self.kitchen(),
-            deadline,
+            review::Options {
+                guidance: None,
+                deadline,
+            },
             stop,
         )
     }
@@ -225,6 +228,13 @@ set -eu
 folder="$1"
 kw="{}"
 mkdir -p "$folder/out"
+if [ -f "$folder/prompts/guidance.md" ]; then
+  echo 'Tests passed.' > "$folder/out/guidance-a1.md"
+  if retry=$("$kw" accept "$folder" guidance); then exit 1; else [ "$?" -eq 1 ]; fi
+  case "$retry" in 'retry: '*RESULT*) ;; *) exit 1 ;; esac
+  printf 'Tests passed.\nRESULT: PASSED\n' > "$folder/out/guidance-a2.md"
+  "$kw" accept "$folder" guidance
+fi
 if [ -f "$folder/prompts/intent.md" ]; then
   printf 'Inferred intent: Add b.\nMinimal fix estimate: 3 net LOC\nSmaller fix sketch: Add the file.\n' > "$folder/out/intent-a1.md"
   "$kw" accept "$folder" intent
@@ -276,6 +286,17 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let checked = fx.answer(&["check", &url], "Adds b.");
     assert_eq!(first["verdict"], "APPROVED");
     assert_eq!(checked["verdict"], first["verdict"]);
+    let folder = Path::new(first["report"].as_str().unwrap())
+        .parent()
+        .unwrap();
+    assert!(
+        Plan::read(folder)
+            .unwrap()
+            .steps()
+            .iter()
+            .all(|step| step != "guidance")
+    );
+    assert!(!folder.join("prompts/guidance.md").exists());
     let first_head = fx.head.clone();
     println!(
         "review and check exit 0 with {} for {first_head}",
@@ -292,13 +313,31 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     fx.head = git(&fx.origin, &["rev-parse", "HEAD"]);
     git(&fx.origin, &["update-ref", "refs/pull/7/head", &fx.head]);
 
-    let second = fx.answer(&["review", &url], "**Size:** Expected net LOC: 1");
+    let guidance = "run cargo test in cli/";
+    let second = fx.answer(
+        &["review", &url, "--guidance", guidance],
+        "**Size:** Expected net LOC: 1",
+    );
     let folder = Path::new(second["report"].as_str().unwrap())
         .parent()
         .unwrap();
     let plan = Plan::read(folder).unwrap();
     assert_eq!(second["verdict"], "APPROVED");
     assert!(plan.re_review);
+    assert_eq!(plan.guidance.as_deref(), Some(guidance));
+    assert_eq!(
+        plan.steps()
+            .iter()
+            .filter(|step| *step == "guidance")
+            .count(),
+        1
+    );
+    let html = fs::read_to_string(folder.join("report.html")).unwrap();
+    assert!(html.contains("Guidance: PASSED") && html.contains(guidance));
+    let log = fs::read_to_string(folder.join("accept.log")).unwrap();
+    assert!(log.contains("guidance a1 retry: "));
+    assert!(log.contains("guidance a2 ok"));
+    println!("guided review showed {guidance:?} and PASSED after a missing result was retried");
     assert_eq!(
         plan.frozen_intent.as_deref(),
         Some("Inferred intent: Add b.")

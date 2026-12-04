@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{AT, finished_review};
+use common::{AT, finished_review, finished_review_with_guidance};
 use knightwatch::github::{Check, CheckState, Ci};
 use knightwatch::pr::{Pr, PrUrl};
 use knightwatch::prompts::{Facts, assemble};
@@ -186,15 +186,6 @@ fn the_three_gh_failures_say_which_it_was() {
             format!("knightwatch: {message}")
         );
     }
-}
-
-#[test]
-fn guidance_is_not_built_yet() {
-    let result = run("ok", &["review", URL, "--guidance", "run just test"]);
-    assert_eq!(
-        fails(&result),
-        "knightwatch: review --guidance isn't built yet"
-    );
 }
 
 fn merge_fixture(mode: &str) -> tempfile::TempDir {
@@ -397,10 +388,13 @@ fn check_reports_saved_verdicts_for_the_exact_head_and_lists_history() {
     assert_eq!(review_code, 0);
     assert_eq!(review["pending"], json!(["tidy imports", "rename field"]));
     assert!(Path::new(review["report"].as_str().unwrap()).is_absolute());
-    assert_eq!(
-        fs::read_to_string(first.join("report.html")).unwrap(),
-        "<h1>APPROVED</h1>\n"
-    );
+    let html = fs::read_to_string(first.join("report.html")).unwrap();
+    assert!(html.contains(">APPROVED</h1>"));
+    assert!(html.contains("<li>tidy imports</li>"));
+    assert!(!html.contains("Guidance"));
+    let plan = knightwatch::plan::Plan::read(&first).unwrap();
+    assert!(plan.guidance.is_none());
+    assert!(plan.steps().iter().all(|step| step != "guidance"));
 
     let mut next = pr.clone();
     next.head_sha = NEXT.into();
@@ -474,9 +468,91 @@ fn incomplete_review_is_listed_but_cannot_be_an_incremental_baseline() {
 }
 
 #[test]
+fn report_renders_markdown_and_escapes_raw_html_and_guidance() {
+    let dir = tempfile::tempdir().unwrap();
+    let pr = pr();
+    let guidance = "\nrun cargo test in cli/\n<echo> & \"keep  spacing\"";
+    let folder = finished_review_with_guidance(
+        dir.path(),
+        &pr,
+        "20261204T093000Z-aaaa",
+        None,
+        Some(guidance),
+    );
+    fs::write(
+        folder.join("accepted/aggregator.md"),
+        "## Widget checks\n\n- Tested the **constructor**.\n\n<script>alert('block')</script>\n\nInline <script>alert('inline')</script>.\n\nVERDICT: APPROVE — pending: tidy <imports>\n",
+    ).unwrap();
+    let result = finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap();
+    assert_eq!(result["verdict"], "APPROVED");
+    let html = fs::read_to_string(folder.join("report.html")).unwrap();
+    for snippet in [
+        ">APPROVED</h1>",
+        "<li>tidy &lt;imports&gt;</li>",
+        r#"<a href="https://github.com/acme/widgets/pull/7">"#,
+        HEAD,
+        "Guidance: PASSED",
+        "<code>\nrun cargo test in cli/\n&lt;echo&gt; &amp; &quot;keep  spacing&quot;</code>",
+        "<h2>Widget checks</h2>",
+        "<li>Tested the <strong>constructor</strong>.</li>",
+        "&lt;script&gt;alert('block')&lt;/script&gt;",
+        "&lt;script&gt;alert('inline')&lt;/script&gt;",
+    ] {
+        assert!(html.contains(snippet), "missing {snippet:?} in {html}");
+    }
+    assert!(!html.contains("<script"));
+    println!(
+        "{} · Guidance: PASSED · script tags rendered as text",
+        result["verdict"]
+    );
+}
+
+#[test]
+fn report_shows_the_reasons_and_failed_guidance() {
+    let dir = tempfile::tempdir().unwrap();
+    let pr = pr();
+    let folder = finished_review_with_guidance(
+        dir.path(),
+        &pr,
+        "20261204T093000Z-aaaa",
+        None,
+        Some("run cargo test in cli/"),
+    );
+    fs::write(
+        folder.join("accepted/guidance.md"),
+        "Tests failed.\nRESULT: FAILED\n",
+    )
+    .unwrap();
+    let ci = Ci::Unreadable("test service said <unavailable>".into());
+    let result = finalize(&pr, &folder, AT, &ci).unwrap();
+    assert_eq!(result["verdict"], "NOT APPROVED");
+    assert!(
+        result["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["code"] == "guidance_failed")
+    );
+    let html = fs::read_to_string(folder.join("report.html")).unwrap();
+    for snippet in [
+        ">NOT APPROVED</h1>",
+        "<li>CI could not be read: test service said &lt;unavailable&gt;</li>",
+        "<li>The guided tests failed.</li>",
+        "Guidance: FAILED",
+    ] {
+        assert!(html.contains(snippet), "missing {snippet:?} in {html}");
+    }
+    println!(
+        "{} · Guidance: FAILED · {}",
+        result["verdict"], result["reasons"]
+    );
+}
+
+#[test]
 fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
     let dir = tempfile::tempdir().unwrap();
     let pr = pr();
+    let guidance = Some("run cargo test");
     let clear = Ci::Read(vec![]);
     for (index, (step, output, ci, expected, detail)) in [
         (
@@ -510,15 +586,24 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
             "review_incomplete",
             "CI could not be read",
         ),
+        ("guidance", None, &clear, "review_incomplete", "guidance"),
+        (
+            "guidance",
+            Some("Tests failed.\nRESULT: FAILED\n"),
+            &clear,
+            "guidance_failed",
+            "guided tests",
+        ),
     ]
     .into_iter()
     .enumerate()
     {
-        let folder = finished_review(
+        let folder = finished_review_with_guidance(
             dir.path(),
             &pr,
             &format!("20261204T09300{index}Z-aaaa"),
             None,
+            guidance,
         );
         fs::write(folder.join("result.json"), r#"{"done":true,"gave_up":[]}"#).unwrap();
         if !step.is_empty() {
@@ -541,6 +626,10 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
             serde_json::from_str(&fs::read_to_string(folder.join("verdict.json")).unwrap())
                 .unwrap();
         assert_eq!(saved.as_object_mut().unwrap().remove("at"), Some(json!(AT)));
+        assert_eq!(
+            saved.as_object_mut().unwrap().remove("guidance"),
+            Some(json!(guidance))
+        );
         assert_eq!(saved, result);
         println!("{expected} {detail}: {}", reasons[0]);
     }
