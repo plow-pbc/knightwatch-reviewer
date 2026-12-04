@@ -9,22 +9,64 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 const HELP: &str = "\
-knightwatch runs a knightwatch review of a GitHub pull request on your own
-machine and answers APPROVED or NOT APPROVED for its latest commit.
+knightwatch reviews a GitHub pull request on this machine with the hosted
+knightwatch reviewer's prompts, and answers APPROVED or NOT APPROVED for the
+PR's latest pushed commit. It never posts to GitHub; merge is its only action.
 
-Usage:
-  knightwatch review <PR URL> [--guidance \"TEXT\"]
-      Review the PR's latest commit and print the verdict. --guidance is
-      free text, and the only way the review runs code.
-  knightwatch check <PR URL>
-      Answer from saved reviews, with the PR's review history.
-  knightwatch merge <PR URL> [-- gh merge options]
-      Merge with your gh login, pinned to the latest commit, only if it
-      is APPROVED.
+Commands (URL is https://github.com/OWNER/REPO/pull/N):
+  knightwatch review URL [--guidance \"TEXT\"]
+      Review the latest pushed commit (unpushed work is not seen).
+      --guidance is free text and the only way the review runs code:
+        knightwatch review https://github.com/acme/app/pull/7 \\
+          --guidance \"run just test\"
+  knightwatch check URL
+      Answer from saved reviews in about a second; starts nothing.
+  knightwatch merge URL [-- gh pr merge options]
+      Merge with your gh login, pinned to the latest commit, only if it is
+      APPROVED: knightwatch merge URL -- --squash (--auto is refused).
 
-The PR URL is https://github.com/OWNER/REPO/pull/N.
-Each command prints one JSON object. Exit 0: approved or merged.
-Exit 1: not approved. Exit 2: anything else, with one line on stderr.
+Running it as an agent:
+  A review runs 15-20 agents in a private kitchen of its own (yours gets no
+  tickets or reports) and takes several minutes, about 5 for a 100-line PR;
+  it stops at 60 minutes. Run it in the background, or with a 10-minute tool
+  timeout. Each review spends model tokens: run check first, and don't
+  review a commit again once it has a complete review. One review at a time
+  per PR. Never run merge without the human's explicit OK for that PR;
+  APPROVED is not permission to merge.
+
+Output: one JSON object on stdout.
+  review  pr, head_sha, verdict, reasons, pending (leftovers on an
+          approval), report (the HTML report's path)
+  check   pr, head_sha, verdict, reasons, reviews (newest first: sha,
+          verdict, at, report)
+  merge   check's fields, plus merged
+  Exit 0: approved (merge: merged). Exit 1: not approved (merge: nothing
+  merged). Exit 2: anything else, with one \"knightwatch: ...\" stderr line.
+
+Reasons, each {\"code\", \"message\"}, and what to do:
+  needs_changes      The final editor requested changes. Read its review,
+                     fix, push, and review the new commit.
+  ci_failed          CI failed on the reviewed commit. Fix it, push, review.
+  guidance_failed    The --guidance tests failed. Fix, push, review.
+  review_incomplete  A reviewer's output never passed its format checks, or
+                     CI couldn't be read. Run review again.
+  no_review          (check, merge) The latest commit has no saved review.
+                     Run review.
+  Exit 2 asking to trust the review folder: ask the human to trust
+  ~/.knightwatch once (see Needs).
+
+Results: ~/.knightwatch/repos/OWNER/REPO/pr-N/SHA/REVIEW-ID/
+  report.html             the report; give its path to the human
+  accepted/aggregator.md  the final editor's review: what to act on
+  accepted/STEP.md        each other reviewer's accepted output
+  accept.log              each output check: ok, retry (and why), gave up
+  verdict.json            the saved verdict
+  Don't edit anything there: later reviews build on it.
+
+Needs: gh signed in; kitchen release 15 or newer; Claude Code signed in
+(Codex optional, for critics); Claude Code trusting ~/.knightwatch, once:
+cd ~/.knightwatch && claude, then answer yes; a clone at ~/plow-pbc/REPO
+(else one is made under ~/.knightwatch/work/, also trusted once).
 ";
 
 fn main() {

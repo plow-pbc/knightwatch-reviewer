@@ -607,11 +607,26 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
 
 #[test]
 fn help_and_version_are_plain_text() {
-    for args in [vec![], vec!["--help"], vec!["help"]] {
+    let help = run("ok", &["--help"]).stdout;
+    for args in [vec![], vec!["-h"], vec!["help"]] {
         let r = run("ok", &args);
-        assert_eq!(r.code, 0);
-        assert!(r.stdout.contains("knightwatch review <PR URL>") && !r.stdout.contains("accept"));
+        assert_eq!((r.code, &r.stdout), (0, &help));
     }
+    assert!(help.contains("knightwatch review URL"));
+    assert!(!help.contains("knightwatch accept") && !help.contains("knightwatch prompt"));
+    for code in [
+        "needs_changes",
+        "ci_failed",
+        "guidance_failed",
+        "review_incomplete",
+        "no_review",
+    ] {
+        assert!(help.contains(&format!("\n  {code} ")), "{code}");
+    }
+    for line in help.lines() {
+        assert!(line.chars().count() <= 80, "{line:?}");
+    }
+    assert!(fails(&run("ok", &["frobnicate"])).contains("knightwatch --help"));
     let r = run("ok", &["--version"]);
     assert_eq!((r.code, r.stdout.as_str()), (0, "knightwatch 0.1.0\n"));
 }
