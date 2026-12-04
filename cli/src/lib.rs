@@ -1,8 +1,11 @@
 //! knightwatch: runs a knightwatch review of a GitHub pull request on the
 //! developer's own machine, and answers APPROVED or NOT APPROVED.
 
+pub mod accept;
+pub mod formats;
 pub mod git;
 pub mod github;
+pub mod plan;
 pub mod pr;
 pub mod prompts;
 pub mod rounds;
