@@ -1,8 +1,8 @@
 //! The review folder up to the kitchen (§4.1): `plan.json`, `playbook.md`
 //! and every prompt a cook will read.
 
-use crate::git;
 use crate::prompts::{self, Facts};
+use crate::{git, guidance};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,6 +21,7 @@ pub struct Plan {
     pub re_review: bool,
     /// An earlier review's `Inferred intent:` line; no intent cook runs.
     pub frozen_intent: Option<String>,
+    pub guidance: Option<String>,
     /// For the complexity budget.
     pub pr_body: String,
     /// Additions minus deletions of the whole PR.
@@ -50,6 +51,9 @@ impl Plan {
         if self.re_review {
             steps.push("momentum".into());
         }
+        if self.guidance.is_some() {
+            steps.push("guidance".into());
+        }
         steps.push("aggregator".into());
         steps
     }
@@ -62,10 +66,15 @@ impl Plan {
         put(&dir.join("plan.json"), &json)?;
         put(&dir.join("playbook.md"), PLAYBOOK)?;
         for step in self.steps() {
-            put(
-                &dir.join("prompts").join(format!("{step}.md")),
-                &prompts::assemble(&step, facts)?,
-            )?;
+            let prompt = if step == "guidance" {
+                guidance::prompt(self.guidance.as_deref().unwrap())
+            } else {
+                prompts::assemble(&step, facts)?
+            };
+            put(&dir.join("prompts").join(format!("{step}.md")), &prompt)?;
+        }
+        if self.guidance.is_some() {
+            guidance::stage(&self.scratch(), "pending", "")?;
         }
         if let Some(line) = &self.frozen_intent {
             put(

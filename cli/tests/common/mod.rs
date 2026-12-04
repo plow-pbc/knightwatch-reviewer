@@ -13,6 +13,16 @@ pub const INTENT: &str = "Inferred intent: Add widgets.\nMinimal fix estimate: 3
 
 /// The plan and accepted outputs the verdict and history readers use.
 pub fn finished_review(home: &Path, pr: &Pr, id: &str, earlier: Option<FrozenIntent>) -> PathBuf {
+    finished_review_with_guidance(home, pr, id, earlier, None)
+}
+
+pub fn finished_review_with_guidance(
+    home: &Path,
+    pr: &Pr,
+    id: &str,
+    earlier: Option<FrozenIntent>,
+    guidance: Option<&str>,
+) -> PathBuf {
     let dir = pr_dir(home, &pr.url).join(&pr.head_sha).join(id);
     let skipped = under_floor(3);
     let plan = Plan {
@@ -33,6 +43,7 @@ pub fn finished_review(home: &Path, pr: &Pr, id: &str, earlier: Option<FrozenInt
         frozen_intent: earlier
             .as_ref()
             .map(|saved| formats::parse_intent(&saved.intent).unwrap().line),
+        guidance: guidance.map(str::to_owned),
         pr_body: pr.body.clone(),
         net_lines: 3,
     };
@@ -52,6 +63,7 @@ pub fn finished_review(home: &Path, pr: &Pr, id: &str, earlier: Option<FrozenInt
             "aggregator" => {
                 "The widget is initialized.\n\nVERDICT: APPROVE — pending: tidy imports, rename field\n\n"
             }
+            "guidance" => "Tests passed.\n\nRESULT: PASSED\n\n",
             _ => "No issues found.\n",
         };
         fs::write(dir.join(format!("accepted/{step}.md")), output).unwrap();

@@ -1,5 +1,6 @@
 //! Render a finished review as a standalone HTML page.
 
+use crate::guidance::Outcome;
 use crate::pr::Pr;
 use crate::review::Reason;
 use std::fmt::Write;
@@ -32,6 +33,7 @@ pub(crate) fn render(
     verdict: &str,
     reasons: &[Reason],
     pending: &[String],
+    guidance: Option<(&str, Option<Outcome>)>,
     review: Option<&str>,
 ) -> String {
     let mut html = String::from(PAGE_START);
@@ -58,6 +60,15 @@ pub(crate) fn render(
         escaped(&pr.head_sha),
     )
     .unwrap();
+    if let Some((text, outcome)) = guidance {
+        let status = outcome.map_or("Incomplete", Outcome::label);
+        writeln!(
+            html,
+            r#"<section><h2>Guidance: {status}</h2><pre><code>{}</code></pre></section>"#,
+            escaped(text),
+        )
+        .unwrap();
+    }
     if let Some(review) = review {
         let mut options = comrak::Options::default();
         options.render.escape = true;

@@ -34,6 +34,7 @@ impl Review {
             specialists: vec!["shape".into(), "copy".into()],
             re_review: true,
             frozen_intent: None,
+            guidance: None,
             pr_body: BODY.into(),
             net_lines: 200,
         };

@@ -10,7 +10,7 @@ use crate::prompts::{self, Facts};
 use crate::stage::{self, Staged};
 use crate::storage::{History, pr_dir, read_optional};
 use crate::worktree::Worktree;
-use crate::{complexity, report, rounds};
+use crate::{complexity, guidance, report, rounds};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::fs;
@@ -53,6 +53,11 @@ pub struct Finished {
     pub final_ci: Ci,
 }
 
+pub struct Options<'a> {
+    pub guidance: Option<&'a str>,
+    pub deadline: Duration,
+}
+
 /// Runs the review of `pr` to a finished folder. On any failure,
 /// the deadline, or `stop` (Ctrl-C, SIGTERM), the kitchen is closed and the
 /// worktree, refs and review folder are removed before returning `Err`.
@@ -62,10 +67,10 @@ pub fn run(
     remote: &str,
     gh: Gh,
     kitchen: &Kitchen,
-    deadline: Duration,
+    options: Options<'_>,
     stop: &Arc<AtomicBool>,
 ) -> Result<Finished, String> {
-    let _watch = Watch::new(stop, Some(deadline));
+    let _watch = Watch::new(stop, Some(options.deadline));
     let at = rounds::utc_now();
     kitchen.check_version()?;
     let url = &pr.url;
@@ -98,6 +103,7 @@ pub fn run(
         specialists,
         re_review: !earlier.is_empty(),
         frozen_intent,
+        guidance: options.guidance.map(str::to_owned),
         pr_body: pr.body.clone(),
         net_lines: plan::net_lines(&wt.dir, &format!("{}...{}", wt.base_sha, wt.head_sha))?,
     };
@@ -216,6 +222,19 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
         )),
         Ci::Read(_) => {}
     }
+    let guided = if let Some(text) = plan.guidance.as_deref() {
+        let outcome = accepted("guidance")?.and_then(|output| guidance::result(&output).ok());
+        match outcome {
+            Some(guidance::Outcome::Passed) => {}
+            Some(guidance::Outcome::Failed) => {
+                reasons.push(Reason::new("guidance_failed", "The guided tests failed."))
+            }
+            _ => missing.push("guidance".into()),
+        }
+        Some((text, outcome))
+    } else {
+        None
+    };
     if !missing.is_empty() {
         reasons.push(Reason::new(
             "review_incomplete",
@@ -229,7 +248,14 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
         "NOT APPROVED"
     };
     let report = folder.join("report.html");
-    let html = report::render(pr, verdict, &reasons, &pending, aggregator.as_deref());
+    let html = report::render(
+        pr,
+        verdict,
+        &reasons,
+        &pending,
+        guided,
+        aggregator.as_deref(),
+    );
     fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
     let result = json!({
         "pr": pr.url.url(), "head_sha": pr.head_sha, "verdict": verdict,
@@ -237,6 +263,7 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
     });
     let mut saved = result.clone();
     saved["at"] = json!(at);
+    saved["guidance"] = json!(plan.guidance);
     let path = folder.join("verdict.json");
     let write = |e| format!("couldn't write {}: {e}", path.display());
     let mut file = tempfile::NamedTempFile::new_in(&folder).map_err(write)?;
