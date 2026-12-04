@@ -1,0 +1,26 @@
+//! knightwatch: runs a knightwatch review of a GitHub pull request on the
+//! developer's own machine, and answers APPROVED or NOT APPROVED.
+
+pub mod pr;
+pub mod prompts;
+
+/// Exit codes: approved or merged; not approved; anything else.
+pub const EXIT_APPROVED: i32 = 0;
+pub const EXIT_NOT_APPROVED: i32 = 1;
+pub const EXIT_OTHER: i32 = 2;
+
+/// Prints a command's JSON result on stdout and returns the exit code its
+/// `verdict` implies.
+pub fn print_result(result: &serde_json::Value) -> i32 {
+    println!("{result}");
+    match result["verdict"].as_str() {
+        Some("APPROVED") => EXIT_APPROVED,
+        _ => EXIT_NOT_APPROVED,
+    }
+}
+
+/// Prints one line on stderr and returns the exit code for "anything else".
+pub fn print_error(message: &str) -> i32 {
+    eprintln!("knightwatch: {}", message.replace('\n', " "));
+    EXIT_OTHER
+}

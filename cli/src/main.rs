@@ -1,0 +1,73 @@
+use knightwatch::pr::{self, PrUrl};
+use knightwatch::print_error;
+use knightwatch::prompts::{self, Facts};
+
+const HELP: &str = "\
+knightwatch runs a knightwatch review of a GitHub pull request on your own
+machine and answers APPROVED or NOT APPROVED for its latest commit.
+
+Usage:
+  knightwatch review <PR URL> [--guidance \"TEXT\"]
+      Review the PR's latest commit and print the verdict. --guidance is
+      free text, and the only way the review runs code.
+  knightwatch check <PR URL>
+      Answer from saved reviews, with the PR's review history.
+  knightwatch merge <PR URL> [-- gh merge options]
+      Merge with your gh login, pinned to the latest commit, only if it
+      is APPROVED.
+
+The PR URL is https://github.com/OWNER/REPO/pull/N.
+Each command prints one JSON object. Exit 0: approved or merged.
+Exit 1: not approved. Exit 2: anything else, with one line on stderr.
+";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    std::process::exit(match run(&args) {
+        Ok(code) => code,
+        Err(message) => print_error(&message),
+    });
+}
+
+fn run(args: &[String]) -> Result<i32, String> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args[..] {
+        [] | ["-h" | "--help" | "help"] => {
+            print!("{HELP}");
+            Ok(0)
+        }
+        ["-V" | "--version"] => {
+            println!("knightwatch {}", env!("CARGO_PKG_VERSION"));
+            Ok(0)
+        }
+        ["review", url] | ["review", url, "--guidance", _] => not_built("review", url),
+        ["check", url] => not_built("check", url),
+        ["merge", url] => not_built("merge", url),
+        ["merge", url, "--", ..] => not_built("merge", url),
+        ["accept", _folder, _step] | ["accept", _folder, _step, "--gave-up"] => {
+            Err("accept isn't built yet".into())
+        }
+        // Prints a step's assembled prompt for a PR; for development.
+        ["prompt", step, url] => {
+            let pr = pr::look_up(&PrUrl::parse(url)?)?;
+            let facts = Facts {
+                pr_id: pr.url.id(),
+                pr_title: pr.title,
+                pr_url: pr.url.url(),
+                pr_author: pr.author,
+                repo_visibility: pr.visibility,
+            };
+            print!("{}", prompts::assemble(step, &facts)?);
+            Ok(0)
+        }
+        _ => Err(format!(
+            "unrecognized arguments {args:?}; see knightwatch --help"
+        )),
+    }
+}
+
+/// Looks the PR up, then stops: the command itself comes in a later release.
+fn not_built(command: &str, url: &str) -> Result<i32, String> {
+    pr::look_up(&PrUrl::parse(url)?)?;
+    Err(format!("{command} isn't built yet"))
+}
