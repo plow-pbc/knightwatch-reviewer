@@ -194,6 +194,8 @@ fn earlier(sha: &str) -> Vec<EarlierReview> {
     vec![EarlierReview {
         sha: sha.into(),
         approved: false,
+        at: "2026-12-01T10:00:00Z".into(),
+        aggregator: "_Intent: add widgets._\n\nLooks close.\n\nVERDICT: COMMENT\n".into(),
     }]
 }
 
@@ -231,8 +233,11 @@ fn a_first_review_stages_the_full_diff_and_the_pr() {
             "dead-code-static.md",
             "diff.patch",
             "file-history.md",
+            "loc-trend.md",
             "pr-comments.md",
+            "previous-review.md",
             "probe-schema.md",
+            "reeval-status.md",
             "review-task.md",
             "review.md",
             "standards.md",
@@ -631,4 +636,53 @@ fn a_re_review_stages_the_thread_without_bots() {
         "## PR thread\n\n### @octo (operator) — 2026-12-01T11:00:00Z\n\n> Drop probe 2."
     ));
     assert!(!thread.contains("Coverage"));
+}
+
+#[test]
+fn a_first_review_has_a_one_round_loc_trend() {
+    let fx = Fx::new();
+    let (_, _, head) = three_commits(&fx);
+    let (wt, _) = fx.stage(&head, &[]).unwrap();
+    let get = |n| scratch(&wt, n).unwrap();
+    assert_eq!(get("previous-review.md"), "");
+    let trend = get("loc-trend.md");
+    assert!(trend.starts_with("# LOC trend\n\n(no prior rounds — first review)\n\n| Round | Timestamp | SHA | merge-base..head | Adds |\n|---|---|---|---|---|\n| 1 | "));
+    assert!(trend.contains(&format!(
+        "| {} | 1 file changed, 3 insertions(+)  | 3 |",
+        &head[..7]
+    )));
+    assert!(trend.ends_with("REEVAL-LOC-TRIGGER: not-fired (single round — no trajectory yet)\nREEVAL-SIZE-TRIGGER: not-fired (files=1 adds=3 bars=20f/600a)"));
+    let reeval = get("reeval-status.md");
+    assert!(reeval.contains("## This round\nREEVAL-LOC-TRIGGER: not-fired (single round — no trajectory yet)\nREEVAL-SIZE-TRIGGER: not-fired"));
+    assert!(reeval.ends_with("REEVAL-LOC-FIRED: no\nREEVAL-STALL-FIRED: no"));
+}
+
+#[test]
+fn a_re_review_stages_the_earlier_reviews() {
+    let fx = Fx::new();
+    let (_, c1, c2) = three_commits(&fx);
+    let (wt, _) = fx.stage(&c2, &earlier(&c1)).unwrap();
+    let get = |n| scratch(&wt, n).unwrap();
+    assert_eq!(
+        get("previous-review.md"),
+        "_Intent: add widgets._\n\nLooks close.\n\nVERDICT: COMMENT"
+    );
+    assert_eq!(
+        get("prior-reviews.md"),
+        "\n--- review at T100000Z ---\n_Intent: add widgets._\n\nLooks close.\n\nVERDICT: COMMENT"
+    );
+    let trend = get("loc-trend.md");
+    assert!(trend.contains("This PR has been reviewed 2 times."));
+    assert!(trend.contains(&format!(
+        "| 1 | 2026-12-01T10:00:00Z | {} | 1 file changed, 1 insertion(+)  | 1 |",
+        &c1[..7]
+    )));
+    assert!(trend.contains(&format!(
+        "| {} | 1 file changed, 3 insertions(+)  | 3 |",
+        &c2[..7]
+    )));
+    assert!(trend.contains("REEVAL-LOC-TRIGGER: not-fired (open=1 current=3 threshold=101)"));
+    assert!(trend.ends_with(
+        "REEVAL-SIZE-TRIGGER: not-applicable (re-review — size redirect is first-review only)"
+    ));
 }
