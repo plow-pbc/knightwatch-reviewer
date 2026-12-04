@@ -12,6 +12,7 @@ pub mod merge;
 pub mod plan;
 pub mod pr;
 pub mod prompts;
+mod report;
 pub mod review;
 pub mod rounds;
 pub mod siblings;
