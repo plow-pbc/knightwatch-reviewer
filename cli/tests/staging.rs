@@ -143,7 +143,12 @@ impl Fx {
         gh: Gh,
     ) -> Result<(Worktree, Staged), String> {
         let wt = self.worktree(head)?;
-        let staged = stage(&self.pr(head), &wt, earlier, &self.home, gh)?;
+        // The PR's head is still `head` when CI has been read.
+        let gh = |args: &[&str]| match args[..2] {
+            ["pr", "view"] => Ok(format!("{head}\n")),
+            _ => gh(args),
+        };
+        let staged = stage(&self.pr(head), &wt, earlier, &self.home, &gh)?;
         Ok((wt, staged))
     }
 
@@ -574,7 +579,7 @@ fn ci_on_the_reviewed_commit_is_read_once_and_classified() {
     assert_eq!(
         *calls.borrow(),
         ["pr checks https://github.com/acme/widgets/pull/7 --json name,state,bucket"],
-        "one call, and no comments fetched on a first review"
+        "one checks call, and no comments fetched on a first review"
     );
     let Ci::Read(checks) = &staged.ci else {
         panic!("{:?}", staged.ci)
