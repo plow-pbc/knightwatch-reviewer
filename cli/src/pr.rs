@@ -39,6 +39,11 @@ impl PrUrl {
         )
     }
 
+    /// Where git fetches the PR from.
+    pub fn git_url(&self) -> String {
+        format!("https://github.com/{}/{}.git", self.owner, self.repo)
+    }
+
     /// `owner/repo#N`, as the prompts name a PR.
     pub fn id(&self) -> String {
         format!("{}/{}#{}", self.owner, self.repo, self.number)
@@ -56,6 +61,8 @@ pub struct Pr {
     pub base_branch: String,
     /// `public`, `private` or `internal`.
     pub visibility: String,
+    /// Issues the PR closes, as `owner/repo#N`.
+    pub linked_issues: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -66,6 +73,20 @@ struct View {
     author: Login,
     head_ref_oid: String,
     base_ref_name: String,
+    #[serde(default)]
+    closing_issues_references: Vec<Issue>,
+}
+
+#[derive(Deserialize)]
+struct Issue {
+    number: u64,
+    repository: IssueRepo,
+}
+
+#[derive(Deserialize)]
+struct IssueRepo {
+    name: String,
+    owner: Login,
 }
 
 #[derive(Deserialize)]
@@ -84,7 +105,7 @@ pub fn look_up(url: &PrUrl) -> Result<Pr, String> {
         "view",
         &url.url(),
         "--json",
-        "title,body,author,headRefOid,baseRefName",
+        "title,body,author,headRefOid,baseRefName,closingIssuesReferences",
     ])?)?;
     let slug = format!("{}/{}", url.owner, url.repo);
     let repo: Repo = json(&gh(&["repo", "view", &slug, "--json", "visibility"])?)?;
@@ -96,6 +117,16 @@ pub fn look_up(url: &PrUrl) -> Result<Pr, String> {
         head_sha: view.head_ref_oid,
         base_branch: view.base_ref_name,
         visibility: repo.visibility.to_lowercase(),
+        linked_issues: view
+            .closing_issues_references
+            .iter()
+            .map(|i| {
+                format!(
+                    "{}/{}#{}",
+                    i.repository.owner.login, i.repository.name, i.number
+                )
+            })
+            .collect(),
     })
 }
 

@@ -92,7 +92,7 @@ fn a_pr_url_resolves_against_gh() {
     assert_eq!(
         calls,
         format!(
-            "pr view {URL} --json title,body,author,headRefOid,baseRefName\nrepo view acme/widgets --json visibility\n"
+            "pr view {URL} --json title,body,author,headRefOid,baseRefName,closingIssuesReferences\nrepo view acme/widgets --json visibility\n"
         )
     );
     assert!(r.stdout.contains("acme/widgets#7") && r.stdout.contains("Add widget totals"));
