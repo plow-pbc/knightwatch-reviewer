@@ -16,19 +16,6 @@ pub const DEFAULT_REVIEW_MD: &str = include_str!("../../prompts/default-review.m
 /// A plain patch, whatever diff tool the user configured.
 const DIFF_FLAGS: [&str; 2] = ["--no-ext-diff", "--no-color"];
 
-/// The fleet's `SPECIALIST_MIN_LOC`: a specialist runs only when the
-/// reviewed diff has at least this many changed lines.
-pub const FLOORS: [(&str, u64); 8] = [
-    ("security", 20),
-    ("data-integrity", 20),
-    ("architecture-refined", 50),
-    ("contract-drift", 0),
-    ("tests", 20),
-    ("shape", 0),
-    ("consumers", 200),
-    ("copy", 0),
-];
-
 /// An earlier review of the PR with a final review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EarlierReview {
@@ -176,12 +163,12 @@ pub fn stage(
     })
 }
 
-/// Specialists whose floor is above `changed_lines`, in the fleet's order.
+/// Specialists whose floor is above `changed_lines`, in run order.
 pub fn under_floor(changed_lines: u64) -> Vec<&'static str> {
-    FLOORS
+    prompts::specialists()
         .iter()
         .filter(|(_, floor)| changed_lines < *floor)
-        .map(|(s, _)| *s)
+        .map(|(s, _)| s.as_str())
         .collect()
 }
 
@@ -360,19 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn floors_are_the_fleets_in_its_order() {
-        let src =
-            fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../lib/pipeline.py")).unwrap();
-        let start = src.find("SPECIALIST_MIN_LOC = {").unwrap();
-        let table = &src[start..start + src[start..].find('}').unwrap()];
-        let fleet: Vec<String> = table
-            .split(['{', ','])
-            .skip(1)
-            .map(|pair| pair.split_whitespace().collect())
-            .filter(|pair: &String| !pair.is_empty())
-            .collect();
-        let ours: Vec<String> = FLOORS.iter().map(|(s, n)| format!("\"{s}\":{n}")).collect();
-        assert_eq!(fleet, ours);
+    fn specialists_under_their_floor_are_skipped() {
         assert_eq!(
             under_floor(0),
             [

@@ -1,7 +1,7 @@
 //! Every step's prompt against the fleet's own `build_prompt` in
 //! `lib/pipeline.py`, run with python3 on the same facts.
 
-use knightwatch::prompts::{Facts, SPECIALISTS, assemble, steps};
+use knightwatch::prompts::{Facts, assemble, is_specialist, steps};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -26,7 +26,7 @@ fn fleet_kind(step: &str) -> &'static str {
     match step {
         "aggregator" => "aggregator",
         s if s.starts_with("critic-") => "critic",
-        s if SPECIALISTS.contains(&s) => "specialist",
+        s if is_specialist(s) => "specialist",
         _ => "standalone",
     }
 }

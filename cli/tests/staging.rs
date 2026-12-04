@@ -269,6 +269,26 @@ fn a_first_review_stages_the_full_diff_and_the_pr() {
             .unwrap()
             .trim_end()
     );
+    assert_eq!(
+        get("search-roots.md"),
+        "# coverage: same-repo-only — no siblings in scope"
+    );
+    assert!(!wt.dir.join(".siblings").exists());
+    assert_eq!(get("prior-art.md"), "");
+    // 3 changed lines: only the floor-0 specialists run.
+    assert_eq!(
+        staged.skipped,
+        [
+            "security",
+            "data-integrity",
+            "architecture-refined",
+            "tests",
+            "consumers"
+        ]
+    );
+    let skipped = get("skipped-angles.md");
+    assert!(skipped.starts_with("# Skipped angles\n\nThis diff is 3 changed lines. Screen the skipped specialist prompts below.\n\n## security\n\n"));
+    assert!(!skipped.contains("## shape") && skipped.contains("## consumers\n\n"));
 }
 
 #[test]
@@ -688,34 +708,6 @@ fn a_re_review_stages_the_earlier_reviews() {
     assert!(trend.ends_with(
         "REEVAL-SIZE-TRIGGER: not-applicable (re-review — size redirect is first-review only)"
     ));
-}
-
-#[test]
-fn a_small_first_review_with_no_siblings() {
-    let fx = Fx::new();
-    let (_, _, head) = three_commits(&fx);
-    let (wt, staged) = fx.stage(&head, &[]).unwrap();
-    let get = |n| scratch(&wt, n).unwrap();
-    assert_eq!(
-        get("search-roots.md"),
-        "# coverage: same-repo-only — no siblings in scope"
-    );
-    assert!(!wt.dir.join(".siblings").exists());
-    assert_eq!(get("prior-art.md"), "");
-    // 3 changed lines: only the floor-0 specialists run.
-    assert_eq!(
-        staged.skipped,
-        [
-            "security",
-            "data-integrity",
-            "architecture-refined",
-            "tests",
-            "consumers"
-        ]
-    );
-    let skipped = get("skipped-angles.md");
-    assert!(skipped.starts_with("# Skipped angles\n\nThis diff is 3 changed lines. Screen the skipped specialist prompts below.\n\n## security\n\n"));
-    assert!(!skipped.contains("## shape") && skipped.contains("## consumers\n\n"));
 }
 
 /// A sibling repo at `dir`: a committed `lib.py` that differs from its

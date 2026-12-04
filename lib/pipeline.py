@@ -47,10 +47,11 @@ def _reasoning_effort(diff_loc: int) -> str:
 # pattern at instance one" question is a small-diff phenomenon. Re-derive
 # from the bakeoff once sibling search + KID have been live for two weeks.
 # copy stays on at every size too: a one-word label is a whole copy change.
-SPECIALIST_MIN_LOC = {
-    "security": 20, "data-integrity": 20, "architecture-refined": 50,
-    "contract-drift": 0, "tests": 20, "shape": 0, "consumers": 200, "copy": 0,
-}
+# The roster and floors live in prompts/specialists.json, as [name, floor]
+# pairs in run order, so the local CLI reads the same table.
+SPECIALIST_MIN_LOC = dict(json.loads(
+    (Path(__file__).resolve().parent.parent / "prompts" / "specialists.json").read_text()
+))
 SPECIALISTS = tuple(SPECIALIST_MIN_LOC)
 STANDALONE_AGENTS = ("intent", "dead-code-search", "momentum")
 
