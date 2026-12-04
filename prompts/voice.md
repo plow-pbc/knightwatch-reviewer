@@ -4,7 +4,7 @@ Voice + tone instructions for the aggregator's posted review.
 This file is the single place to tune the bot's voice — phrasing
 defaults, humor calibration, what's in-bounds vs out-of-bounds. The
 worker stitches this content into prompts/aggregator.md at its
-`<!-- INSERT_VOICE_HERE -->` marker before substituting placeholders,
+`INSERT_VOICE_HERE` marker before substituting placeholders,
 so edits here flow through without touching aggregator.md (which carries
 the more load-bearing review-production logic).
 

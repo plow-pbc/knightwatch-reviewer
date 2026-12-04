@@ -57,39 +57,15 @@ fn fleet_prompt(step: &str, f: &Facts) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// What the fleet leaks of `voice.md`'s maintainer comment into the
-/// aggregator's prompt: it ends the comment at the `-->` of the marker the
-/// comment quotes, so the rest of the note, through the real closing line
-/// and the blank lines after it, gets in.
-fn voice_comment_leak() -> String {
-    let voice = std::fs::read_to_string(checkout().join("prompts/voice.md")).unwrap();
-    let from = voice.find("INSERT_VOICE_HERE -->").unwrap() + "INSERT_VOICE_HERE -->".len();
-    let to = voice.find("\n-->\n").unwrap() + "\n-->\n".len();
-    let tail = &voice[to..];
-    let blank = tail.len() - tail.trim_start_matches('\n').len();
-    let leak = format!(
-        "{}{}",
-        voice[from..to].trim_start_matches('\n'),
-        "\n".repeat(blank)
-    );
-    leak.replace("{{OPERATOR_NAME}}", "the reviewer")
-}
-
 #[test]
-fn every_prompt_matches_the_fleets_apart_from_the_voice_comment() {
+fn every_prompt_matches_the_fleets() {
     let f = facts();
     let steps = steps();
     assert_eq!(steps.len(), 3 + 8 + 8 + 1);
     for step in &steps {
         let ours = assemble(step, &f).unwrap();
         assert!(!ours.contains("{{"), "{step} has an unfilled placeholder");
-        let mut fleet = fleet_prompt(step, &f);
-        if step == "aggregator" {
-            let leak = voice_comment_leak();
-            assert!(fleet.contains(&leak) && !leak.trim().is_empty());
-            fleet = fleet.replacen(&leak, "", 1);
-        }
-        assert_eq!(ours, fleet, "{step}");
+        assert_eq!(ours, fleet_prompt(step, &f), "{step}");
     }
 }
 
