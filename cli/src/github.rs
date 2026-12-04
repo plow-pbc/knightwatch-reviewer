@@ -59,10 +59,27 @@ struct PrCheck {
     bucket: String,
 }
 
-/// One `gh pr checks` call. Called right after the worktree is added, so
-/// the PR's head is the reviewed commit.
-pub fn read_ci(gh: Gh, pr: &PrUrl) -> Ci {
-    match gh(&["pr", "checks", &pr.url(), "--json", "name,state,bucket"]) {
+/// CI on `head`: one `gh pr checks` call, which reads the PR's current
+/// head, then a check that the head is still `head`. A head that moved is an
+/// error, since the checks read may be the new commit's.
+pub fn read_ci(gh: Gh, pr: &PrUrl, head: &str) -> Result<Ci, String> {
+    let checks = gh(&["pr", "checks", &pr.url(), "--json", "name,state,bucket"]);
+    let now = gh(&[
+        "pr",
+        "view",
+        &pr.url(),
+        "--json",
+        "headRefOid",
+        "--jq",
+        ".headRefOid",
+    ])?;
+    if now.trim() != head {
+        return Err(format!(
+            "the PR's head moved from {head} to {} during the review; review it again",
+            now.trim()
+        ));
+    }
+    Ok(match checks {
         Ok(out) => match serde_json::from_str::<Vec<PrCheck>>(&out) {
             Ok(checks) => Ci::Read(
                 checks
@@ -82,7 +99,7 @@ pub fn read_ci(gh: Gh, pr: &PrUrl) -> Ci {
         },
         Err(e) if e.contains("no checks reported") => Ci::Read(Vec::new()),
         Err(e) => Ci::Unreadable(e),
-    }
+    })
 }
 
 /// `test-results.md`: `## CI`, and `## Guided tests` until guidance fills it.
@@ -113,11 +130,16 @@ pub fn test_results(ci: &Ci, head: &str) -> String {
 
 pub const FIRST_REVIEW_COMMENTS: &str = "(PR comments intentionally not staged — first review on this PR; no prior bot probes exist for a reply to address)";
 const COMMENTS_UNAVAILABLE: &str = "(PR comments unavailable — gh fetch failed)";
-/// Markers on the hosted reviewer's own comments.
-const BOT_MARKERS: [&str; 2] = [
-    "<!-- knightwatch-reviewer:auto-post -->",
-    "<!-- knightwatch-reviewer:auto-trigger -->",
-];
+const AUTO_POST: &str = "<!-- knightwatch-reviewer:auto-post -->";
+const AUTO_TRIGGER: &str = "<!-- knightwatch-reviewer:auto-trigger -->";
+
+/// The hosted reviewer's own post: its first non-blank line starts with the
+/// auto-post marker (a reply quoting one keeps it), or it carries the
+/// re-request marker anywhere, as `lib/pr-comments.sh` decides.
+fn is_hosted_review(body: &str) -> bool {
+    let first = body.lines().map(str::trim).find(|l| !l.is_empty());
+    first.is_some_and(|l| l.starts_with(AUTO_POST)) || body.contains(AUTO_TRIGGER)
+}
 
 #[derive(Deserialize)]
 struct Comment {
@@ -152,7 +174,7 @@ pub fn pr_comments(gh: Gh, pr: &PrUrl, author: &str) -> String {
         .into_iter()
         .flatten()
         .filter(|c| c.user.kind != "Bot" && !c.body.trim().is_empty())
-        .filter(|c| !BOT_MARKERS.iter().any(|m| c.body.contains(m)))
+        .filter(|c| !is_hosted_review(&c.body))
         .collect();
     if comments.is_empty() {
         return "(no PR comments)".into();
@@ -191,22 +213,26 @@ mod tests {
         PrUrl::parse("https://github.com/acme/widgets/pull/7").unwrap()
     }
 
+    /// CI as read when `gh pr checks` answers `checks` and the PR's head
+    /// is still `h`.
+    fn ci(checks: Result<&str, &str>) -> Ci {
+        let gh = |args: &[&str]| match args[..2] {
+            ["pr", "view"] => Ok("h\n".to_string()),
+            _ => checks.map(str::to_string).map_err(str::to_string),
+        };
+        read_ci(&gh, &url(), "h").unwrap()
+    }
+
     #[test]
     fn ci_is_failed_running_passed_none_or_unreadable() {
         let checks = r#"[{"name":"build","state":"SUCCESS","bucket":"pass"},
             {"name":"lint","state":"FAILURE","bucket":"fail"},
             {"name":"e2e","state":"IN_PROGRESS","bucket":"pending"},
             {"name":"docs","state":"SKIPPED","bucket":"skipping"}]"#;
-        let ci = read_ci(&|_| Ok(checks.into()), &url());
-        assert_eq!(
-            ci.failed()
-                .iter()
-                .map(|c| c.name.as_str())
-                .collect::<Vec<_>>(),
-            ["lint"]
-        );
-        assert_eq!(ci.outcome(), "failed");
-        let text = test_results(&ci, &"a".repeat(40));
+        let read = ci(Ok(checks));
+        let failed: Vec<&str> = read.failed().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!((failed, read.outcome()), (vec!["lint"], "failed"));
+        let text = test_results(&read, &"a".repeat(40));
         assert!(text.starts_with("## CI\n\n**Outcome:** failed (checks on the reviewed commit aaaaaaa)\n\n| Check | Result |"));
         assert!(text.contains("| lint | failure |\n| e2e | in_progress |"));
         assert!(text.ends_with(
@@ -214,20 +240,25 @@ mod tests {
         ));
 
         let running = r#"[{"name":"build","state":"QUEUED","bucket":"pending"},{"name":"x","state":"CANCELLED","bucket":"cancel"}]"#;
-        let ci = read_ci(&|_| Ok(running.into()), &url());
-        assert_eq!((ci.outcome(), ci.failed().len()), ("running", 0));
-
-        let none = read_ci(
-            &|_| Err("gh failed: no checks reported on the 'x' branch".into()),
-            &url(),
-        );
+        let read = ci(Ok(running));
+        assert_eq!((read.outcome(), read.failed().len()), ("running", 0));
+        let none = ci(Err("gh failed: no checks reported on the 'x' branch"));
         assert_eq!((none.outcome(), none.failed().len()), ("no CI", 0));
-        let down = read_ci(&|_| Err("gh failed: HTTP 502".into()), &url());
-        assert_eq!(down, Ci::Unreadable("gh failed: HTTP 502".into()));
         assert_eq!(
-            read_ci(&|_| Ok("{}".into()), &url()).outcome(),
-            "unreadable"
+            ci(Err("gh failed: HTTP 502")),
+            Ci::Unreadable("gh failed: HTTP 502".into())
         );
+        assert_eq!(ci(Ok("{}")).outcome(), "unreadable");
+    }
+
+    #[test]
+    fn ci_read_after_the_head_moved_is_an_error() {
+        let gh = |args: &[&str]| match args[..2] {
+            ["pr", "view"] => Ok("b\n".to_string()),
+            _ => Ok("[]".to_string()),
+        };
+        let e = read_ci(&gh, &url(), "a").unwrap_err();
+        assert!(e.contains("the PR's head moved from a to b"), "{e}");
     }
 
     #[test]
@@ -235,7 +266,9 @@ mod tests {
         let pages = r#"[[
           {"user":{"login":"alice","type":"User"},"body":"Intentional:\nsee the spec.","created_at":"2026-12-01T12:00:00Z"},
           {"user":{"login":"octo","type":"User"},"body":"Agreed, drop probe 2.","created_at":"2026-12-01T11:00:00Z"},
-          {"user":{"login":"pat","type":"User"},"body":"<!-- knightwatch-reviewer:auto-post -->\nbot review","created_at":"2026-12-01T10:00:00Z"}
+          {"user":{"login":"pat","type":"User"},"body":"\n  <!-- knightwatch-reviewer:auto-post -->\nbot review","created_at":"2026-12-01T10:00:00Z"},
+          {"user":{"login":"carol","type":"User"},"body":"> <!-- knightwatch-reviewer:auto-post -->\n> bot review\n\nI disagree.","created_at":"2026-12-01T11:30:00Z"},
+          {"user":{"login":"pat","type":"User"},"body":"/review\n<!-- knightwatch-reviewer:auto-trigger -->","created_at":"2026-12-01T11:40:00Z"}
         ],[
           {"user":{"login":"dependabot[bot]","type":"Bot"},"body":"Bumps x.","created_at":"2026-12-01T13:00:00Z"}
         ]]"#;
@@ -255,8 +288,9 @@ mod tests {
             )
         );
         assert!(text.ends_with(
-            "## PR thread\n\n### @octo (operator) — 2026-12-01T11:00:00Z\n\n> Agreed, drop probe 2.\n\n### @alice (participant) — 2026-12-01T12:00:00Z\n\n> Intentional:\n> see the spec."
+            "## PR thread\n\n### @octo (operator) — 2026-12-01T11:00:00Z\n\n> Agreed, drop probe 2.\n\n### @carol (participant) — 2026-12-01T11:30:00Z\n\n> > <!-- knightwatch-reviewer:auto-post -->\n> > bot review\n> \n> I disagree.\n\n### @alice (participant) — 2026-12-01T12:00:00Z\n\n> Intentional:\n> see the spec."
         ));
+        assert!(!text.contains("/review"));
         assert_eq!(
             pr_comments(&|_| Ok("[[]]".into()), &url(), "octo"),
             "(no PR comments)"

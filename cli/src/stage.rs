@@ -81,7 +81,7 @@ pub fn stage(
         &["log", "--pretty=format:%h %s", &format!("{base}..{head}")],
     )?;
     let touched = diff(dir, &["--no-renames", "--name-only", "-z"], &range)?;
-    let ci = github::read_ci(gh, &pr.url);
+    let ci = github::read_ci(gh, &pr.url, head)?;
 
     let mut files = vec![
         ("review.md", review_md(dir, base)),
