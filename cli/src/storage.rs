@@ -1,0 +1,166 @@
+//! Completed review folders are the PR's review history.
+
+use crate::complexity::Budget;
+use crate::pr::{self, PrUrl};
+use crate::stage::EarlierReview;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+pub fn pr_dir(home: &Path, url: &PrUrl) -> PathBuf {
+    home.join(".knightwatch/repos")
+        .join(&url.owner)
+        .join(&url.repo)
+        .join(format!("pr-{}", url.number))
+}
+
+pub struct FrozenIntent {
+    pub intent: String,
+    pub complexity: Budget,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+enum Verdict {
+    #[serde(rename = "APPROVED")]
+    Approved,
+    #[serde(rename = "NOT APPROVED")]
+    NotApproved,
+}
+
+#[derive(Deserialize)]
+struct SavedVerdict {
+    head_sha: String,
+    verdict: Verdict,
+    reasons: Vec<Value>,
+    at: String,
+    report: PathBuf,
+}
+
+struct SavedReview {
+    id: String,
+    folder: PathBuf,
+    saved: SavedVerdict,
+}
+
+pub struct History(Vec<SavedReview>);
+
+impl History {
+    pub fn load(home: &Path, url: &PrUrl) -> Result<Self, String> {
+        let mut reviews = Vec::new();
+        for sha in subdirs(&pr_dir(home, url))? {
+            for folder in subdirs(&sha)? {
+                let path = folder.join("verdict.json");
+                let Some(text) = read_optional(&path)? else {
+                    continue;
+                };
+                let saved: SavedVerdict = serde_json::from_str(&text)
+                    .map_err(|e| format!("couldn't parse {}: {e}", path.display()))?;
+                if sha.file_name().and_then(|s| s.to_str()) != Some(&saved.head_sha) {
+                    return Err(format!("head commit does not match {}", path.display()));
+                }
+                reviews.push(SavedReview {
+                    id: folder.file_name().unwrap().to_string_lossy().into_owned(),
+                    folder,
+                    saved,
+                });
+            }
+        }
+        reviews.sort_by(|a, b| (&a.id, &a.saved.head_sha).cmp(&(&b.id, &b.saved.head_sha)));
+        Ok(Self(reviews))
+    }
+
+    /// Complete earlier reviews that supply staging's history, oldest first.
+    pub fn earlier(&self) -> Result<Vec<EarlierReview>, String> {
+        let mut earlier = Vec::new();
+        for review in &self.0 {
+            if review
+                .saved
+                .reasons
+                .iter()
+                .any(|r| r["code"] == "review_incomplete")
+            {
+                continue;
+            }
+            if let Some(aggregator) = read_optional(&review.folder.join("accepted/aggregator.md"))?
+            {
+                earlier.push(EarlierReview {
+                    sha: review.saved.head_sha.clone(),
+                    approved: review.saved.verdict == Verdict::Approved,
+                    at: review.saved.at.clone(),
+                    aggregator,
+                });
+            }
+        }
+        Ok(earlier)
+    }
+
+    pub fn frozen_intent(&self) -> Result<Option<FrozenIntent>, String> {
+        for review in &self.0 {
+            let path = review.folder.join("complexity.json");
+            if let (Some(intent), Some(complexity)) = (
+                read_optional(&review.folder.join("accepted/intent.md"))?,
+                read_optional(&path)?,
+            ) {
+                let complexity = serde_json::from_str(&complexity)
+                    .map_err(|e| format!("couldn't parse {}: {e}", path.display()))?;
+                return Ok(Some(FrozenIntent { intent, complexity }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn answer(&self, url: &PrUrl, head: &str) -> Value {
+        let reviews = self.0.iter().rev().map(|r| &r.saved);
+        let current = reviews.clone().find(|r| r.head_sha == head);
+        let (verdict, reasons) = match current {
+            Some(r) => (r.verdict, r.reasons.clone()),
+            None => (
+                Verdict::NotApproved,
+                vec![
+                    json!({"code": "no_review", "message": "The latest commit has no saved review."}),
+                ],
+            ),
+        };
+        let reviews: Vec<_> = reviews
+            .map(|r| {
+                json!({
+                    "sha": r.head_sha, "verdict": r.verdict, "at": r.at, "report": r.report
+                })
+            })
+            .collect();
+        json!({"pr": url.url(), "head_sha": head, "verdict": verdict, "reasons": reasons, "reviews": reviews})
+    }
+}
+
+pub fn check(url: &PrUrl) -> Result<Value, String> {
+    let head = pr::head(url)?;
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    Ok(History::load(Path::new(&home), url)?.answer(url, &head))
+}
+
+pub(crate) fn read_optional(path: &Path) -> Result<Option<String>, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("couldn't read {}: {e}", path.display())),
+    }
+}
+
+fn subdirs(path: &Path) -> Result<Vec<PathBuf>, String> {
+    let fail = |e| format!("couldn't list {}: {e}", path.display());
+    let entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(fail(e)),
+    };
+    let mut dirs = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(fail)?;
+        if entry.file_type().map_err(fail)?.is_dir() {
+            dirs.push(entry.path());
+        }
+    }
+    Ok(dirs)
+}

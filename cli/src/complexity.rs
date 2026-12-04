@@ -2,8 +2,10 @@
 //! label and comment marker: the PR body's expected net LOC, or intent's
 //! smaller estimate, against the PR's actual net LOC.
 
+use crate::plan::put;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 use std::sync::LazyLock;
 
 const ANY_FIELD: &str = "Goal|Outside users today|Minimal solution for that user count|Complexity added|Requested by|Size";
@@ -102,6 +104,27 @@ pub fn limit(expected: i64) -> i64 {
 /// The budget for `actual` net LOC: the body's expected figure or intent's
 /// estimate, whichever is smaller.
 pub fn assess(body: &str, actual: i64, model_expected: i64, sketch: &str) -> Budget {
+    measure(body, actual, model_expected, sketch, None)
+}
+
+/// Reuse the expected size and sketch while measuring this round's actual size.
+pub fn reassess(body: &str, actual: i64, frozen: &Budget) -> Budget {
+    measure(
+        body,
+        actual,
+        frozen.model_expected,
+        &frozen.sketch,
+        Some(frozen),
+    )
+}
+
+fn measure(
+    body: &str,
+    actual: i64,
+    model_expected: i64,
+    sketch: &str,
+    frozen: Option<&Budget>,
+) -> Budget {
     let body = body.replace("\r\n", "\n");
     let size = section(&body, "Size");
     let body_expected = number_after(
@@ -109,13 +132,19 @@ pub fn assess(body: &str, actual: i64, model_expected: i64, sketch: &str) -> Bud
         r"Expected(?:[ \t]+net[ \t]+LOC[ \t]*:?|[ \t]*:)",
     );
     let claimed = number_after(size.as_deref(), r"At convergence:[ \t]*(?:actual)?");
-    let (expected, source) = match body_expected {
-        Some(e) if e < model_expected => (e, Source::Author),
+    let (expected, source) = match (frozen, body_expected) {
+        (Some(budget), _) => (budget.expected, budget.source),
+        (None, Some(e)) if e < model_expected => (e, Source::Author),
         _ => (model_expected, Source::Model),
     };
     let over = actual > limit(expected);
     let mut note = format!(
-        "📐 Complexity budget: expected {expected:+} net LOC · actual {actual:+} · budget ≤ {:+} — {}",
+        "📐 Complexity budget: expected {expected:+} net LOC{} · actual {actual:+} · budget ≤ {:+} — {}",
+        if frozen.is_some() {
+            " (frozen at the first review)"
+        } else {
+            ""
+        },
         limit(expected),
         if over {
             "**over budget**"
@@ -123,6 +152,14 @@ pub fn assess(body: &str, actual: i64, model_expected: i64, sketch: &str) -> Bud
             "within budget"
         },
     );
+    if frozen.is_some() && source == Source::Author && body_expected != Some(expected) {
+        note += &match body_expected {
+            None => " · ⚠️ the body's Expected was removed after the first review".to_string(),
+            Some(e) => {
+                format!(" · ⚠️ the body's Expected was edited to {e:+} after the first review")
+            }
+        };
+    }
     if let Some(c) = claimed.filter(|c| *c != actual) {
         note += &format!(" · ⚠️ the body claims actual {c:+}, the diff measures {actual:+}");
     }
@@ -154,6 +191,15 @@ pub fn assess(body: &str, actual: i64, model_expected: i64, sketch: &str) -> Bud
         over,
         note,
     }
+}
+
+pub(crate) fn stage(folder: &Path, scratch: &Path, budget: &Budget) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(budget).map_err(|e| e.to_string())?;
+    put(&folder.join("complexity.json"), &json)?;
+    put(
+        &scratch.join("complexity.md"),
+        &format!("{}\n", budget.note),
+    )
 }
 
 #[cfg(test)]
