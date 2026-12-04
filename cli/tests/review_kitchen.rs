@@ -6,6 +6,7 @@ use knightwatch::kitchen::Kitchen;
 use knightwatch::plan::Plan;
 use knightwatch::pr::{Pr, PrUrl};
 use knightwatch::review;
+use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -90,7 +91,10 @@ case "$1" in
         echo '{{"agent":"sous","wiki_created":"{k}/wiki/rev"}}' ;;
   ls) printf '{{"kitchens":[{{"id":"other","cwd":"/elsewhere"}},{{"id":"rev","cwd":"%s"}}]}}\n' "$(cat "{k}/cwd")" ;;
   ticket) if [ "$(cat "{k}/stall" 2>/dev/null)" = ticket ]; then exec sleep 30; fi
-          if [ -f "{k}/finish" ]; then echo '{{"done":true,"gave_up":[]}}' > "$(cat "{k}/cwd")/result.json"; fi; echo '{{}}' ;;
+          folder=$(cat "{k}/cwd")
+          if [ -x "{k}/sous" ]; then "{k}/sous" "$folder" || exit 1; fi
+          if [ -f "{k}/finish" ]; then echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"; fi
+          echo '{{}}' ;;
   close) echo '{{"closed":true}}' ;;
   *) echo "unexpected kitchen $*" >&2; exit 1 ;;
 esac
@@ -148,6 +152,63 @@ esac
             .collect()
     }
 
+    fn command(&self) -> Command {
+        let bin = self.root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::copy(self.root.join("kitchen-bin"), bin.join("kitchen")).unwrap();
+        script(
+            &bin.join("gh"),
+            &format!(
+                r#"#!/bin/sh
+case "$1 $2" in
+  "pr view") if [ "$6" = --jq ] && [ "$7" = .headRefOid ]; then
+               printf '%s\n' '{head}'
+             else
+               printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"{head}","baseRefName":"main"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}"
+             fi ;;
+  "repo view") echo '{{"visibility":"PRIVATE"}}' ;;
+  "pr checks") echo '[]' ;;
+  "api --paginate") echo '[[]]' ;;
+  *) exit 1 ;;
+esac
+"#,
+                head = self.head
+            ),
+        );
+        let mut command = Command::new(env!("CARGO_BIN_EXE_knightwatch"));
+        command
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .env("HOME", &self.home)
+            .env("KITCHEN_HOME", &self.kh)
+            .env("KITCHEN_INSTANCE", "/the/callers/kitchen")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env(
+                "GIT_CONFIG_KEY_0",
+                format!("url.file://{}.insteadOf", self.origin.display()),
+            )
+            .env("GIT_CONFIG_VALUE_0", "https://github.com/acme/widgets.git");
+        command
+    }
+
+    fn answer(&self, args: &[&str], body: &str) -> Value {
+        let out = self
+            .command()
+            .args(args)
+            .env("KW_FIXTURE_PR_BODY", body)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
     fn pr_folder(&self) -> PathBuf {
         self.home.join(".knightwatch/repos/acme/widgets/pr-7")
     }
@@ -169,6 +230,83 @@ esac
                 .exists()
         );
     }
+}
+
+#[test]
+fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
+    let mut fx = Fx::new();
+    let url = fx.pr().url.url();
+    script(
+        &fx.kh.join("sous"),
+        &format!(
+            r#"#!/bin/sh
+set -eu
+folder="$1"
+kw="{}"
+mkdir -p "$folder/out"
+if [ -f "$folder/prompts/intent.md" ]; then
+  printf 'Inferred intent: Add b.\nMinimal fix estimate: 3 net LOC\nSmaller fix sketch: Add the file.\n' > "$folder/out/intent-a1.md"
+  "$kw" accept "$folder" intent
+fi
+for step in contract-drift copy data-integrity security shape tests; do
+  if [ -f "$folder/prompts/$step.md" ]; then
+    echo 'No probes.' > "$folder/out/$step-a1.md"
+    "$kw" accept "$folder" "$step"
+  fi
+done
+printf 'The change is ready.\n\nVERDICT: APPROVE\n' > "$folder/out/aggregator-a1.md"
+"$kw" accept "$folder" aggregator
+echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"
+"#,
+            env!("CARGO_BIN_EXE_knightwatch")
+        ),
+    );
+    let first = fx.answer(&["review", &url], "Adds b.");
+    let checked = fx.answer(&["check", &url], "Adds b.");
+    assert_eq!(first["verdict"], "APPROVED");
+    assert_eq!(checked["verdict"], first["verdict"]);
+    let first_head = fx.head.clone();
+    println!(
+        "review and check exit 0 with {} for {first_head}",
+        first["verdict"]
+    );
+
+    git(
+        &fx.origin,
+        &["checkout", "--quiet", "--detach", &first_head],
+    );
+    fs::write(fx.origin.join("c.txt"), "Follow-up\n").unwrap();
+    git(&fx.origin, &["add", "c.txt"]);
+    git(&fx.origin, &["commit", "--quiet", "-m", "Add c"]);
+    fx.head = git(&fx.origin, &["rev-parse", "HEAD"]);
+    git(&fx.origin, &["update-ref", "refs/pull/7/head", &fx.head]);
+
+    let second = fx.answer(&["review", &url], "**Size:** Expected net LOC: 1");
+    let folder = Path::new(second["report"].as_str().unwrap())
+        .parent()
+        .unwrap();
+    let plan = Plan::read(folder).unwrap();
+    assert_eq!(second["verdict"], "APPROVED");
+    assert!(plan.re_review);
+    assert_eq!(
+        plan.frozen_intent.as_deref(),
+        Some("Inferred intent: Add b.")
+    );
+    assert!(!folder.join("prompts/intent.md").exists());
+    let budget: Value =
+        serde_json::from_slice(&fs::read(folder.join("complexity.json")).unwrap()).unwrap();
+    assert_eq!(budget["expected"], 3);
+    assert_eq!(budget["actual"], 31);
+    assert!(
+        budget["note"]
+            .as_str()
+            .unwrap()
+            .contains("frozen at the first review")
+    );
+    println!(
+        "re-review reused intent and expected {} LOC, measured {} LOC",
+        budget["expected"], budget["actual"]
+    );
 }
 
 #[test]
@@ -313,36 +451,9 @@ impl Drop for KillOnDrop {
 #[test]
 fn ctrl_c_on_the_binary_exits_2_and_leaves_nothing() {
     let fx = Fx::new();
-    let bin = fx.root.join("bin");
-    fs::create_dir(&bin).unwrap();
-    fs::rename(fx.root.join("kitchen-bin"), bin.join("kitchen")).unwrap();
-    script(
-        &bin.join("gh"),
-        &format!(
-            r#"#!/bin/sh
-case "$1 $2" in
-  "pr view") case "$*" in *--jq*) echo '{0}'; exit ;; esac
-             echo '{{"title":"Add b","body":"Adds b.","author":{{"login":"octo"}},"headRefOid":"{0}","baseRefName":"main"}}' ;;
-  "repo view") echo '{{"visibility":"PRIVATE"}}' ;;
-  *) exit 1 ;;
-esac
-"#,
-            fx.head
-        ),
-    );
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let child = Command::new(env!("CARGO_BIN_EXE_knightwatch"))
+    let child = fx
+        .command()
         .args(["review", "https://github.com/acme/widgets/pull/7"])
-        .env("PATH", path)
-        .env("HOME", &fx.home)
-        .env("KITCHEN_HOME", &fx.kh)
-        .env("KITCHEN_INSTANCE", "/the/callers/kitchen")
-        .env("GIT_CONFIG_COUNT", "1")
-        .env(
-            "GIT_CONFIG_KEY_0",
-            format!("url.file://{}.insteadOf", fx.origin.display()),
-        )
-        .env("GIT_CONFIG_VALUE_0", "https://github.com/acme/widgets.git")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

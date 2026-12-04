@@ -91,10 +91,10 @@ pub fn net_lines(dir: &Path, range: &str) -> Result<i64, String> {
 
 /// A UTC start time plus a short random suffix, so IDs sort by time:
 /// `20261204T174011Z-6414`.
-pub fn review_id() -> String {
+pub fn review_id(at: &str) -> String {
     use std::hash::BuildHasher;
     let suffix = std::collections::hash_map::RandomState::new().hash_one(std::process::id());
-    let now = crate::rounds::utc_now().replace(['-', ':'], "");
+    let now = at.replace(['-', ':'], "");
     format!("{now}-{:04x}", suffix & 0xffff)
 }
 
@@ -110,7 +110,7 @@ pub fn put(path: &Path, text: &str) -> Result<(), String> {
 mod tests {
     #[test]
     fn review_ids_sort_by_time() {
-        let id = super::review_id();
+        let id = super::review_id("2026-12-04T17:40:11Z");
         assert_eq!(id.len(), "20261204T174011Z-6414".len(), "{id}");
         assert_eq!(&id[8..9], "T");
         assert_eq!(&id[15..17], "Z-");

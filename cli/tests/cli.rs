@@ -1,12 +1,42 @@
 //! The binary, with a fake `gh` first on PATH.
 
+mod common;
+
+use common::{AT, finished_review};
+use knightwatch::github::{Check, CheckState, Ci};
+use knightwatch::pr::{Pr, PrUrl};
 use knightwatch::prompts::{Facts, assemble};
+use knightwatch::review::finalize;
+use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const URL: &str = "https://github.com/acme/widgets/pull/7";
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const NEXT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn pr() -> Pr {
+    Pr {
+        url: PrUrl::parse(URL).unwrap(),
+        title: "Add widget totals".into(),
+        body: "Totals.".into(),
+        author: "octo".into(),
+        head_sha: HEAD.into(),
+        base_branch: "main".into(),
+        visibility: "public".into(),
+        linked_issues: vec![],
+    }
+}
+
+fn failed_ci() -> Ci {
+    Ci::Read(vec![Check {
+        name: "test".into(),
+        state: CheckState::Failed,
+        detail: "failure".into(),
+    }])
+}
 
 /// A fake `gh` answering `pr view` and `repo view` for acme/widgets#7, or
 /// failing the way `mode` says. Every call is logged to `calls`.
@@ -20,13 +50,12 @@ case "{mode}" in
   down) echo "error connecting to api.github.com" >&2; exit 1 ;;
 esac
 case "$1 $2" in
-  "pr view") echo '{{"title":"Add widget totals","body":"Totals.","author":{{"login":"octo"}},"headRefOid":"{sha}","baseRefName":"main"}}' ;;
+  "pr view") printf '{{"title":"Add widget totals","body":"Totals.","author":{{"login":"octo"}},"headRefOid":"%s","baseRefName":"main"}}\n' "${{FAKE_GH_HEAD:-{HEAD}}}" ;;
   "repo view") echo '{{"visibility":"PUBLIC"}}' ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
 esac
 "#,
         log = dir.join("calls").display(),
-        sha = "a".repeat(40),
     );
     let gh = dir.join("gh");
     fs::write(&gh, script).unwrap();
@@ -42,23 +71,24 @@ struct Run {
 fn run_with(bin: &Path, mode: &str, args: &[&str]) -> (Run, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     fake_gh(dir.path(), mode);
-    let path = format!(
-        "{}:{}",
-        dir.path().display(),
-        std::env::var("PATH").unwrap()
-    );
+    (invoke(bin, dir.path(), HEAD, args), dir)
+}
+
+fn invoke(bin: &Path, dir: &Path, head: &str, args: &[&str]) -> Run {
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
     let out = Command::new(bin)
         .args(args)
         .env("PATH", path)
-        .current_dir(dir.path())
+        .env("HOME", dir)
+        .env("FAKE_GH_HEAD", head)
+        .current_dir(dir)
         .output()
         .unwrap();
-    let run = Run {
+    Run {
         code: out.status.code().unwrap(),
         stdout: String::from_utf8(out.stdout).unwrap(),
         stderr: String::from_utf8(out.stderr).unwrap(),
-    };
-    (run, dir)
+    }
 }
 
 fn bin() -> PathBuf {
@@ -133,19 +163,154 @@ fn the_three_gh_failures_say_which_it_was() {
 }
 
 #[test]
-fn guidance_check_and_merge_are_not_built_yet() {
+fn guidance_and_merge_are_not_built_yet() {
     for (args, name) in [
         (
             vec!["review", URL, "--guidance", "run just test"],
             "review --guidance",
         ),
-        (vec!["check", URL], "check"),
         (vec!["merge", URL, "--", "--squash"], "merge"),
     ] {
         assert_eq!(
             fails(&run("ok", &args)),
             format!("knightwatch: {name} isn't built yet")
         );
+    }
+}
+
+#[test]
+fn check_reports_saved_verdicts_for_the_exact_head_and_lists_history() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_gh(dir.path(), "ok");
+    let pr = pr();
+    let first = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
+    let ci = Ci::Read(vec![]);
+    let review = finalize(&pr, &first, AT, &ci).unwrap();
+    let review_code = knightwatch::print_result(&review);
+    assert_eq!(review_code, 0);
+    assert_eq!(review["pending"], json!(["tidy imports", "rename field"]));
+    assert!(Path::new(review["report"].as_str().unwrap()).is_absolute());
+    assert_eq!(
+        fs::read_to_string(first.join("report.html")).unwrap(),
+        "<h1>APPROVED</h1>\n"
+    );
+
+    let mut next = pr.clone();
+    next.head_sha = NEXT.into();
+    finished_review(dir.path(), &next, "20261204T093500Z-bbbb", None);
+    let check = |head| {
+        let run = invoke(&bin(), dir.path(), head, &["check", URL]);
+        assert!(run.stderr.is_empty(), "{}", run.stderr);
+        println!("check exit {} {}", run.code, run.stdout.trim_end());
+        (
+            run.code,
+            serde_json::from_str::<Value>(&run.stdout).unwrap(),
+        )
+    };
+    let (code, same_head) = check(HEAD);
+    assert_eq!(code, review_code);
+    assert_eq!(
+        same_head,
+        json!({
+            "pr": URL, "head_sha": HEAD, "verdict": review["verdict"], "reasons": [],
+            "reviews": [{"sha": HEAD, "verdict": "APPROVED", "at": AT, "report": review["report"]}],
+        })
+    );
+    let (code, next_head) = check(NEXT);
+    assert_eq!(code, 1);
+    assert_eq!(next_head["verdict"], "NOT APPROVED");
+    assert_eq!(next_head["reasons"][0]["code"], "no_review");
+    assert_eq!(next_head["reviews"], same_head["reviews"]);
+
+    let later = finished_review(dir.path(), &pr, "20261204T094000Z-cccc", None);
+    fs::write(
+        later.join("accepted/aggregator.md"),
+        "Change requested.\nVERDICT: COMMENT\n",
+    )
+    .unwrap();
+    let later_review = finalize(&pr, &later, "2026-12-04T09:40:00Z", &ci).unwrap();
+    let review_code = knightwatch::print_result(&later_review);
+    assert_eq!(review_code, 1);
+    let (code, checked) = check(HEAD);
+    assert_eq!(code, review_code);
+    assert_eq!(checked["reasons"], later_review["reasons"]);
+    assert_eq!(checked["reviews"][0]["report"], later_review["report"]);
+    assert_eq!(checked["reviews"][1]["report"], review["report"]);
+}
+
+#[test]
+fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let pr = pr();
+    let clear = Ci::Read(vec![]);
+    for (index, (step, output, ci, expected, detail)) in [
+        (
+            "aggregator",
+            Some("Change requested.\nVERDICT: COMMENT\n"),
+            &clear,
+            "needs_changes",
+            "final editor",
+        ),
+        (
+            "aggregator",
+            None,
+            &clear,
+            "review_incomplete",
+            "aggregator",
+        ),
+        ("intent", None, &clear, "review_incomplete", "intent"),
+        ("shape", None, &clear, "review_incomplete", "shape"),
+        (
+            "critic-shape",
+            None,
+            &clear,
+            "review_incomplete",
+            "critic-shape",
+        ),
+        ("", None, &failed_ci(), "ci_failed", "CI failed"),
+        (
+            "",
+            None,
+            &Ci::Unreadable("gh pr checks failed".into()),
+            "review_incomplete",
+            "CI could not be read",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let folder = finished_review(
+            dir.path(),
+            &pr,
+            &format!("20261204T09300{index}Z-aaaa"),
+            None,
+        );
+        if !step.is_empty() {
+            let accepted = folder.join(format!("accepted/{step}.md"));
+            match output {
+                Some(text) => fs::write(accepted, text).unwrap(),
+                None => fs::remove_file(accepted).unwrap(),
+            }
+        }
+        let result = finalize(&pr, &folder, AT, ci).unwrap();
+        assert_eq!(result["verdict"], "NOT APPROVED", "{result}");
+        let reasons = result["reasons"].as_array().unwrap();
+        assert_eq!(reasons.len(), 1, "{result}");
+        assert_eq!(reasons[0]["code"], expected, "{result}");
+        assert!(
+            reasons[0]["message"].as_str().unwrap().contains(detail),
+            "{result}"
+        );
+        let mut saved: Value =
+            serde_json::from_str(&fs::read_to_string(folder.join("verdict.json")).unwrap())
+                .unwrap();
+        assert_eq!(saved.as_object_mut().unwrap().remove("at"), Some(json!(AT)));
+        assert_eq!(
+            saved.as_object_mut().unwrap().remove("guidance"),
+            Some(Value::Null)
+        );
+        assert_eq!(saved, result);
+        println!("{expected} {detail}: {}", reasons[0]);
     }
 }
 

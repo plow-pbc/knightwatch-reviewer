@@ -15,6 +15,7 @@ pub mod review;
 pub mod rounds;
 pub mod siblings;
 pub mod stage;
+pub mod storage;
 pub mod worktree;
 
 /// Exit codes: approved or merged; not approved; anything else.
