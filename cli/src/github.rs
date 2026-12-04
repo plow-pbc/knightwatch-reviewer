@@ -1,5 +1,6 @@
 //! What staging reads from GitHub besides the PR itself: CI for
-//! `test-results.md` and the comment thread for `pr-comments.md`.
+//! `test-results.md` and the comment thread for `pr-comments.md`; and the
+//! review's own comment on the PR.
 
 use crate::pr::PrUrl;
 use serde::Deserialize;
@@ -133,16 +134,27 @@ const COMMENTS_UNAVAILABLE: &str = "(PR comments unavailable — gh fetch failed
 const AUTO_POST: &str = "<!-- knightwatch-reviewer:auto-post -->";
 const AUTO_TRIGGER: &str = "<!-- knightwatch-reviewer:auto-trigger -->";
 
+/// The first line of the knightwatch CLI's own comment on a PR.
+pub const CLI_MARKER: &str = "<!-- knightwatch-cli:review -->";
+
+fn first_line(body: &str) -> Option<&str> {
+    body.lines().map(str::trim).find(|l| !l.is_empty())
+}
+
 /// The hosted reviewer's own post: its first non-blank line starts with the
 /// auto-post marker (a reply quoting one keeps it), or it carries the
-/// re-request marker anywhere, as `lib/pr-comments.sh` decides.
-fn is_hosted_review(body: &str) -> bool {
-    let first = body.lines().map(str::trim).find(|l| !l.is_empty());
-    first.is_some_and(|l| l.starts_with(AUTO_POST)) || body.contains(AUTO_TRIGGER)
+/// re-request marker anywhere, as `lib/pr-comments.sh` decides. Or the
+/// CLI's own comment.
+fn is_review(body: &str) -> bool {
+    let first = first_line(body);
+    first.is_some_and(|l| l.starts_with(AUTO_POST) || l == CLI_MARKER)
+        || body.contains(AUTO_TRIGGER)
 }
 
 #[derive(Deserialize)]
 struct Comment {
+    #[serde(default)]
+    id: u64,
     user: User,
     #[serde(default)]
     body: String,
@@ -160,21 +172,14 @@ struct User {
 /// order, bots and the hosted reviewer's posts dropped, each quoted. The
 /// PR's author is the operator.
 pub fn pr_comments(gh: Gh, pr: &PrUrl, author: &str) -> String {
-    let path = format!(
-        "repos/{}/{}/issues/{}/comments?per_page=100",
-        pr.owner, pr.repo, pr.number
-    );
-    let pages = gh(&["api", "--paginate", "--slurp", &path])
-        .ok()
-        .and_then(|out| serde_json::from_str::<Vec<Vec<Comment>>>(&out).ok());
-    let Some(pages) = pages else {
+    let Ok(pages) = comments(gh, pr) else {
         return COMMENTS_UNAVAILABLE.into();
     };
     let mut comments: Vec<Comment> = pages
         .into_iter()
         .flatten()
         .filter(|c| c.user.kind != "Bot" && !c.body.trim().is_empty())
-        .filter(|c| !is_hosted_review(&c.body))
+        .filter(|c| !is_review(&c.body))
         .collect();
     if comments.is_empty() {
         return "(no PR comments)".into();
@@ -203,6 +208,34 @@ pub fn pr_comments(gh: Gh, pr: &PrUrl, author: &str) -> String {
         ));
     }
     out.trim_end_matches('\n').to_string()
+}
+
+fn comments(gh: Gh, pr: &PrUrl) -> Result<Vec<Vec<Comment>>, String> {
+    let path = format!(
+        "repos/{}/{}/issues/{}/comments?per_page=100",
+        pr.owner, pr.repo, pr.number
+    );
+    let out = gh(&["api", "--paginate", "--slurp", &path])?;
+    serde_json::from_str(&out)
+        .map_err(|e| format!("gh's answer wasn't what knightwatch expected: {e}"))
+}
+
+/// Sets the gh user's comment on `pr` that starts with `CLI_MARKER` to
+/// `body`, creating it if there is none; returns the comment's URL.
+pub fn post_review(gh: Gh, pr: &PrUrl, body: &str) -> Result<String, String> {
+    let login = gh(&["api", "user", "--jq", ".login"])?;
+    let ours = comments(gh, pr)?
+        .into_iter()
+        .flatten()
+        .find(|c| c.user.login == login.trim() && first_line(&c.body) == Some(CLI_MARKER));
+    let issues = format!("repos/{}/{}/issues", pr.owner, pr.repo);
+    let (method, path) = match ours {
+        Some(c) => ("PATCH", format!("{issues}/comments/{}", c.id)),
+        None => ("POST", format!("{issues}/{}/comments", pr.number)),
+    };
+    let body = format!("body={body}");
+    let url = gh(&["api", "-X", method, &path, "-f", &body, "--jq", ".html_url"])?;
+    Ok(url.trim().into())
 }
 
 #[cfg(test)]
@@ -268,7 +301,8 @@ mod tests {
           {"user":{"login":"octo","type":"User"},"body":"Agreed, drop probe 2.","created_at":"2026-12-01T11:00:00Z"},
           {"user":{"login":"pat","type":"User"},"body":"\n  <!-- knightwatch-reviewer:auto-post -->\nbot review","created_at":"2026-12-01T10:00:00Z"},
           {"user":{"login":"carol","type":"User"},"body":"> <!-- knightwatch-reviewer:auto-post -->\n> bot review\n\nI disagree.","created_at":"2026-12-01T11:30:00Z"},
-          {"user":{"login":"pat","type":"User"},"body":"/review\n<!-- knightwatch-reviewer:auto-trigger -->","created_at":"2026-12-01T11:40:00Z"}
+          {"user":{"login":"pat","type":"User"},"body":"/review\n<!-- knightwatch-reviewer:auto-trigger -->","created_at":"2026-12-01T11:40:00Z"},
+          {"user":{"login":"octo","type":"User"},"body":"\n<!-- knightwatch-cli:review -->\n## knightwatch: APPROVED","created_at":"2026-12-01T11:50:00Z"}
         ],[
           {"user":{"login":"dependabot[bot]","type":"Bot"},"body":"Bumps x.","created_at":"2026-12-01T13:00:00Z"}
         ]]"#;
