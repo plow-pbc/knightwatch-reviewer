@@ -129,7 +129,7 @@ fn placeholders(text: &str) -> impl Iterator<Item = &str> {
 
 /// `text` without a leading `<!-- … -->` maintainer comment, ended at the
 /// first `-->`, as the fleet's `_strip_leading_html_comment` does.
-fn strip_leading_comment(text: &str) -> &str {
+pub fn strip_leading_comment(text: &str) -> &str {
     if !text.trim_start().starts_with("<!--") {
         return text;
     }

@@ -1,10 +1,10 @@
 //! The review material that comes from the diff and the PR (§4.2), staged
 //! into the worktree's `.codex-scratch/` under the names the prompts use.
 
-use crate::git;
+use crate::github::{self, Ci, Gh};
 use crate::pr::Pr;
-use crate::prompts;
 use crate::worktree::Worktree;
+use crate::{git, prompts, rounds, siblings};
 use std::fs;
 use std::path::Path;
 
@@ -16,11 +16,28 @@ pub const DEFAULT_REVIEW_MD: &str = include_str!("../../prompts/default-review.m
 /// A plain patch, whatever diff tool the user configured.
 const DIFF_FLAGS: [&str; 2] = ["--no-ext-diff", "--no-color"];
 
-/// An earlier review of the PR.
+/// The fleet's `SPECIALIST_MIN_LOC`: a specialist runs only when the
+/// reviewed diff has at least this many changed lines.
+pub const FLOORS: [(&str, u64); 8] = [
+    ("security", 20),
+    ("data-integrity", 20),
+    ("architecture-refined", 50),
+    ("contract-drift", 0),
+    ("tests", 20),
+    ("shape", 0),
+    ("consumers", 200),
+    ("copy", 0),
+];
+
+/// An earlier review of the PR with a final review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EarlierReview {
     pub sha: String,
     pub approved: bool,
+    /// When it ran, `YYYY-MM-DDTHH:MM:SSZ`.
+    pub at: String,
+    /// The final editor's review.
+    pub aggregator: String,
 }
 
 /// What this review covers, from the latest earlier review's commit.
@@ -46,16 +63,21 @@ pub struct Staged {
     pub scope: Scope,
     /// Additions plus deletions in `diff.patch`.
     pub changed_lines: u64,
+    pub ci: Ci,
+    /// Specialists under their floor, which don't run.
+    pub skipped: Vec<&'static str>,
 }
 
-/// Writes this chunk's files into `.codex-scratch/`, replacing any the PR
-/// carries. `earlier` is the PR's earlier reviews, oldest first; `home` is
-/// the user's home. An empty diff is an error.
+/// Writes the review material into `.codex-scratch/`, replacing any the PR
+/// carries, and sibling copies into `.siblings/`. `earlier` is the PR's
+/// earlier reviews, oldest first; `home` is the user's home. An empty diff
+/// is an error.
 pub fn stage(
     pr: &Pr,
     wt: &Worktree,
     earlier: &[EarlierReview],
     home: &Path,
+    gh: Gh,
 ) -> Result<Staged, String> {
     let dir = &wt.dir;
     let (base, head) = (&wt.base_sha, &wt.head_sha);
@@ -78,6 +100,16 @@ pub fn stage(
         &["log", "--pretty=format:%h %s", &format!("{base}..{head}")],
     )?;
     let touched = diff(dir, &["--no-renames", "--name-only", "-z"], &range)?;
+    let ci = github::read_ci(gh, &pr.url);
+    let listed = git::run(
+        dir,
+        &["cat-file", "blob", &format!("{base}:.knightwatch/siblings")],
+    )
+    .unwrap_or_default();
+    let own = format!("{}/{}", pr.url.owner, pr.url.repo);
+    let search_roots = siblings::copy(dir, home, &listed, &own)?;
+    let loc_trend = rounds::loc_trend(dir, base, head, earlier);
+    let skipped = under_floor(changed_lines);
 
     let mut files = vec![
         ("review.md", review_md(dir, base)),
@@ -97,8 +129,31 @@ pub fn stage(
             trim(prompts::file("probe-schema.md").unwrap()).to_string(),
         ),
         ("dead-code-static.md", String::new()),
+        ("search-roots.md", search_roots),
+        (
+            "prior-art.md",
+            siblings::prior_art(&patch, dir, pr.visibility == "public"),
+        ),
+        ("test-results.md", github::test_results(&ci, head)),
+        ("previous-review.md", rounds::previous_review(earlier)),
+        (
+            "pr-comments.md",
+            match latest {
+                None => github::FIRST_REVIEW_COMMENTS.to_string(),
+                Some(_) => github::pr_comments(gh, &pr.url, &pr.author),
+            },
+        ),
+        (
+            "reeval-status.md",
+            rounds::reeval_status(&loc_trend, earlier),
+        ),
+        ("loc-trend.md", loc_trend),
     ];
+    if !skipped.is_empty() {
+        files.push(("skipped-angles.md", skipped_angles(changed_lines, &skipped)));
+    }
     if latest.is_some() {
+        files.push(("prior-reviews.md", rounds::prior_reviews(earlier)));
         let full = match scope {
             Scope::Incremental { .. } => diff(dir, &[], &full_range)?,
             _ => patch.clone(),
@@ -117,7 +172,32 @@ pub fn stage(
     Ok(Staged {
         scope,
         changed_lines,
+        ci,
+        skipped,
     })
+}
+
+/// Specialists whose floor is above `changed_lines`, in the fleet's order.
+pub fn under_floor(changed_lines: u64) -> Vec<&'static str> {
+    FLOORS
+        .iter()
+        .filter(|(_, floor)| changed_lines < *floor)
+        .map(|(s, _)| *s)
+        .collect()
+}
+
+/// `skipped-angles.md` (`_skipped_angles_doc`): each skipped specialist's
+/// own prompt, for the final editor to screen the diff with.
+fn skipped_angles(changed_lines: u64, skipped: &[&str]) -> String {
+    let mut out = format!(
+        "# Skipped angles\n\nThis diff is {changed_lines} changed lines. Screen the skipped specialist prompts below.\n\n"
+    );
+    for angle in skipped {
+        let body = prompts::file(&format!("specialists/{angle}.md")).unwrap();
+        let body = prompts::strip_leading_comment(body).trim();
+        out.push_str(&format!("## {angle}\n\n{body}\n\n"));
+    }
+    out
 }
 
 /// The fleet stages command output through `$(…)`, which drops trailing
@@ -278,6 +358,56 @@ mod tests {
         );
         pr.linked_issues.clear();
         assert!(author_intent(&pr).ends_with("explanation)\n\nBecause."));
+    }
+
+    #[test]
+    fn floors_are_the_fleets_in_its_order() {
+        let src =
+            fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../lib/pipeline.py")).unwrap();
+        let start = src.find("SPECIALIST_MIN_LOC = {").unwrap();
+        let table = &src[start..start + src[start..].find('}').unwrap()];
+        let fleet: Vec<String> = table
+            .split(['{', ','])
+            .skip(1)
+            .map(|pair| pair.split_whitespace().collect())
+            .filter(|pair: &String| !pair.is_empty())
+            .collect();
+        let ours: Vec<String> = FLOORS.iter().map(|(s, n)| format!("\"{s}\":{n}")).collect();
+        assert_eq!(fleet, ours);
+        assert_eq!(
+            under_floor(0),
+            [
+                "security",
+                "data-integrity",
+                "architecture-refined",
+                "tests",
+                "consumers"
+            ]
+        );
+        assert_eq!(under_floor(50), ["consumers"]);
+        assert!(under_floor(200).is_empty());
+    }
+
+    #[test]
+    fn skipped_angles_are_the_fleets() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let script = "import sys; sys.path.insert(0, sys.argv[1] + '/lib'); import pipeline; from pathlib import Path; \
+                      sys.stdout.write(pipeline._skipped_angles_doc(Path(sys.argv[1]) / 'prompts', 12, sys.argv[2:]))";
+        let skipped = under_floor(12);
+        let out = std::process::Command::new("python3")
+            .args(["-I", "-c", script, root])
+            .args(&skipped)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            skipped_angles(12, &skipped)
+        );
     }
 
     #[test]
