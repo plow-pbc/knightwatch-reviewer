@@ -67,10 +67,11 @@ Results: ~/.knightwatch/repos/OWNER/REPO/pr-N/SHA/REVIEW-ID/
   verdict.json            the saved verdict
   Don't edit anything there: later reviews build on it.
 
-Needs: gh signed in; kitchen release 15 or newer; Claude Code signed in
-(Codex optional, for critics); Claude Code trusting ~/.knightwatch, once:
-cd ~/.knightwatch && claude, then answer yes; a clone at ~/plow-pbc/REPO
-(else one is made under ~/.knightwatch/work/, also trusted once).
+Needs: gh signed in; kitchen release 15 or newer; Codex signed in (it runs
+every review step); Claude Code signed in (it runs the review kitchen) and
+trusting ~/.knightwatch, once: cd ~/.knightwatch && claude, then answer yes;
+a clone at ~/plow-pbc/REPO (else one is made under ~/.knightwatch/work/,
+also trusted once).
 ";
 
 fn main() {
