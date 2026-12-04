@@ -76,6 +76,15 @@ for token in "  dind-1:" "  reviewer-1:" "  dind-4:" "  reviewer-4:" \
              "image: knightwatch-reviewer:dev-$(git -C "$REPO_ROOT" rev-parse HEAD | cut -c1-12)"; do
     grep -qF "$token" "$SANDBOX/out.yml" || fail "render is missing: $token"
 done
+# The dind netns fences the Codex UID off the unauthenticated daemon; the fence
+# names that UID literally, so it must be the one the image gives codex-reviewer.
+codex_uid=$(sed -n 's/.*--uid \([0-9]*\) codex-reviewer.*/\1/p' "$REPO_ROOT/docker/Dockerfile")
+[ -n "$codex_uid" ] || fail "cannot read codex-reviewer's UID from docker/Dockerfile"
+for token in "--uid-owner $codex_uid -j KWR_CODEX_EGRESS" \
+             'iptables -A KWR_CODEX_EGRESS -d "$$net" -j REJECT' "127.0.0.0/8" \
+             'exec dockerd-entrypoint.sh "$$@"'; do
+    grep -qF -- "$token" "$SANDBOX/out.yml" || fail "dind egress fence is missing: $token"
+done
 grep -qF '/home/reviewer-test/.docker' "$SANDBOX/out.yml" \
     && fail "rendered reviewer service exposes registry credentials to PR-controlled tests"
 grep -qF codex-account-c "$SANDBOX/out.yml" && fail "a commented fleet.conf row was rendered"

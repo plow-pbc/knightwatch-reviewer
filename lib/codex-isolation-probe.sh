@@ -21,4 +21,10 @@ done
 command gh auth status >/dev/null 2>&1 \
     && fail "GitHub CLI found credentials in the Codex child context"
 
-echo "[codex-isolation] PASS: token env empty; protected paths and gh auth unavailable"
+# The dind daemon is unauthenticated: reaching it is host root and every mounted
+# secret. review-loop.sh runs this only after root has reached the daemon, so a
+# refused connection here is the netns fence, not a daemon still starting.
+curl -s -m 3 -o /dev/null http://127.0.0.1:2375/_ping \
+    && fail "Codex can reach the dind daemon at 127.0.0.1:2375"
+
+echo "[codex-isolation] PASS: token env empty; protected paths, gh auth and the dind daemon unavailable"

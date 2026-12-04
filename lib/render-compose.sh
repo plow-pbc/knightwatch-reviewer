@@ -218,6 +218,32 @@ x-dind: &dind
   # collides on the port, so dockerd dies with "bind: address already in use".
   # Leading with `dockerd` skips the injection, binding ONLY the hosts below.
   command: ["dockerd", "--host=unix:///var/run/docker.sock", "--host=tcp://127.0.0.1:2375"]
+  # The daemon above is unauthenticated and privileged, and the review agents run
+  # Codex with its sandbox bypassed (its bwrap sandbox cannot create namespaces
+  # under docker's default seccomp) in this same netns. So the netns owner fences
+  # the Codex UID (codex-reviewer, 10002 in docker/Dockerfile) off every local
+  # and private destination before dockerd starts: the daemon and scenario ports
+  # on loopback, the host and its LAN/tailnet, cloud metadata. Public egress (the
+  # model API) and docker's embedded DNS stay open; root and reviewer-test keep
+  # the daemon. review-loop.sh proves the fence from the Codex UID at startup,
+  # and `set -e` keeps a failed rule from bringing up an unfenced daemon.
+  entrypoint:
+    - sh
+    - -ec
+    - |
+      for ipt in iptables ip6tables; do
+        $$ipt -N KWR_CODEX_EGRESS
+        $$ipt -I OUTPUT -m owner --uid-owner 10002 -j KWR_CODEX_EGRESS
+      done
+      iptables -A KWR_CODEX_EGRESS -d 127.0.0.11 -j RETURN
+      for net in 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16; do
+        iptables -A KWR_CODEX_EGRESS -d "$$net" -j REJECT
+      done
+      for net in ::1/128 fc00::/7 fe80::/10; do
+        ip6tables -A KWR_CODEX_EGRESS -d "$$net" -j REJECT
+      done
+      exec dockerd-entrypoint.sh "$$@"
+    - dind-entrypoint
   mem_limit: 12g
 
 # Shared reviewer service contract (everything identical across accounts).
