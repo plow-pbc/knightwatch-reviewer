@@ -108,6 +108,7 @@ All of these must hold on the PR's **latest commit**:
 - `gh` signed in
 - `kitchen` (release 15 or newer)
 - Claude Code signed in (plus Codex optionally, so critics run on the other AI backend)
+- Claude Code trusting `~/.knightwatch`, once: `mkdir -p ~/.knightwatch && cd ~/.knightwatch && claude`, then answer yes (each review's kitchen starts there)
 - A local clone at `~/plow-pbc/<repo>` (otherwise `knightwatch` makes its own clone under `~/.knightwatch/work/`, which Claude asks you to trust once)
 
 ## What it doesn't do

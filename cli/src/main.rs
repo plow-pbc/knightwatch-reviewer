@@ -1,7 +1,11 @@
+use knightwatch::kitchen::Kitchen;
 use knightwatch::pr::{self, PrUrl};
 use knightwatch::print_error;
 use knightwatch::prompts::{self, Facts};
-use std::path::Path;
+use signal_hook::consts::{SIGINT, SIGTERM};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 const HELP: &str = "\
 knightwatch runs a knightwatch review of a GitHub pull request on your own
@@ -41,7 +45,8 @@ fn run(args: &[String]) -> Result<i32, String> {
             println!("knightwatch {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
-        ["review", url] | ["review", url, "--guidance", _] => not_built("review", url),
+        ["review", url] => review(url),
+        ["review", url, "--guidance", _] => not_built("review --guidance", url),
         ["check", url] => not_built("check", url),
         ["merge", url] => not_built("merge", url),
         ["merge", url, "--", ..] => not_built("merge", url),
@@ -64,6 +69,31 @@ fn run(args: &[String]) -> Result<i32, String> {
             "unrecognized arguments {args:?}; see knightwatch --help"
         )),
     }
+}
+
+/// Runs the review to a finished review folder, then stops: the verdict
+/// comes in a later release.
+fn review(url: &str) -> Result<i32, String> {
+    let pr = pr::look_up(&PrUrl::parse(url)?)?;
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
+    let stop = Arc::new(AtomicBool::new(false));
+    for signal in [SIGINT, SIGTERM] {
+        signal_hook::flag::register(signal, stop.clone()).map_err(|e| e.to_string())?;
+    }
+    let kitchen = Kitchen::from_env(&home);
+    let finished = knightwatch::review::run(
+        &pr,
+        &home,
+        &pr.url.git_url(),
+        &pr::gh,
+        &kitchen,
+        knightwatch::review::DEADLINE,
+        &stop,
+    )?;
+    Err(format!(
+        "the review finished in {}, but its verdict isn't built yet",
+        finished.folder.display()
+    ))
 }
 
 /// For the review kitchen's sous: checks and stages a step's output.
