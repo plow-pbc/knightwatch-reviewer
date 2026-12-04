@@ -397,10 +397,9 @@ fn check_reports_saved_verdicts_for_the_exact_head_and_lists_history() {
     assert_eq!(review_code, 0);
     assert_eq!(review["pending"], json!(["tidy imports", "rename field"]));
     assert!(Path::new(review["report"].as_str().unwrap()).is_absolute());
-    assert_eq!(
-        fs::read_to_string(first.join("report.html")).unwrap(),
-        "<h1>APPROVED</h1>\n"
-    );
+    let html = fs::read_to_string(first.join("report.html")).unwrap();
+    assert!(html.contains(">APPROVED</h1>"));
+    assert!(html.contains("<li>tidy imports</li>"));
 
     let mut next = pr.clone();
     next.head_sha = NEXT.into();
@@ -471,6 +470,48 @@ fn incomplete_review_is_listed_but_cannot_be_an_incremental_baseline() {
     assert_eq!(earlier.len(), 1, "{earlier:?}");
     assert_eq!(earlier[0].sha, HEAD);
     println!("check lists the incomplete review; the baseline remains {HEAD}");
+}
+
+#[test]
+fn report_renders_markdown_and_escapes_raw_html() {
+    let dir = tempfile::tempdir().unwrap();
+    let pr = pr();
+    let folder = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
+    fs::write(
+        folder.join("accepted/aggregator.md"),
+        "## Widget checks\n\n- Tested the **constructor**.\n\n<script>alert('block')</script>\n\nInline <script>alert('inline')</script>.\n\nVERDICT: APPROVE — pending: tidy <imports>\n",
+    ).unwrap();
+    let result = finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap();
+    assert_eq!(result["verdict"], "APPROVED");
+    let html = fs::read_to_string(folder.join("report.html")).unwrap();
+    for snippet in [
+        ">APPROVED</h1>",
+        "<li>tidy &lt;imports&gt;</li>",
+        r#"<a href="https://github.com/acme/widgets/pull/7">"#,
+        HEAD,
+        "<h2>Widget checks</h2>",
+        "<li>Tested the <strong>constructor</strong>.</li>",
+        "&lt;script&gt;alert('block')&lt;/script&gt;",
+        "&lt;script&gt;alert('inline')&lt;/script&gt;",
+    ] {
+        assert!(html.contains(snippet), "missing {snippet:?} in {html}");
+    }
+    assert!(!html.contains("<script"));
+    println!("{} · script tags rendered as text", result["verdict"]);
+}
+
+#[test]
+fn report_shows_the_reasons() {
+    let dir = tempfile::tempdir().unwrap();
+    let pr = pr();
+    let folder = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
+    let ci = Ci::Unreadable("test service said <unavailable>".into());
+    let result = finalize(&pr, &folder, AT, &ci).unwrap();
+    assert_eq!(result["verdict"], "NOT APPROVED");
+    let html = fs::read_to_string(folder.join("report.html")).unwrap();
+    assert!(html.contains(">NOT APPROVED</h1>"));
+    assert!(html.contains("<li>CI could not be read: test service said &lt;unavailable&gt;</li>"));
+    println!("{} · {}", result["verdict"], result["reasons"]);
 }
 
 #[test]
