@@ -1,6 +1,8 @@
 //! The fleet's `prompts/`, built into the binary, and each step's full
 //! prompt assembled as `lib/pipeline.py`'s `build_prompt` assembles it.
 
+use std::sync::LazyLock;
+
 macro_rules! prompt_files {
     ($($name:literal),* $(,)?) => {
         &[$(($name, include_str!(concat!("../../prompts/", $name)))),*]
@@ -27,16 +29,19 @@ const FILES: &[(&str, &str)] = prompt_files!(
     "specialists/consumers.md",
 );
 
-pub const SPECIALISTS: [&str; 8] = [
-    "security",
-    "data-integrity",
-    "architecture-refined",
-    "contract-drift",
-    "shape",
-    "copy",
-    "tests",
-    "consumers",
-];
+/// The specialists in run order, each with its floor: it runs only when the
+/// reviewed diff has at least that many changed lines. `lib/pipeline.py`
+/// reads the same `prompts/specialists.json`.
+pub fn specialists() -> &'static [(String, u64)] {
+    static ROSTER: LazyLock<Vec<(String, u64)>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../prompts/specialists.json")).unwrap()
+    });
+    &ROSTER
+}
+
+pub fn is_specialist(name: &str) -> bool {
+    specialists().iter().any(|(s, _)| s == name)
+}
 
 const VOICE_MARKER: &str = "<!-- INSERT_VOICE_HERE -->";
 
@@ -53,8 +58,8 @@ pub fn steps() -> Vec<String> {
     let mut v: Vec<String> = ["intent", "dead-code-search", "momentum"]
         .map(String::from)
         .to_vec();
-    v.extend(SPECIALISTS.map(String::from));
-    v.extend(SPECIALISTS.map(|s| format!("critic-{s}")));
+    v.extend(specialists().iter().map(|(s, _)| s.clone()));
+    v.extend(specialists().iter().map(|(s, _)| format!("critic-{s}")));
     v.push("aggregator".into());
     v
 }
@@ -82,13 +87,10 @@ pub fn assemble(step: &str, facts: &Facts) -> Result<String, String> {
         ("OPERATOR_NAME", "the reviewer"),
         ("REPO_VISIBILITY", &facts.repo_visibility),
     ];
-    let template = if let Some(angle) = step
-        .strip_prefix("critic-")
-        .filter(|a| SPECIALISTS.contains(a))
-    {
+    let template = if let Some(angle) = step.strip_prefix("critic-").filter(|a| is_specialist(a)) {
         subs.extend([("ANGLE", angle), ("SPECIALIST_NAME", angle)]);
         file("critic.md").unwrap().to_string()
-    } else if SPECIALISTS.contains(&step) {
+    } else if is_specialist(step) {
         subs.push(("SPECIALIST_NAME", step));
         let body = file(&format!("specialists/{step}.md")).unwrap();
         format!("{}\n{body}", file("common-header.md").unwrap())

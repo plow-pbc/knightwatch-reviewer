@@ -6,7 +6,7 @@
 use crate::git;
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::process::{Command, Stdio};
 
 pub const SIBLINGS: &str = ".siblings";
@@ -80,6 +80,21 @@ pub fn copy(worktree: &Path, home: &Path, listed: &str, own: &str) -> Result<Str
 /// symlinks and submodules are skipped, as `lib/sibling-symlinks.sh` does.
 fn copy_blobs(src: &Path, sha: &str, dest: &Path) -> Result<(), String> {
     let tree = git::run(src, &["ls-tree", "-r", "-z", sha])?;
+    for (oid, path) in regular_files(&tree)? {
+        let out = dest.join(path);
+        let bytes = git::bytes(src, &["cat-file", "blob", oid])?;
+        fs::create_dir_all(out.parent().unwrap())
+            .and_then(|_| fs::write(&out, bytes))
+            .map_err(|e| format!("couldn't write {}: {e}", out.display()))?;
+    }
+    Ok(())
+}
+
+/// `(oid, path)` of each regular file in `ls-tree -r -z` output. A path
+/// that is absolute or has a `..` component is an error: git's plumbing can
+/// build such a tree, and joining it would write outside the copy.
+fn regular_files(tree: &str) -> Result<Vec<(&str, &str)>, String> {
+    let mut out = Vec::new();
     for entry in tree.split('\0').filter(|e| !e.is_empty()) {
         let Some((meta, path)) = entry.split_once('\t') else {
             continue;
@@ -88,13 +103,15 @@ fn copy_blobs(src: &Path, sha: &str, dest: &Path) -> Result<(), String> {
         let ["100644" | "100755", "blob", oid] = fields[..] else {
             continue;
         };
-        let out = dest.join(path);
-        let bytes = git::bytes(src, &["cat-file", "blob", oid])?;
-        fs::create_dir_all(out.parent().unwrap())
-            .and_then(|_| fs::write(&out, bytes))
-            .map_err(|e| format!("couldn't write {}: {e}", out.display()))?;
+        if !Path::new(path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(format!("unsafe tree path {path:?}"));
+        }
+        out.push((oid, path));
     }
-    Ok(())
+    Ok(out)
 }
 
 /// The sibling prior-art sections of `prior-art.md`, from the fleet's
@@ -135,6 +152,21 @@ mod tests {
     fn the_siblings_file_parses() {
         let text = "# header\nacme/gadgets  # owns chat\n\n  acme/latch\nacme/self\nacme/gadgets\n";
         assert_eq!(parse(text, "acme/self"), ["acme/gadgets", "acme/latch"]);
+    }
+
+    #[test]
+    fn only_regular_files_at_safe_paths_are_copied() {
+        let tree =
+            "100644 blob a1\tsrc/lib.py\x00120000 blob b2\tlink.py\x00160000 commit c3\tvendor\x00";
+        assert_eq!(regular_files(tree).unwrap(), [("a1", "src/lib.py")]);
+        for bad in [
+            "../../../escape.txt",
+            "/tmp/escape.txt",
+            "a/../../escape.txt",
+        ] {
+            let tree = format!("100644 blob a1\tok.py\0100644 blob d4\t{bad}\0");
+            assert!(regular_files(&tree).is_err(), "{bad}");
+        }
     }
 
     #[test]
