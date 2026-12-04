@@ -271,3 +271,32 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
     file.persist(&path).map_err(|e| write(e.error))?;
     Ok(result)
 }
+
+/// Posts `result`, `finalize`'s answer for the review in `folder`, as the
+/// PR's one comment from this CLI, edited in place by later reviews; returns
+/// the comment's URL.
+pub fn post(gh: Gh, pr: &Pr, folder: &Path, result: &Value) -> Result<String, String> {
+    let accepted = |step: &str| read_optional(&folder.join(format!("accepted/{step}.md")));
+    let mut body = format!(
+        "{}\n## knightwatch: {}\n\nReviewed commit {}.\n",
+        github::CLI_MARKER,
+        result["verdict"].as_str().unwrap_or_default(),
+        pr.head_sha
+    );
+    for reason in result["reasons"].as_array().into_iter().flatten() {
+        body += &format!("\n- {}", reason["message"].as_str().unwrap_or_default());
+    }
+    if let Some(text) = Plan::read(folder)?.guidance {
+        let outcome = accepted("guidance")?.and_then(|out| guidance::result(&out).ok());
+        let label = outcome.map_or("no result", guidance::Outcome::label);
+        body += &format!("\n\n**Guidance: {label}**\n");
+        for line in text.lines() {
+            body += &format!("\n> {line}");
+        }
+    }
+    if let Some(review) = accepted("aggregator")? {
+        body += &format!("\n\n---\n\n{}", review.trim());
+    }
+    body += "\n\n---\n<sub>A local review by the knightwatch CLI, run with this account's gh login.</sub>\n";
+    github::post_review(gh, &pr.url, &body)
+}
