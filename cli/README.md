@@ -1,0 +1,121 @@
+# knightwatch
+
+`knightwatch` is a command-line tool that runs a knightwatch code review of a GitHub pull request on your own machine—using the same `prompts/` as the hosted knightwatch reviewer bot—and tells you `APPROVED` or `NOT APPROVED`.
+
+## Who it's for
+
+Developers (or AI agents working for them, such as a kitchen sous) reviewing their own pull requests during local development, before or instead of waiting for the hosted bot.
+
+## Quick start
+
+Install the single binary (knightwatch's prompts are built into it):
+
+```bash
+cargo install --path cli
+```
+
+Review a pull request, check whether its latest commit is approved, and merge it:
+
+```bash
+knightwatch review https://github.com/owner/repo/pull/42
+knightwatch check  https://github.com/owner/repo/pull/42
+knightwatch merge  https://github.com/owner/repo/pull/42 -- --squash
+```
+
+## How a review works
+
+```text
+GitHub PR ──▶ git worktree ──▶ private review kitchen ──▶ verdict + HTML report
+```
+
+1. Looks up the PR with `gh` and creates a git worktree of your local clone at the PR's head commit.
+2. Gathers the review material: diff, author's intent, earlier reviews, PR comments, CI status, and file history.
+3. Opens a private `kitchen` just for that review. Its lead agent follows a short written playbook to run:
+   - an intent reader and a dead-code search,
+   - eight specialist reviewers,
+   - a critic for each specialist's questions (on the other AI backend, Claude vs. Codex, when signed in),
+   - a progress check on re-reviews, and
+   - a final editor who writes the review.
+4. Validates each reviewer's output against knightwatch's own format rules.
+5. Closes the kitchen, removes the worktree, and prints the verdict.
+
+A full review runs roughly 15–20 AI agents and takes several minutes (about 5 minutes on a 100-line PR).
+
+## Commands
+
+- **`knightwatch review <PR URL> [--guidance "TEXT"]`**
+  Runs a full review of the PR's latest commit and prints the verdict. `--guidance` is free text—for example:
+  ```bash
+  knightwatch review https://github.com/owner/repo/pull/42 \
+    --guidance "run just test"
+
+  knightwatch review https://github.com/owner/repo/pull/42 \
+    --guidance "start the app with just dev and check the login page"
+  ```
+  `--guidance` is the only way the tool runs code.
+
+- **`knightwatch check <PR URL>`**
+  Returns `APPROVED` or `NOT APPROVED` for the PR's latest commit from saved reviews, along with the PR's review history. Does not start a review.
+
+- **`knightwatch merge <PR URL> [-- extra gh merge options]`**
+  Merges the PR using your own `gh` login, only if the latest commit is `APPROVED`. Pins the merge to that exact commit (`gh pr merge --match-head-commit`), so a push after approval can't sneak in.
+
+## Output and exit codes
+
+Every command prints one JSON object on stdout.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Approved (or merged) |
+| `1` | Not approved |
+| `2` | Anything else (with a one-line reason on stderr) |
+
+Illustrative `knightwatch check` output:
+
+```json
+{
+  "pr": "https://github.com/owner/repo/pull/42",
+  "head_sha": "a1b2c3d4",
+  "verdict": "APPROVED",
+  "reasons": [],
+  "reviews": [
+    {
+      "sha": "a1b2c3d4",
+      "verdict": "APPROVED",
+      "at": "2026-12-03T18:10:00Z",
+      "report": "/Users/you/.knightwatch/repos/owner/repo/pr-42/a1b2c3d4/20261203T180500Z-1a2b/report.html"
+    }
+  ]
+}
+```
+
+## When a PR counts as approved
+
+All of these must hold on the PR's **latest commit**:
+
+- The review ran to completion (every reviewer's output passed knightwatch's format checks).
+- The final editor approved (`APPROVE — pending` with small leftover items counts).
+- CI is not failing.
+- Any tests requested via `--guidance` passed.
+
+## Where it keeps things
+
+- `~/.knightwatch/repos/<owner>/<repo>/` — each review's verdict, HTML report, and raw outputs.
+- `~/.knightwatch/standards/*.md` — standards the reviewers apply.
+
+## Requirements
+
+- `gh` signed in
+- `kitchen` (release 15 or newer)
+- Claude Code signed in (plus Codex optionally, so critics run on the other AI backend)
+- A local clone at `~/plow-pbc/<repo>` (otherwise `knightwatch` makes its own clone under `~/.knightwatch/work/`, which Claude asks you to trust once)
+
+## What it doesn't do
+
+- **No GitHub posting.** It never posts comments, approvals, or labels. `merge` is its only GitHub action.
+- **Not the hosted bot.** It runs locally on demand, not as a polling service.
+- **No built-in sandbox.** It is meant for your own code on your own machine. Reviewers are instructed to stay read-only (like the hosted bot's), but if you need isolation, run it inside a container.
+
+## Status
+
+`knightwatch` is being built in small PRs; this README describes the finished tool, and commands land one PR at a time.
