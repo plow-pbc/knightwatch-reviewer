@@ -2,6 +2,7 @@
 //! step's newest attempt as `lib/pipeline.py` does, then stages it. Only the
 //! review kitchen's sous runs it.
 
+use crate::complexity;
 use crate::formats;
 use crate::plan::{Plan, put};
 use crate::prompts;
@@ -66,13 +67,10 @@ pub fn accept(folder: &Path, step: &str, gave_up: bool) -> Result<Outcome, Strin
             Some((n, path)) => {
                 let text = fs::read_to_string(&path)
                     .map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
-                let outcome = match check_and_stage(&plan, folder, step, &text)? {
-                    Ok(outcome) => {
-                        put(&folder.join("accepted").join(format!("{step}.md")), &text)?;
-                        outcome
-                    }
-                    Err(why) => Outcome::Retry(why),
-                };
+                let outcome = check_and_stage(&plan, folder, step, &text)?;
+                if !matches!(outcome, Outcome::Retry(_)) {
+                    put(&folder.join("accepted").join(format!("{step}.md")), &text)?;
+                }
                 (Some(n), outcome)
             }
         }
@@ -81,29 +79,36 @@ pub fn accept(folder: &Path, step: &str, gave_up: bool) -> Result<Outcome, Strin
     Ok(outcome)
 }
 
-/// The inner `Err` is why the output is rejected; the outer one is a file
-/// that couldn't be read or written.
-fn check_and_stage(
-    plan: &Plan,
-    folder: &Path,
-    step: &str,
-    text: &str,
-) -> Result<Result<Outcome, String>, String> {
+/// Rejected output is `Retry`; `Err` is a file that couldn't be read or
+/// written.
+fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result<Outcome, String> {
     let scratch = plan.scratch();
     match step {
         "intent" => {
             let intent = match formats::parse_intent(text) {
                 Ok(i) => i,
-                Err(why) => return Ok(Err(why)),
+                Err(why) => return Ok(Outcome::Retry(why)),
             };
             put(
                 &scratch.join("inferred-intent.md"),
                 &format!("{}\n", intent.line),
             )?;
+            let budget = complexity::assess(
+                &plan.pr_body,
+                plan.net_lines,
+                intent.estimate,
+                &intent.sketch,
+            );
+            let json = serde_json::to_string_pretty(&budget).map_err(|e| e.to_string())?;
+            put(&folder.join("complexity.json"), &json)?;
+            put(
+                &scratch.join("complexity.md"),
+                &format!("{}\n", budget.note),
+            )?;
         }
         "dead-code-search" | "momentum" => {
             if text.trim().is_empty() {
-                return Ok(Err("the output is empty".into()));
+                return Ok(Outcome::Retry("the output is empty".into()));
             }
             let name = if step == "momentum" {
                 "momentum.md"
@@ -114,16 +119,16 @@ fn check_and_stage(
         }
         "aggregator" => {
             if let Err(why) = formats::parse_aggregator(text) {
-                return Ok(Err(why));
+                return Ok(Outcome::Retry(why));
             }
         }
         s if prompts::is_specialist(s) => {
             if let Err(why) = formats::check_specialist(text) {
-                return Ok(Err(why));
+                return Ok(Outcome::Retry(why));
             }
             if formats::probe_ids(text).is_empty() {
                 put(&specialist_file(&scratch, s), &formats::layer(text, None))?;
-                return Ok(Ok(Outcome::NoCriticNeeded));
+                return Ok(Outcome::NoCriticNeeded);
             }
             // The critic reads the specialist's output here.
             put(&specialist_file(&scratch, s), text)?;
@@ -135,7 +140,7 @@ fn check_and_stage(
                 format!("the {angle} specialist has no accepted output to criticize")
             })?;
             if let Err(why) = formats::check_critic(&spec, text) {
-                return Ok(Err(why));
+                return Ok(Outcome::Retry(why));
             }
             put(
                 &specialist_file(&scratch, angle),
@@ -143,7 +148,7 @@ fn check_and_stage(
             )?;
         }
     }
-    Ok(Ok(Outcome::Ok))
+    Ok(Outcome::Ok)
 }
 
 fn specialist_file(scratch: &Path, angle: &str) -> PathBuf {
