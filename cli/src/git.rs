@@ -16,6 +16,11 @@ fn output(dir: &Path, args: &[&str]) -> Result<Output, String> {
 
 /// stdout of a git command that must succeed.
 pub fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
+    bytes(dir, args).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// stdout of a git command that must succeed, as bytes.
+pub fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = output(dir, args)?;
     if !out.status.success() {
         return Err(format!(
@@ -24,7 +29,7 @@ pub fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(out.stdout)
 }
 
 /// Whether a git command exits 0.

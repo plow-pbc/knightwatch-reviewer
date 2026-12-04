@@ -1,0 +1,10 @@
+[
+  ["security", 20],
+  ["data-integrity", 20],
+  ["architecture-refined", 50],
+  ["contract-drift", 0],
+  ["tests", 20],
+  ["shape", 0],
+  ["consumers", 200],
+  ["copy", 0]
+]
