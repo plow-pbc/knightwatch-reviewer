@@ -23,7 +23,7 @@ pub struct Check {
     pub detail: String,
 }
 
-/// CI on the reviewed commit, as read once while gathering.
+/// The outcome of reading CI on the reviewed commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ci {
     Unreadable(String),

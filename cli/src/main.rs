@@ -92,7 +92,7 @@ fn review(url: &str) -> Result<i32, String> {
         &pr,
         &finished.folder,
         &finished.at,
-        &finished.staged.ci,
+        &finished.final_ci,
     )?))
 }
 

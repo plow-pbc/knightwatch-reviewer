@@ -71,10 +71,18 @@ impl History {
         Ok(Self(reviews))
     }
 
-    /// The earlier reviews that supply staging's history, oldest first.
+    /// Complete earlier reviews that supply staging's history, oldest first.
     pub fn earlier(&self) -> Result<Vec<EarlierReview>, String> {
         let mut earlier = Vec::new();
         for review in &self.0 {
+            if review
+                .saved
+                .reasons
+                .iter()
+                .any(|r| r["code"] == "review_incomplete")
+            {
+                continue;
+            }
             if let Some(aggregator) = read_optional(&review.folder.join("accepted/aggregator.md"))?
             {
                 earlier.push(EarlierReview {

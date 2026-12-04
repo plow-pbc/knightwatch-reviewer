@@ -167,12 +167,19 @@ case "$1 $2" in
                printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"{head}","baseRefName":"main"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}"
              fi ;;
   "repo view") echo '{{"visibility":"PRIVATE"}}' ;;
-  "pr checks") echo '[]' ;;
+  "pr checks") if [ -f "{k}/ci-transition" ]; then
+                 if [ -s "{k}/cwd" ] && [ -f "$(cat "{k}/cwd")/result.json" ]; then
+                   echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]'
+                 else
+                   echo '[{{"name":"test","state":"PENDING","bucket":"pending"}}]'
+                 fi
+               else echo '[]'; fi ;;
   "api --paginate") echo '[[]]' ;;
   *) exit 1 ;;
 esac
 "#,
-                head = self.head
+                head = self.head,
+                k = self.kh.display(),
             ),
         );
         let mut command = Command::new(env!("CARGO_BIN_EXE_knightwatch"));
@@ -209,6 +216,34 @@ esac
         serde_json::from_slice(&out.stdout).unwrap()
     }
 
+    fn install_approving_sous(&self) {
+        script(
+            &self.kh.join("sous"),
+            &format!(
+                r#"#!/bin/sh
+set -eu
+folder="$1"
+kw="{}"
+mkdir -p "$folder/out"
+if [ -f "$folder/prompts/intent.md" ]; then
+  printf 'Inferred intent: Add b.\nMinimal fix estimate: 3 net LOC\nSmaller fix sketch: Add the file.\n' > "$folder/out/intent-a1.md"
+  "$kw" accept "$folder" intent
+fi
+for step in contract-drift copy data-integrity security shape tests; do
+  if [ -f "$folder/prompts/$step.md" ]; then
+    echo 'No probes.' > "$folder/out/$step-a1.md"
+    "$kw" accept "$folder" "$step"
+  fi
+done
+printf 'The change is ready.\n\nVERDICT: APPROVE\n' > "$folder/out/aggregator-a1.md"
+"$kw" accept "$folder" aggregator
+echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"
+"#,
+                env!("CARGO_BIN_EXE_knightwatch")
+            ),
+        );
+    }
+
     fn pr_folder(&self) -> PathBuf {
         self.home.join(".knightwatch/repos/acme/widgets/pr-7")
     }
@@ -236,31 +271,7 @@ esac
 fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let mut fx = Fx::new();
     let url = fx.pr().url.url();
-    script(
-        &fx.kh.join("sous"),
-        &format!(
-            r#"#!/bin/sh
-set -eu
-folder="$1"
-kw="{}"
-mkdir -p "$folder/out"
-if [ -f "$folder/prompts/intent.md" ]; then
-  printf 'Inferred intent: Add b.\nMinimal fix estimate: 3 net LOC\nSmaller fix sketch: Add the file.\n' > "$folder/out/intent-a1.md"
-  "$kw" accept "$folder" intent
-fi
-for step in contract-drift copy data-integrity security shape tests; do
-  if [ -f "$folder/prompts/$step.md" ]; then
-    echo 'No probes.' > "$folder/out/$step-a1.md"
-    "$kw" accept "$folder" "$step"
-  fi
-done
-printf 'The change is ready.\n\nVERDICT: APPROVE\n' > "$folder/out/aggregator-a1.md"
-"$kw" accept "$folder" aggregator
-echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"
-"#,
-            env!("CARGO_BIN_EXE_knightwatch")
-        ),
-    );
+    fx.install_approving_sous();
     let first = fx.answer(&["review", &url], "Adds b.");
     let checked = fx.answer(&["check", &url], "Adds b.");
     assert_eq!(first["verdict"], "APPROVED");
@@ -306,6 +317,28 @@ echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"
     println!(
         "re-review reused intent and expected {} LOC, measured {} LOC",
         budget["expected"], budget["actual"]
+    );
+}
+
+#[test]
+fn review_refuses_approval_when_pending_ci_fails_before_the_kitchen_finishes() {
+    let fx = Fx::new();
+    fx.install_approving_sous();
+    let url = fx.pr().url.url();
+    fs::write(fx.kh.join("ci-transition"), "").unwrap();
+    let out = fx.command().args(["review", &url]).output().unwrap();
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let verdict: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{verdict}");
+    assert_eq!(verdict["verdict"], "NOT APPROVED");
+    assert_eq!(verdict["reasons"][0]["code"], "ci_failed");
+    println!(
+        "pending CI failed during review; exit 1 with {}",
+        verdict["reasons"][0]
     );
 }
 

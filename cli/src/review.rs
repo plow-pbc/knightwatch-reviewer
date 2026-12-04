@@ -2,7 +2,7 @@
 
 use crate::child::{self, Watch};
 use crate::formats::{self, AggregatorVerdict};
-use crate::github::{Ci, Gh};
+use crate::github::{self, Ci, Gh};
 use crate::kitchen::Kitchen;
 use crate::plan::{self, Plan};
 use crate::pr::Pr;
@@ -47,8 +47,9 @@ impl Drop for Folder {
 pub struct Finished {
     pub folder: PathBuf,
     pub at: String,
-    /// Read once while staging; the verdict needs its CI.
     pub staged: Staged,
+    /// A fresh read on the reviewed head for the final verdict.
+    pub final_ci: Ci,
 }
 
 /// Runs the review of `pr` to a finished folder. On any failure,
@@ -131,13 +132,20 @@ pub fn run(
         child::check()?;
         std::thread::sleep(POLL);
     }
-    drop(session);
-    drop(wt);
+    // Restore the review deadline after the cleanup drops disarm their watches.
+    child::unwatched(|| {
+        drop(session);
+        drop(wt);
+    });
+    child::check()?;
+    let final_ci = github::read_ci(gh, url, &pr.head_sha)?;
+    child::check()?;
     folder.keep = true;
     Ok(Finished {
         folder: folder.path.clone(),
         at,
         staged,
+        final_ci,
     })
 }
 
@@ -210,7 +218,6 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
     });
     let mut saved = result.clone();
     saved["at"] = json!(at);
-    saved["guidance"] = Value::Null;
     let path = folder.join("verdict.json");
     let write = |e| format!("couldn't write {}: {e}", path.display());
     let mut file = tempfile::NamedTempFile::new_in(&folder).map_err(write)?;
