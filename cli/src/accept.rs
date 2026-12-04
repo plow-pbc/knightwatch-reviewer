@@ -3,9 +3,8 @@
 //! review kitchen's sous runs it.
 
 use crate::complexity;
-use crate::formats;
 use crate::plan::{Plan, put};
-use crate::prompts;
+use crate::{formats, guidance, prompts};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -50,6 +49,7 @@ pub fn accept(folder: &Path, step: &str, gave_up: bool) -> Result<Outcome, Strin
     let (attempt, outcome) = if gave_up {
         match step {
             "dead-code-search" => put(&scratch.join("dead-code.md"), DEAD_CODE_FAILED)?,
+            "guidance" => guidance::stage(&scratch, "incomplete", "The guidance cook gave up.")?,
             // An uncritiqued specialist must not reach the aggregator as a
             // finished angle.
             s if s.starts_with("critic-") => {
@@ -112,6 +112,7 @@ fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result
             };
             put(&scratch.join(name), text)?;
         }
+        "guidance" => return guidance::accept(&scratch, text),
         "aggregator" => {
             if let Err(why) = formats::parse_aggregator(text) {
                 return Ok(Outcome::Retry(why));

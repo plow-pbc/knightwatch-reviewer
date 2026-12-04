@@ -46,8 +46,8 @@ fn run(args: &[String]) -> Result<i32, String> {
             println!("knightwatch {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
-        ["review", url] => review(url),
-        ["review", url, "--guidance", _] => not_built("review --guidance", url),
+        ["review", url] => review(url, None),
+        ["review", url, "--guidance", text] => review(url, Some(text)),
         ["check", url] => Ok(print_result(&storage::check(&PrUrl::parse(url)?)?)),
         ["merge", url] => merge(url, &[]),
         ["merge", url, "--", ref options @ ..] => merge(url, options),
@@ -72,7 +72,7 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
 }
 
-fn review(url: &str) -> Result<i32, String> {
+fn review(url: &str, guidance: Option<&str>) -> Result<i32, String> {
     let pr = pr::look_up(&PrUrl::parse(url)?)?;
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
     let stop = stop_on_signal()?;
@@ -83,7 +83,10 @@ fn review(url: &str) -> Result<i32, String> {
         &pr.url.git_url(),
         &pr::gh,
         &kitchen,
-        review::DEADLINE,
+        review::Options {
+            guidance,
+            deadline: review::DEADLINE,
+        },
         &stop,
     )?;
     Ok(print_result(&review::finalize(
@@ -114,10 +117,4 @@ fn accept(folder: &str, step: &str, gave_up: bool) -> Result<i32, String> {
     let outcome = knightwatch::accept::accept(Path::new(folder), step, gave_up)?;
     println!("{}", outcome.line());
     Ok(outcome.exit_code())
-}
-
-/// Looks the PR up, then stops: the command itself comes in a later release.
-fn not_built(command: &str, url: &str) -> Result<i32, String> {
-    pr::look_up(&PrUrl::parse(url)?)?;
-    Err(format!("{command} isn't built yet"))
 }
