@@ -69,7 +69,8 @@ read_knightwatch_file() {
     read_repo_file "$1" "$2" ".knightwatch/$3"
 }
 
-# Org-default REVIEW.md, injected when a repo commits none. Most repos here
+# Org-default REVIEW.md (prompts/default-review.md, which the knightwatch CLI
+# also builds in), injected when a repo commits none. Most repos here
 # are pre-PMF with a handful of users; absent a per-repo override, reviewers
 # assume that and optimize for iteration speed rather than silently reviewing
 # for scale (the recurring over-engineering failure). Shared by production
@@ -82,20 +83,7 @@ read_knightwatch_file() {
 # pipeline prepends to every agent — it does not belong in a per-repo file
 # and does not need restating for 38 repos.
 default_review_md() {
-    cat <<'REVIEW_MD_EOF'
-# Review instructions (org default — no per-repo REVIEW.md configured)
-
-No `REVIEW.md` is committed for this repo, so assume the org default operating point.
-
-## Product context
-
-- **Stage:** pre-PMF, early. Shipping and iteration speed matter more than hardening for scale.
-- **Userbase:** fewer than 10 users, often a single operator. Abstractions, flags, parallel modes, and defensive edge-case handling sized for thousands of users are over-engineering at this stage, not robustness.
-- **Spec rigidity:** treat specs and inferred intent as sketches, not contracts. A handled edge case the intent never asked for is a cost, not a feature.
-- **Optimize for developer time:** elegant, DRY code that is easy to build on; every maintained code path taxes iteration speed.
-
-If this repo needs a different operating point, commit `REVIEW.md` to the base branch.
-REVIEW_MD_EOF
+    cat "$(dirname "${BASH_SOURCE[0]}")/../prompts/default-review.md"
 }
 
 # Resolve the reviewer-policy input for a review: the per-repo REVIEW.md at
