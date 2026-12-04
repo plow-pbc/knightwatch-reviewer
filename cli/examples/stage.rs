@@ -14,7 +14,7 @@ fn main() -> Result<(), String> {
     let home = PathBuf::from(std::env::var("HOME").unwrap());
     let review_id = format!("example-{}", std::process::id());
     let wt = Worktree::create(&pr, &home, &url.git_url(), &review_id)?;
-    let staged = stage(&pr, &wt, &[], &home)?;
+    let staged = stage(&pr, &wt, &[], &home, &pr::gh)?;
     println!("clone     {}", wt.clone.display());
     println!("worktree  {}", wt.dir.display());
     println!("head      {}\nbase      {}", wt.head_sha, wt.base_sha);
@@ -22,6 +22,7 @@ fn main() -> Result<(), String> {
         "scope     {:?}\nchanged   {} lines",
         staged.scope, staged.changed_lines
     );
+    println!("ci        {}", staged.ci.outcome());
     let mut names: Vec<_> = std::fs::read_dir(wt.dir.join(SCRATCH))
         .map_err(|e| e.to_string())?
         .map(|e| e.unwrap())

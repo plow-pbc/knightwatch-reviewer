@@ -1,5 +1,6 @@
 //! The worktree and the diff against a fixture "GitHub" repository.
 
+use knightwatch::github::{CheckState, Ci, Gh};
 use knightwatch::pr::{Pr, PrUrl};
 use knightwatch::stage::{DEFAULT_REVIEW_MD, EarlierReview, Scope, Staged, stage};
 use knightwatch::worktree::Worktree;
@@ -132,8 +133,17 @@ impl Fx {
     }
 
     fn stage(&self, head: &str, earlier: &[EarlierReview]) -> Result<(Worktree, Staged), String> {
+        self.stage_gh(head, earlier, &no_ci_no_comments)
+    }
+
+    fn stage_gh(
+        &self,
+        head: &str,
+        earlier: &[EarlierReview],
+        gh: Gh,
+    ) -> Result<(Worktree, Staged), String> {
         let wt = self.worktree(head)?;
-        let staged = stage(&self.pr(head), &wt, earlier, &self.home)?;
+        let staged = stage(&self.pr(head), &wt, earlier, &self.home, gh)?;
         Ok((wt, staged))
     }
 
@@ -164,6 +174,15 @@ impl Fx {
 
 fn scratch(wt: &Worktree, name: &str) -> Option<String> {
     fs::read_to_string(wt.dir.join(".codex-scratch").join(name)).ok()
+}
+
+/// A fake `gh` for a PR with no CI and no comments.
+fn no_ci_no_comments(args: &[&str]) -> Result<String, String> {
+    match args[..2] {
+        ["pr", "checks"] => Err("gh failed: no checks reported on the 'x' branch".into()),
+        ["api", "--paginate"] => Ok("[[]]".into()),
+        _ => Err(format!("unexpected gh {args:?}")),
+    }
 }
 
 fn earlier(sha: &str) -> Vec<EarlierReview> {
@@ -207,10 +226,12 @@ fn a_first_review_stages_the_full_diff_and_the_pr() {
             "dead-code-static.md",
             "diff.patch",
             "file-history.md",
+            "pr-comments.md",
             "probe-schema.md",
             "review-task.md",
             "review.md",
             "standards.md",
+            "test-results.md",
         ]
     );
     assert_eq!(staged.scope, Scope::First);
@@ -535,4 +556,74 @@ fn a_failed_clone_leaves_no_work_folder() {
     let e = Worktree::create(&fx.pr(&head), &fx.home, &missing, "r1").unwrap_err();
     assert!(e.contains("git clone"), "{e}");
     assert!(!fx.home.join(".knightwatch/work/acme").exists());
+}
+
+#[test]
+fn ci_on_the_reviewed_commit_is_read_once_and_classified() {
+    let fx = Fx::new();
+    let (_, _, head) = three_commits(&fx);
+    let checks = r#"[{"name":"build","state":"SUCCESS","bucket":"pass"},
+        {"name":"lint","state":"FAILURE","bucket":"fail"},
+        {"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]"#;
+    let calls = std::cell::RefCell::new(Vec::new());
+    let gh = |args: &[&str]| {
+        calls.borrow_mut().push(args.join(" "));
+        Ok(checks.to_string())
+    };
+    let (wt, staged) = fx.stage_gh(&head, &[], &gh).unwrap();
+    assert_eq!(
+        *calls.borrow(),
+        ["pr checks https://github.com/acme/widgets/pull/7 --json name,state,bucket"],
+        "one call, and no comments fetched on a first review"
+    );
+    let Ci::Read(checks) = &staged.ci else {
+        panic!("{:?}", staged.ci)
+    };
+    let states: Vec<_> = checks.iter().map(|c| (c.name.as_str(), c.state)).collect();
+    assert_eq!(
+        states,
+        [
+            ("build", CheckState::Passed),
+            ("lint", CheckState::Failed),
+            ("e2e", CheckState::Running)
+        ]
+    );
+    let results = scratch(&wt, "test-results.md").unwrap();
+    assert!(results.starts_with(&format!(
+        "## CI\n\n**Outcome:** failed (checks on the reviewed commit {})",
+        &head[..7]
+    )));
+    assert!(results.contains("| lint | failure |\n| e2e | in_progress |"));
+    assert_eq!(
+        scratch(&wt, "pr-comments.md").unwrap(),
+        knightwatch::github::FIRST_REVIEW_COMMENTS
+    );
+    drop(wt);
+
+    let down = |_: &[&str]| Err::<String, String>("gh failed: HTTP 502".into());
+    let (wt, staged) = fx.stage_gh(&head, &[], &down).unwrap();
+    assert_eq!(staged.ci.outcome(), "unreadable");
+    assert!(
+        scratch(&wt, "test-results.md")
+            .unwrap()
+            .starts_with("## CI\n\n**Outcome:** unreadable")
+    );
+}
+
+#[test]
+fn a_re_review_stages_the_thread_without_bots() {
+    let fx = Fx::new();
+    let (_, c1, c2) = three_commits(&fx);
+    let comments = r#"[[{"user":{"login":"octo","type":"User"},"body":"Drop probe 2.","created_at":"2026-12-01T11:00:00Z"},
+        {"user":{"login":"ci-bot[bot]","type":"Bot"},"body":"Coverage 90%.","created_at":"2026-12-01T11:30:00Z"}]]"#;
+    let gh = |args: &[&str]| match args[0] {
+        "api" => Ok(comments.to_string()),
+        _ => no_ci_no_comments(args),
+    };
+    let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), &gh).unwrap();
+    let thread = scratch(&wt, "pr-comments.md").unwrap();
+    assert!(thread.ends_with(
+        "## PR thread\n\n### @octo (operator) — 2026-12-01T11:00:00Z\n\n> Drop probe 2."
+    ));
+    assert!(!thread.contains("Coverage"));
 }
