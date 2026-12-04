@@ -18,6 +18,10 @@ pub struct Plan {
     /// An earlier review's `Inferred intent:` line; no intent cook runs.
     pub frozen_intent: Option<String>,
     pub guidance: Option<String>,
+    /// For the complexity budget.
+    pub pr_body: String,
+    /// Additions minus deletions of the whole PR.
+    pub net_lines: i64,
 }
 
 impl Plan {

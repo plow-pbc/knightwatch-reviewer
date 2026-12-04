@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const BODY: &str = "## Summary\nship it\n\n**Size:**\n- Expected net LOC: +100\n";
 const INTENT: &str = "Some preamble.\nInferred intent: It appears to add b.\nMinimal fix estimate: +20 net LOC\nSmaller fix sketch: add only b.\n";
 const PROBE: &str = "## Surveyed\n- b.txt\n\n### Probe 1\n**Q:** is b used?\n";
 const NO_PROBES: &str = "## Surveyed\n- b.txt\n\nNo probes.\n";
@@ -35,6 +36,8 @@ impl Review {
             re_review: true,
             frozen_intent: None,
             guidance: None,
+            pr_body: BODY.into(),
+            net_lines: 200,
         };
         fs::write(
             folder.join("plan.json"),
@@ -88,7 +91,7 @@ fn retry(r: (i32, String)) -> String {
 }
 
 #[test]
-fn intent_stages_its_line() {
+fn intent_stages_its_line_and_the_budget() {
     let r = Review::new();
     assert_eq!(
         retry(r.accept(&["intent"])),
@@ -105,6 +108,17 @@ fn intent_stages_its_line() {
     assert_eq!(
         r.read("inferred-intent.md"),
         "Inferred intent: It appears to add b.\n"
+    );
+    assert_eq!(
+        r.read("complexity.md"),
+        "📐 Complexity budget: expected +20 net LOC · actual +200 · budget ≤ +78 — **over budget** · Quoted ask: ship it · Smaller fix (+20 net LOC): add only b\n"
+    );
+    let budget: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(r.folder.join("complexity.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        (budget["expected"].as_i64(), budget["over"].as_bool()),
+        (Some(20), Some(true))
     );
     assert_eq!(
         fs::read_to_string(r.folder.join("accepted/intent.md")).unwrap(),
