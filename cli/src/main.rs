@@ -1,6 +1,7 @@
 use knightwatch::pr::{self, PrUrl};
 use knightwatch::print_error;
 use knightwatch::prompts::{self, Facts};
+use std::path::Path;
 
 const HELP: &str = "\
 knightwatch runs a knightwatch review of a GitHub pull request on your own
@@ -44,9 +45,8 @@ fn run(args: &[String]) -> Result<i32, String> {
         ["check", url] => not_built("check", url),
         ["merge", url] => not_built("merge", url),
         ["merge", url, "--", ..] => not_built("merge", url),
-        ["accept", _folder, _step] | ["accept", _folder, _step, "--gave-up"] => {
-            Err("accept isn't built yet".into())
-        }
+        ["accept", folder, step] => accept(folder, step, false),
+        ["accept", folder, step, "--gave-up"] => accept(folder, step, true),
         // Prints a step's assembled prompt for a PR; for development.
         ["prompt", step, url] => {
             let pr = pr::look_up(&PrUrl::parse(url)?)?;
@@ -64,6 +64,13 @@ fn run(args: &[String]) -> Result<i32, String> {
             "unrecognized arguments {args:?}; see knightwatch --help"
         )),
     }
+}
+
+/// For the review kitchen's sous: checks and stages a step's output.
+fn accept(folder: &str, step: &str, gave_up: bool) -> Result<i32, String> {
+    let outcome = knightwatch::accept::accept(Path::new(folder), step, gave_up)?;
+    println!("{}", outcome.line());
+    Ok(outcome.exit_code())
 }
 
 /// Looks the PR up, then stops: the command itself comes in a later release.
