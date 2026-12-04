@@ -1,5 +1,6 @@
 //! The worktree and the diff against a fixture "GitHub" repository.
 
+use knightwatch::github::{CheckState, Gh};
 use knightwatch::pr::{Pr, PrUrl};
 use knightwatch::stage::{DEFAULT_REVIEW_MD, EarlierReview, Scope, Staged, stage};
 use knightwatch::worktree::Worktree;
@@ -132,8 +133,17 @@ impl Fx {
     }
 
     fn stage(&self, head: &str, earlier: &[EarlierReview]) -> Result<(Worktree, Staged), String> {
+        self.stage_gh(head, earlier, &no_ci_no_comments)
+    }
+
+    fn stage_gh(
+        &self,
+        head: &str,
+        earlier: &[EarlierReview],
+        gh: Gh,
+    ) -> Result<(Worktree, Staged), String> {
         let wt = self.worktree(head)?;
-        let staged = stage(&self.pr(head), &wt, earlier, &self.home)?;
+        let staged = stage(&self.pr(head), &wt, earlier, &self.home, gh)?;
         Ok((wt, staged))
     }
 
@@ -166,12 +176,63 @@ fn scratch(wt: &Worktree, name: &str) -> Option<String> {
     fs::read_to_string(wt.dir.join(".codex-scratch").join(name)).ok()
 }
 
+/// A fake `gh` for a PR with no CI and no comments.
+fn no_ci_no_comments(args: &[&str]) -> Result<String, String> {
+    match args[..2] {
+        ["pr", "checks"] => Err("gh failed: no checks reported on the 'x' branch".into()),
+        ["api", "--paginate"] => Ok("[[]]".into()),
+        _ => Err(format!("unexpected gh {args:?}")),
+    }
+}
+
 fn earlier(sha: &str) -> Vec<EarlierReview> {
     vec![EarlierReview {
         sha: sha.into(),
         approved: false,
+        at: "2026-12-01T10:00:00Z".into(),
+        aggregator: "_Intent: add widgets._\n\nLooks close.\n\nVERDICT: COMMENT\n".into(),
     }]
 }
+
+/// Every file under `dir`, relative, sorted.
+fn listing(dir: &Path) -> Vec<String> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+        for e in fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else {
+                out.push(p.strip_prefix(root).unwrap().to_string_lossy().into_owned());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort();
+    out
+}
+
+/// The files a first review stages, by §4.2 (`skipped-angles.md` only on
+/// small diffs).
+const FIRST_REVIEW: [&str; 17] = [
+    "author-intent.md",
+    "commits.md",
+    "dead-code-static.md",
+    "diff.patch",
+    "file-history.md",
+    "loc-trend.md",
+    "pr-comments.md",
+    "previous-review.md",
+    "prior-art.md",
+    "probe-schema.md",
+    "reeval-status.md",
+    "review-task.md",
+    "review.md",
+    "search-roots.md",
+    "skipped-angles.md",
+    "standards.md",
+    "test-results.md",
+];
 
 const BASE: [(&str, &str); 2] = [("README.md", "hello\n"), ("src/lib.rs", "fn a() {}\n")];
 
@@ -194,25 +255,7 @@ fn a_first_review_stages_the_full_diff_and_the_pr() {
     let fx = Fx::new();
     let (_, _, head) = three_commits(&fx);
     let (wt, staged) = fx.stage(&head, &[]).unwrap();
-    let mut names: Vec<String> = fs::read_dir(wt.dir.join(".codex-scratch"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    assert_eq!(
-        names,
-        [
-            "author-intent.md",
-            "commits.md",
-            "dead-code-static.md",
-            "diff.patch",
-            "file-history.md",
-            "probe-schema.md",
-            "review-task.md",
-            "review.md",
-            "standards.md",
-        ]
-    );
+    assert_eq!(listing(&wt.dir.join(".codex-scratch")), FIRST_REVIEW);
     assert_eq!(staged.scope, Scope::First);
     assert_eq!(staged.changed_lines, 3);
     let get = |n| scratch(&wt, n).unwrap();
@@ -535,4 +578,187 @@ fn a_failed_clone_leaves_no_work_folder() {
     let e = Worktree::create(&fx.pr(&head), &fx.home, &missing, "r1").unwrap_err();
     assert!(e.contains("git clone"), "{e}");
     assert!(!fx.home.join(".knightwatch/work/acme").exists());
+}
+
+#[test]
+fn a_first_review_stages_the_first_review_material() {
+    let fx = Fx::new();
+    let (_, _, head) = three_commits(&fx);
+    let (wt, staged) = fx.stage(&head, &[]).unwrap();
+    let get = |n| scratch(&wt, n).unwrap();
+    assert_eq!(
+        get("search-roots.md"),
+        "# coverage: same-repo-only — no siblings in scope"
+    );
+    assert!(!wt.dir.join(".siblings").exists());
+    assert_eq!(get("prior-art.md"), "");
+    assert_eq!(get("previous-review.md"), "");
+    assert_eq!(
+        get("pr-comments.md"),
+        knightwatch::github::FIRST_REVIEW_COMMENTS
+    );
+    assert!(get("test-results.md").starts_with(&format!(
+        "## CI\n\n**Outcome:** no CI (checks on the reviewed commit {})",
+        &head[..7]
+    )));
+    let trend = get("loc-trend.md");
+    assert!(trend.starts_with("# LOC trend\n\n(no prior rounds — first review)\n\n| Round | Timestamp | SHA | merge-base..head | Adds |\n|---|---|---|---|---|\n| 1 | "));
+    assert!(trend.contains(&format!(
+        "| {} | 1 file changed, 3 insertions(+)  | 3 |",
+        &head[..7]
+    )));
+    assert!(trend.ends_with("REEVAL-LOC-TRIGGER: not-fired (single round — no trajectory yet)\nREEVAL-SIZE-TRIGGER: not-fired (files=1 adds=3 bars=20f/600a)"));
+    let reeval = get("reeval-status.md");
+    assert!(reeval.contains("## This round\nREEVAL-LOC-TRIGGER: not-fired (single round — no trajectory yet)\nREEVAL-SIZE-TRIGGER: not-fired"));
+    assert!(reeval.ends_with("REEVAL-LOC-FIRED: no\nREEVAL-STALL-FIRED: no"));
+    // 3 changed lines: only the floor-0 specialists run.
+    assert_eq!(
+        staged.skipped,
+        [
+            "security",
+            "data-integrity",
+            "architecture-refined",
+            "tests",
+            "consumers"
+        ]
+    );
+    let skipped = get("skipped-angles.md");
+    assert!(skipped.starts_with("# Skipped angles\n\nThis diff is 3 changed lines. Screen the skipped specialist prompts below.\n\n## security\n\n"));
+    assert!(!skipped.contains("## shape") && skipped.contains("## consumers\n\n"));
+}
+
+#[test]
+fn a_re_review_stages_the_earlier_reviews_and_the_thread() {
+    let fx = Fx::new();
+    let (_, c1, c2) = three_commits(&fx);
+    let comments = r#"[[{"user":{"login":"octo","type":"User"},"body":"Drop probe 2.","created_at":"2026-12-01T11:00:00Z"},
+        {"user":{"login":"ci-bot[bot]","type":"Bot"},"body":"Coverage 90%.","created_at":"2026-12-01T11:30:00Z"}]]"#;
+    let gh = |args: &[&str]| match args[0] {
+        "api" => Ok(comments.to_string()),
+        _ => no_ci_no_comments(args),
+    };
+    let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), &gh).unwrap();
+    let mut want = FIRST_REVIEW.to_vec();
+    want.extend(["full-diff.patch", "prior-reviews.md"]);
+    want.sort();
+    assert_eq!(listing(&wt.dir.join(".codex-scratch")), want);
+    let get = |n| scratch(&wt, n).unwrap();
+    assert_eq!(
+        get("previous-review.md"),
+        "_Intent: add widgets._\n\nLooks close.\n\nVERDICT: COMMENT"
+    );
+    assert_eq!(
+        get("prior-reviews.md"),
+        "\n--- review at T100000Z ---\n_Intent: add widgets._\n\nLooks close.\n\nVERDICT: COMMENT"
+    );
+    let thread = get("pr-comments.md");
+    assert!(thread.ends_with(
+        "## PR thread\n\n### @octo (operator) — 2026-12-01T11:00:00Z\n\n> Drop probe 2."
+    ));
+    assert!(!thread.contains("Coverage"));
+    let trend = get("loc-trend.md");
+    assert!(trend.contains("This PR has been reviewed 2 times."));
+    assert!(trend.contains(&format!(
+        "| 1 | 2026-12-01T10:00:00Z | {} | 1 file changed, 1 insertion(+)  | 1 |",
+        &c1[..7]
+    )));
+    assert!(trend.contains(&format!(
+        "| {} | 1 file changed, 3 insertions(+)  | 3 |",
+        &c2[..7]
+    )));
+    assert!(trend.contains("REEVAL-LOC-TRIGGER: not-fired (open=1 current=3 threshold=101)"));
+    assert!(trend.ends_with(
+        "REEVAL-SIZE-TRIGGER: not-applicable (re-review — size redirect is first-review only)"
+    ));
+}
+
+#[test]
+fn failed_and_running_ci_on_the_reviewed_commit() {
+    let fx = Fx::new();
+    let (_, _, head) = three_commits(&fx);
+    let checks = r#"[{"name":"build","state":"SUCCESS","bucket":"pass"},
+        {"name":"lint","state":"FAILURE","bucket":"fail"},
+        {"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]"#;
+    let calls = std::cell::RefCell::new(Vec::new());
+    let gh = |args: &[&str]| {
+        calls.borrow_mut().push(args.join(" "));
+        Ok(checks.to_string())
+    };
+    let (wt, staged) = fx.stage_gh(&head, &[], &gh).unwrap();
+    assert_eq!(
+        *calls.borrow(),
+        ["pr checks https://github.com/acme/widgets/pull/7 --json name,state,bucket"],
+        "one call, and no comments on a first review"
+    );
+    let states: Vec<_> = match &staged.ci {
+        knightwatch::github::Ci::Read(c) => c.iter().map(|c| (c.name.as_str(), c.state)).collect(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        states,
+        [
+            ("build", CheckState::Passed),
+            ("lint", CheckState::Failed),
+            ("e2e", CheckState::Running)
+        ]
+    );
+    assert_eq!(staged.ci.outcome(), "failed");
+    assert!(
+        scratch(&wt, "test-results.md")
+            .unwrap()
+            .contains("| lint | failure |\n| e2e | in_progress |")
+    );
+
+    drop(wt);
+    let down = |_: &[&str]| Err::<String, String>("gh failed: HTTP 502".into());
+    let (wt, staged) = fx.stage_gh(&head, &[], &down).unwrap();
+    assert_eq!(staged.ci.outcome(), "unreadable");
+    assert!(
+        scratch(&wt, "test-results.md")
+            .unwrap()
+            .starts_with("## CI\n\n**Outcome:** unreadable")
+    );
+}
+
+/// A git repo at `dir` whose committed `lib.py` differs from its working copy.
+fn sibling_repo(dir: &Path) {
+    fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "--quiet"], None, None);
+    fs::write(dir.join("lib.py"), "total = widget_total(items)\n").unwrap();
+    git(dir, &["add", "-A"], None, None);
+    git(dir, &["commit", "--quiet", "-m", "sibling"], None, None);
+    fs::write(dir.join("lib.py"), "uncommitted\n").unwrap();
+}
+
+#[test]
+fn listed_siblings_are_copied_or_named_as_missing() {
+    let fx = Fx::new();
+    sibling_repo(&fx.home.join("plow-pbc/gadgets"));
+    let listed = (
+        ".knightwatch/siblings",
+        "# siblings\nacme/gadgets\nacme/absent\nacme/widgets\n",
+    );
+    let base = fx.commit(&[BASE[0], listed], &[], "base");
+    let widgets = "def widget_total(items):\n    return len(items)\n";
+    let head = fx.commit(
+        &[BASE[0], listed, ("widgets.py", widgets)],
+        &[&base],
+        "add widget_total",
+    );
+    fx.publish(&base, &head);
+    let (wt, _) = fx.stage(&head, &[]).unwrap();
+    assert_eq!(listing(&wt.dir.join(".siblings")), ["acme/gadgets/lib.py"]);
+    assert_eq!(
+        fs::read_to_string(wt.dir.join(".siblings/acme/gadgets/lib.py")).unwrap(),
+        "total = widget_total(items)\n",
+        "the sibling's committed file, not its working copy"
+    );
+    assert_eq!(
+        scratch(&wt, "search-roots.md").unwrap(),
+        "# coverage: partial — included=1 missing=1\nacme/gadgets included .siblings/acme/gadgets\nacme/absent missing no-checkout"
+    );
+    assert_eq!(
+        scratch(&wt, "prior-art.md").unwrap(),
+        "## Sibling prior art — new symbols\n\n### widget_total\n- acme/gadgets/lib.py:1: total = widget_total(items)\n\n"
+    );
 }
