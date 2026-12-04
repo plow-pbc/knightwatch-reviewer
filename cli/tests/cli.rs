@@ -468,6 +468,17 @@ fn incomplete_review_is_listed_but_cannot_be_an_incremental_baseline() {
 }
 
 #[test]
+fn a_comment_that_cant_be_written_leaves_the_verdict_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let pr = pr();
+    let folder = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
+    fs::create_dir(folder.join("comment.md")).unwrap();
+    let result = finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap();
+    assert_eq!(result["verdict"], "APPROVED");
+    assert!(folder.join("verdict.json").is_file());
+}
+
+#[test]
 fn report_renders_markdown_and_escapes_raw_html_and_guidance() {
     let dir = tempfile::tempdir().unwrap();
     let pr = pr();

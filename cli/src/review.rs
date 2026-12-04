@@ -258,9 +258,7 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
         aggregator.as_deref(),
     );
     fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
-    let comment = folder.join("comment.md");
     let md = report::markdown(pr, verdict, &reasons, guided, aggregator.as_deref());
-    fs::write(&comment, md).map_err(|e| format!("couldn't write {}: {e}", comment.display()))?;
     let result = json!({
         "pr": pr.url.url(), "head_sha": pr.head_sha, "verdict": verdict,
         "reasons": reasons, "pending": pending, "report": report
@@ -273,5 +271,7 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
     let mut file = tempfile::NamedTempFile::new_in(&folder).map_err(write)?;
     writeln!(file, "{saved}").map_err(write)?;
     file.persist(&path).map_err(|e| write(e.error))?;
+    // Only the PR comment needs it: without it, the post fails, not the verdict.
+    let _ = fs::write(folder.join("comment.md"), md);
     Ok(result)
 }
