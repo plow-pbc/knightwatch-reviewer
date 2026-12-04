@@ -141,10 +141,10 @@ fn first_line(body: &str) -> Option<&str> {
     body.lines().map(str::trim).find(|l| !l.is_empty())
 }
 
-/// The hosted reviewer's own post: its first non-blank line starts with the
-/// auto-post marker (a reply quoting one keeps it), or it carries the
-/// re-request marker anywhere, as `lib/pr-comments.sh` decides. Or the
-/// CLI's own comment.
+/// A reviewer's own post, as `lib/pr-comments.sh` also decides: its first
+/// non-blank line starts with the hosted auto-post marker (a reply quoting
+/// one keeps it) or is the CLI's marker, or it carries the hosted re-request
+/// marker anywhere.
 fn is_review(body: &str) -> bool {
     let first = first_line(body);
     first.is_some_and(|l| l.starts_with(AUTO_POST) || l == CLI_MARKER)

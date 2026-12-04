@@ -55,6 +55,8 @@ _pr_comments_from_json() {
     # bot's "auto-posted by the review bot" attribution never gets staged as
     # trusted operator prose and fed back to specialists/aggregator.
     local trigger_marker="${BOT_AUTO_TRIGGER_MARKER:-<!-- knightwatch-reviewer:auto-trigger -->}"
+    # The knightwatch CLI's own review comment, posted under a user's login.
+    local cli_marker="<!-- knightwatch-cli:review -->"
     local trusted_json
     trusted_json=$(printf '%s\n' "$trusted_logins" | jq -R . | jq -s 'map(select(. != ""))')
 
@@ -75,7 +77,9 @@ _pr_comments_from_json() {
     # see it, and its attribution note must never be staged as operator prose.
     local base
     base=$(printf '%s' "$raw" | jq -c --arg marker "$marker" --arg tmarker "$trigger_marker" \
+        --arg cmarker "$cli_marker" \
         "$JQ_FIRSTLINE"'[.[] | select(((.body | firstline_is($marker)) | not)
+                       and ((.body | firstline_is($cmarker)) | not)
                        and (.body | contains($tmarker) | not))] | sort_by(.created_at)')
 
     # Channel 1: human thread, restricted to TRUSTED commenters. Untrusted
