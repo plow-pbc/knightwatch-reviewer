@@ -18,6 +18,8 @@ Every step runs on Codex. For `guidance` only, hire with `--role eng` instead of
 
 > Run only the guidance in your prompt. End with `RESULT: PASSED` only if every requested command ran successfully here and every requested check passed. If a requested command cannot run here, is skipped, or fails, or a requested check does not pass, explain why and end with `RESULT: FAILED`.
 
+Critics add `--model gpt-6-luna` and the aggregator `--effort xhigh` to the hire (see Order); every other step uses Codex's default model and effort. `gpt-6-luna` is an interim full ID: switch it to the shorthand `luna` once `kitchen hire --model` accepts it.
+
 For attempt 2, end the ticket with: `Your previous attempt was rejected: <reason>. Follow your instructions' output format exactly.`
 
 ## Order
@@ -28,9 +30,9 @@ For attempt 2, end the ticket with: `Your previous attempt was rejected: <reason
    - `ok` or `ok: no critic needed`: the step is accepted and has ended.
    - `retry: <reason>`: after attempt 1, hire attempt 2 with that reason. After attempt 2, run `KW accept FOLDER <step> --gave-up`; the step has ended, given up.
    A cook whose ticket ends without its report (interrupted, failed, or it is gone) counts as reported: run accept the same way.
-4. When a specialist's accept prints plain `ok`, hire `critic-<specialist>`.
+4. When a specialist's accept prints plain `ok`, hire `critic-<specialist>`, adding `--model gpt-6-luna` to the hire.
 5. If intent is given up, hire nothing more; once every hired cook has ended, go to step 7.
-6. When every other step has ended, hire `aggregator` and accept it the same way.
+6. When every other step has ended, hire `aggregator`, adding `--effort xhigh` to the hire, and accept it the same way.
 7. Clock out each cook as soon as its step's accept has run (`kitchen clock-out <name>`); acknowledge the interrupted reports that clock-outs send and do nothing else with them. When the aggregator has ended, or after step 5, write `FOLDER/result.json`:
 
        {"done": true, "gave_up": ["<every step given up>"]}
