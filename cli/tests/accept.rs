@@ -1,0 +1,226 @@
+//! `knightwatch accept`: a good and a bad output for every step, and what
+//! each stages.
+
+use knightwatch::plan::Plan;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const INTENT: &str = "Some preamble.\nInferred intent: It appears to add b.\nMinimal fix estimate: +20 net LOC\nSmaller fix sketch: add only b.\n";
+const PROBE: &str = "## Surveyed\n- b.txt\n\n### Probe 1\n**Q:** is b used?\n";
+const NO_PROBES: &str = "## Surveyed\n- b.txt\n\nNo probes.\n";
+const CRITIC: &str =
+    "## Critic counter-arguments\n\n### Probe 1\n**Answer:** no\n**Evidence:** grep\n";
+
+struct Review {
+    _tmp: tempfile::TempDir,
+    folder: PathBuf,
+    scratch: PathBuf,
+}
+
+impl Review {
+    fn new() -> Review {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("review");
+        let worktree = tmp.path().join("worktree");
+        let scratch = worktree.join(".codex-scratch");
+        fs::create_dir_all(&scratch).unwrap();
+        fs::create_dir_all(folder.join("out")).unwrap();
+        let plan = Plan {
+            review_folder: folder.clone(),
+            worktree,
+            knightwatch: env!("CARGO_BIN_EXE_knightwatch").into(),
+            specialists: vec!["shape".into(), "copy".into()],
+            skipped_specialists: vec![],
+            re_review: true,
+            frozen_intent: None,
+            guidance: None,
+        };
+        fs::write(
+            folder.join("plan.json"),
+            serde_json::to_string(&plan).unwrap(),
+        )
+        .unwrap();
+        Review {
+            _tmp: tmp,
+            folder,
+            scratch,
+        }
+    }
+
+    fn out(&self, name: &str, text: &str) {
+        fs::write(self.folder.join("out").join(name), text).unwrap();
+    }
+
+    /// `(exit code, stdout)`.
+    fn accept(&self, args: &[&str]) -> (i32, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_knightwatch"))
+            .arg("accept")
+            .arg(&self.folder)
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap(),
+            String::from_utf8(out.stdout).unwrap(),
+        )
+    }
+
+    fn read(&self, path: impl AsRef<Path>) -> String {
+        fs::read_to_string(self.scratch.join(path)).unwrap()
+    }
+
+    fn log(&self) -> Vec<String> {
+        fs::read_to_string(self.folder.join("accept.log"))
+            .unwrap()
+            .lines()
+            .map(|l| l.split_once(' ').unwrap().1.to_string())
+            .collect()
+    }
+}
+
+fn retry(r: (i32, String)) -> String {
+    assert_eq!(r.0, 1, "{}", r.1);
+    r.1.strip_prefix("retry: ")
+        .expect(&r.1)
+        .trim_end()
+        .to_string()
+}
+
+#[test]
+fn intent_stages_its_line() {
+    let r = Review::new();
+    assert_eq!(
+        retry(r.accept(&["intent"])),
+        "no output at out/intent-a1.md"
+    );
+    r.out(
+        "intent-a1.md",
+        &INTENT.replace("Minimal fix estimate: +20 net LOC\n", ""),
+    );
+    assert!(retry(r.accept(&["intent"])).contains("Minimal fix estimate"));
+    // The newest attempt is the one checked.
+    r.out("intent-a2.md", INTENT);
+    assert_eq!(r.accept(&["intent"]), (0, "ok\n".into()));
+    assert_eq!(
+        r.read("inferred-intent.md"),
+        "Inferred intent: It appears to add b.\n"
+    );
+    assert_eq!(
+        fs::read_to_string(r.folder.join("accepted/intent.md")).unwrap(),
+        INTENT
+    );
+    assert_eq!(
+        r.log(),
+        [
+            "intent - retry: no output at out/intent-a1.md",
+            "intent a1 retry: there must be exactly one 'Minimal fix estimate: ' line and one 'Smaller fix sketch: ' line",
+            "intent a2 ok",
+        ]
+    );
+}
+
+#[test]
+fn a_specialist_with_probes_waits_for_its_critic() {
+    let r = Review::new();
+    r.out(
+        "shape-a1.md",
+        "### Probe 1\n```\n### Probe 1\n```\n### Probe 1\n",
+    );
+    assert!(retry(r.accept(&["shape"])).contains("duplicate probe IDs"));
+    r.out("shape-a2.md", PROBE);
+    assert_eq!(r.accept(&["shape"]), (0, "ok\n".into()));
+    assert_eq!(r.read("specialists/shape.md"), PROBE);
+
+    r.out(
+        "critic-shape-a1.md",
+        &CRITIC.replace("**Evidence:** grep\n", ""),
+    );
+    assert!(retry(r.accept(&["critic-shape"])).contains("Evidence"));
+    let stale = format!("{CRITIC}### Probe 9\n**Answer:** yes\n**Evidence:** old\n");
+    r.out("critic-shape-a2.md", &stale);
+    assert_eq!(r.accept(&["critic-shape"]), (0, "ok\n".into()));
+    assert_eq!(
+        r.read("specialists/shape.md"),
+        format!("{PROBE}\n\n---\n\n{CRITIC}")
+    );
+}
+
+#[test]
+fn a_specialist_without_probes_needs_no_critic() {
+    let r = Review::new();
+    r.out("copy-a1.md", "I looked around.\n");
+    assert!(retry(r.accept(&["copy"])).contains("No probes."));
+    r.out("copy-a2.md", NO_PROBES);
+    assert_eq!(r.accept(&["copy"]), (0, "ok: no critic needed\n".into()));
+    assert_eq!(
+        r.read("specialists/copy.md"),
+        format!("{NO_PROBES}\n\n---\n\nNo probes.")
+    );
+}
+
+#[test]
+fn a_given_up_critic_unstages_its_specialist() {
+    let r = Review::new();
+    r.out("shape-a1.md", PROBE);
+    r.accept(&["shape"]);
+    assert_eq!(
+        r.accept(&["critic-shape", "--gave-up"]),
+        (0, "gave up\n".into())
+    );
+    assert!(!r.scratch.join("specialists/shape.md").exists());
+    assert_eq!(r.log().last().unwrap(), "critic-shape - gave up");
+}
+
+#[test]
+fn dead_code_and_momentum_need_any_output() {
+    let r = Review::new();
+    for (step, staged) in [
+        ("dead-code-search", "dead-code.md"),
+        ("momentum", "momentum.md"),
+    ] {
+        r.out(&format!("{step}-a1.md"), " \n\n");
+        assert_eq!(retry(r.accept(&[step])), "the output is empty");
+        r.out(&format!("{step}-a2.md"), "found things\n");
+        assert_eq!(r.accept(&[step]), (0, "ok\n".into()));
+        assert_eq!(r.read(staged), "found things\n");
+    }
+    assert_eq!(
+        r.accept(&["dead-code-search", "--gave-up"]),
+        (0, "gave up\n".into())
+    );
+    assert!(
+        r.read("dead-code.md")
+            .starts_with("(dead-code pre-pass failed:")
+    );
+}
+
+#[test]
+fn the_aggregator_ends_with_a_verdict_line() {
+    let r = Review::new();
+    r.out("aggregator-a1.md", "Review.\n\nVERDICT: LGTM\n");
+    assert!(retry(r.accept(&["aggregator"])).contains("VERDICT: APPROVE"));
+    for good in [
+        "VERDICT: APPROVE",
+        "VERDICT: APPROVE — pending: docs",
+        "VERDICT: COMMENT",
+    ] {
+        r.out("aggregator-a2.md", &format!("Review.\n\n{good}\n\n"));
+        assert_eq!(r.accept(&["aggregator"]), (0, "ok\n".into()), "{good}");
+    }
+}
+
+#[test]
+fn a_step_outside_the_plan_is_an_error() {
+    let r = Review::new();
+    for step in ["security", "critic-security", "summary"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_knightwatch"))
+            .arg("accept")
+            .arg(&r.folder)
+            .arg(step)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{step}");
+        assert!(out.stdout.is_empty());
+    }
+}

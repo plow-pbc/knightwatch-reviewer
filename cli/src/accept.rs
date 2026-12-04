@@ -1,0 +1,183 @@
+//! `knightwatch accept <review-folder> <step> [--gave-up]` (§3.4): checks a
+//! step's newest attempt as `lib/pipeline.py` does, then stages it. Only the
+//! review kitchen's sous runs it.
+
+use crate::formats;
+use crate::plan::{Plan, put};
+use crate::prompts;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// What `accept` prints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Ok,
+    NoCriticNeeded,
+    Retry(String),
+    GaveUp,
+}
+
+impl Outcome {
+    pub fn line(&self) -> String {
+        match self {
+            Outcome::Ok => "ok".into(),
+            Outcome::NoCriticNeeded => "ok: no critic needed".into(),
+            Outcome::Retry(why) => format!("retry: {}", why.replace('\n', " ")),
+            Outcome::GaveUp => "gave up".into(),
+        }
+    }
+
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            Outcome::Retry(_) => 1,
+            _ => 0,
+        }
+    }
+}
+
+/// The fleet's dead-code evidence when the search produced none.
+const DEAD_CODE_FAILED: &str =
+    "(dead-code pre-pass failed: gave up after two attempts — no evidence available)\n";
+
+pub fn accept(folder: &Path, step: &str, gave_up: bool) -> Result<Outcome, String> {
+    let plan = Plan::read(folder)?;
+    if !plan.steps().iter().any(|s| s == step) {
+        return Err(format!("{step:?} is not a step of this review's plan"));
+    }
+    let scratch = plan.scratch();
+    let (attempt, outcome) = if gave_up {
+        match step {
+            "dead-code-search" => put(&scratch.join("dead-code.md"), DEAD_CODE_FAILED)?,
+            // An uncritiqued specialist must not reach the aggregator as a
+            // finished angle.
+            s if s.starts_with("critic-") => {
+                let _ = fs::remove_file(specialist_file(&scratch, &s["critic-".len()..]));
+            }
+            _ => {}
+        }
+        (None, Outcome::GaveUp)
+    } else {
+        match newest_attempt(folder, step)? {
+            None => (
+                None,
+                Outcome::Retry(format!("no output at out/{step}-a1.md")),
+            ),
+            Some((n, path)) => {
+                let text = fs::read_to_string(&path)
+                    .map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+                let outcome = match check_and_stage(&plan, folder, step, &text)? {
+                    Ok(outcome) => {
+                        put(&folder.join("accepted").join(format!("{step}.md")), &text)?;
+                        outcome
+                    }
+                    Err(why) => Outcome::Retry(why),
+                };
+                (Some(n), outcome)
+            }
+        }
+    };
+    log(folder, step, attempt, &outcome)?;
+    Ok(outcome)
+}
+
+/// The inner `Err` is why the output is rejected; the outer one is a file
+/// that couldn't be read or written.
+fn check_and_stage(
+    plan: &Plan,
+    folder: &Path,
+    step: &str,
+    text: &str,
+) -> Result<Result<Outcome, String>, String> {
+    let scratch = plan.scratch();
+    match step {
+        "intent" => {
+            let intent = match formats::parse_intent(text) {
+                Ok(i) => i,
+                Err(why) => return Ok(Err(why)),
+            };
+            put(
+                &scratch.join("inferred-intent.md"),
+                &format!("{}\n", intent.line),
+            )?;
+        }
+        "dead-code-search" | "momentum" => {
+            if text.trim().is_empty() {
+                return Ok(Err("the output is empty".into()));
+            }
+            let name = if step == "momentum" {
+                "momentum.md"
+            } else {
+                "dead-code.md"
+            };
+            put(&scratch.join(name), text)?;
+        }
+        "aggregator" => {
+            if let Err(why) = formats::parse_aggregator(text) {
+                return Ok(Err(why));
+            }
+        }
+        s if prompts::is_specialist(s) => {
+            if let Err(why) = formats::check_specialist(text) {
+                return Ok(Err(why));
+            }
+            if formats::probe_ids(text).is_empty() {
+                put(&specialist_file(&scratch, s), &formats::layer(text, None))?;
+                return Ok(Ok(Outcome::NoCriticNeeded));
+            }
+            // The critic reads the specialist's output here.
+            put(&specialist_file(&scratch, s), text)?;
+        }
+        s => {
+            let angle = &s["critic-".len()..];
+            let path = folder.join("accepted").join(format!("{angle}.md"));
+            let spec = fs::read_to_string(&path).map_err(|_| {
+                format!("the {angle} specialist has no accepted output to criticize")
+            })?;
+            if let Err(why) = formats::check_critic(&spec, text) {
+                return Ok(Err(why));
+            }
+            put(
+                &specialist_file(&scratch, angle),
+                &formats::layer(&spec, Some(text)),
+            )?;
+        }
+    }
+    Ok(Ok(Outcome::Ok))
+}
+
+fn specialist_file(scratch: &Path, angle: &str) -> PathBuf {
+    scratch.join("specialists").join(format!("{angle}.md"))
+}
+
+/// `out/<step>-a<N>.md` with the highest N.
+fn newest_attempt(folder: &Path, step: &str) -> Result<Option<(u32, PathBuf)>, String> {
+    let out = folder.join("out");
+    let Ok(entries) = fs::read_dir(&out) else {
+        return Ok(None);
+    };
+    Ok(entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let (s, n) = name.strip_suffix(".md")?.rsplit_once("-a")?;
+            (s == step).then(|| n.parse::<u32>().ok().map(|n| (n, e.path())))?
+        })
+        .max_by_key(|(n, _)| *n))
+}
+
+fn log(folder: &Path, step: &str, attempt: Option<u32>, outcome: &Outcome) -> Result<(), String> {
+    let path = folder.join("accept.log");
+    let attempt = attempt.map_or("-".into(), |n| format!("a{n}"));
+    let line = format!(
+        "{} {step} {attempt} {}\n",
+        crate::rounds::utc_now(),
+        outcome.line()
+    );
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut f| f.write_all(line.as_bytes()))
+        .map_err(|e| format!("couldn't write {}: {e}", path.display()))
+}
