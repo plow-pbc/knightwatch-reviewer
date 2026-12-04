@@ -36,12 +36,41 @@ struct SavedVerdict {
     reasons: Vec<Value>,
     at: String,
     report: PathBuf,
+    #[serde(default)]
+    guidance: Option<String>,
 }
 
 struct SavedReview {
     id: String,
     folder: PathBuf,
     saved: SavedVerdict,
+    /// `verdict.json` as saved: review's JSON, plus `at` and `guidance`.
+    raw: Value,
+}
+
+impl SavedReview {
+    fn complete(&self) -> bool {
+        !self
+            .saved
+            .reasons
+            .iter()
+            .any(|r| r["code"] == "review_incomplete")
+    }
+
+    /// Beside the saved report, so the path matches the one review printed.
+    fn findings(&self) -> Value {
+        findings(self.saved.report.parent().unwrap_or(&self.folder))
+    }
+}
+
+/// The path to the final editor's review in `folder`, or null.
+pub fn findings(folder: &Path) -> Value {
+    let path = folder.join("accepted/aggregator.md");
+    if path.exists() {
+        json!(path)
+    } else {
+        Value::Null
+    }
 }
 
 pub struct History(Vec<SavedReview>);
@@ -55,8 +84,9 @@ impl History {
                 let Some(text) = read_optional(&path)? else {
                     continue;
                 };
-                let saved: SavedVerdict = serde_json::from_str(&text)
-                    .map_err(|e| format!("couldn't parse {}: {e}", path.display()))?;
+                let parse = |e| format!("couldn't parse {}: {e}", path.display());
+                let raw: Value = serde_json::from_str(&text).map_err(parse)?;
+                let saved: SavedVerdict = serde_json::from_value(raw.clone()).map_err(parse)?;
                 if sha.file_name().and_then(|s| s.to_str()) != Some(&saved.head_sha) {
                     return Err(format!("head commit does not match {}", path.display()));
                 }
@@ -64,6 +94,7 @@ impl History {
                     id: folder.file_name().unwrap().to_string_lossy().into_owned(),
                     folder,
                     saved,
+                    raw,
                 });
             }
         }
@@ -75,12 +106,7 @@ impl History {
     pub fn earlier(&self) -> Result<Vec<EarlierReview>, String> {
         let mut earlier = Vec::new();
         for review in &self.0 {
-            if review
-                .saved
-                .reasons
-                .iter()
-                .any(|r| r["code"] == "review_incomplete")
-            {
+            if !review.complete() {
                 continue;
             }
             if let Some(aggregator) = read_optional(&review.folder.join("accepted/aggregator.md"))?
@@ -111,11 +137,25 @@ impl History {
         Ok(None)
     }
 
+    /// The newest complete review of `head` run with `guidance`, as `review`
+    /// printed it, and its folder: a review that need not run again.
+    pub fn reusable(&self, head: &str, guidance: Option<&str>) -> Option<(Value, &Path)> {
+        let review = self.0.iter().rev().find(|r| {
+            r.saved.head_sha == head && r.complete() && r.saved.guidance.as_deref() == guidance
+        })?;
+        let mut answer = review.raw.clone();
+        let fields = answer.as_object_mut()?;
+        fields.remove("at");
+        fields.remove("guidance");
+        fields.insert("findings".into(), review.findings());
+        Some((answer, &review.folder))
+    }
+
     fn answer(&self, url: &PrUrl, head: &str) -> Value {
+        let current = self.0.iter().rev().find(|r| r.saved.head_sha == head);
         let reviews = self.0.iter().rev().map(|r| &r.saved);
-        let current = reviews.clone().find(|r| r.head_sha == head);
         let (verdict, reasons) = match current {
-            Some(r) => (r.verdict, r.reasons.clone()),
+            Some(r) => (r.saved.verdict, r.saved.reasons.clone()),
             None => (
                 Verdict::NotApproved,
                 vec![
@@ -130,7 +170,8 @@ impl History {
                 })
             })
             .collect();
-        json!({"pr": url.url(), "head_sha": head, "verdict": verdict, "reasons": reasons, "reviews": reviews})
+        let findings = current.map_or(Value::Null, SavedReview::findings);
+        json!({"pr": url.url(), "head_sha": head, "verdict": verdict, "reasons": reasons, "findings": findings, "reviews": reviews})
     }
 }
 

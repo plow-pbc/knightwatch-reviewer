@@ -71,6 +71,7 @@ pub fn run(
     stop: &Arc<AtomicBool>,
 ) -> Result<Finished, String> {
     let _watch = Watch::new(stop, Some(options.deadline));
+    let started = std::time::Instant::now();
     let at = rounds::utc_now();
     kitchen.check_version()?;
     let url = &pr.url;
@@ -136,8 +137,31 @@ pub fn run(
          Reply exactly SILENT once {dir}/result.json is written."
     ))?;
     let result = folder.path.join("result.json");
-    while !result.exists() {
+    let (total, mut logged) = (plan.steps().len(), 0);
+    loop {
         child::check()?;
+        let log = fs::read_to_string(folder.path.join("accept.log")).unwrap_or_default();
+        if log.lines().count() > logged {
+            logged = log.lines().count();
+            // A specialist with no probes needs no critic: that one is done too.
+            let done: usize = log
+                .lines()
+                .map(|l| match l.split(' ').nth(3) {
+                    Some("ok") => 1,
+                    Some("ok:") => 2,
+                    _ => 0,
+                })
+                .sum();
+            let secs = started.elapsed().as_secs();
+            eprintln!(
+                "knightwatch: {done}/{total} steps done ({}m{:02}s)",
+                secs / 60,
+                secs % 60
+            );
+        }
+        if result.exists() {
+            break;
+        }
         std::thread::sleep(POLL);
     }
     // Restore the review deadline after the cleanup drops disarm their watches.
@@ -258,10 +282,25 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
         aggregator.as_deref(),
     );
     fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
-    let md = report::markdown(pr, verdict, &reasons, guided, aggregator.as_deref());
+    let mut steps = Vec::new();
+    for step in plan.steps().into_iter().filter(|s| s != "aggregator") {
+        if let Some(text) = accepted(&step)? {
+            steps.push((step, text));
+        }
+    }
+    let md = report::markdown(
+        pr,
+        verdict,
+        &reasons,
+        guided,
+        aggregator.as_deref(),
+        &steps,
+        &report,
+    );
     let result = json!({
         "pr": pr.url.url(), "head_sha": pr.head_sha, "verdict": verdict,
-        "reasons": reasons, "pending": pending, "report": report
+        "reasons": reasons, "pending": pending, "report": report,
+        "findings": crate::storage::findings(&folder)
     });
     let mut saved = result.clone();
     saved["at"] = json!(at);
