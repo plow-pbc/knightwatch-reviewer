@@ -99,12 +99,7 @@ fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result
                 intent.estimate,
                 &intent.sketch,
             );
-            let json = serde_json::to_string_pretty(&budget).map_err(|e| e.to_string())?;
-            put(&folder.join("complexity.json"), &json)?;
-            put(
-                &scratch.join("complexity.md"),
-                &format!("{}\n", budget.note),
-            )?;
+            complexity::stage(folder, &scratch, &budget)?;
         }
         "dead-code-search" | "momentum" => {
             if text.trim().is_empty() {

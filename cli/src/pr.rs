@@ -130,6 +130,16 @@ pub fn look_up(url: &PrUrl) -> Result<Pr, String> {
     })
 }
 
+pub fn head(url: &PrUrl) -> Result<String, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Head {
+        head_ref_oid: String,
+    }
+    let head: Head = json(&gh(&["pr", "view", &url.url(), "--json", "headRefOid"])?)?;
+    Ok(head.head_ref_oid)
+}
+
 fn json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
     serde_json::from_str(text)
         .map_err(|e| format!("gh's answer wasn't what knightwatch expected: {e}"))

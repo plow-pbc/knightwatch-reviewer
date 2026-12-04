@@ -1,7 +1,7 @@
 use knightwatch::kitchen::Kitchen;
 use knightwatch::pr::{self, PrUrl};
-use knightwatch::print_error;
 use knightwatch::prompts::{self, Facts};
+use knightwatch::{print_error, print_result, review, storage};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -47,7 +47,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         }
         ["review", url] => review(url),
         ["review", url, "--guidance", _] => not_built("review --guidance", url),
-        ["check", url] => not_built("check", url),
+        ["check", url] => Ok(print_result(&storage::check(&PrUrl::parse(url)?)?)),
         ["merge", url] => not_built("merge", url),
         ["merge", url, "--", ..] => not_built("merge", url),
         ["accept", folder, step] => accept(folder, step, false),
@@ -71,8 +71,6 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
 }
 
-/// Runs the review to a finished review folder, then stops: the verdict
-/// comes in a later release.
 fn review(url: &str) -> Result<i32, String> {
     let pr = pr::look_up(&PrUrl::parse(url)?)?;
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
@@ -81,19 +79,21 @@ fn review(url: &str) -> Result<i32, String> {
         signal_hook::flag::register(signal, stop.clone()).map_err(|e| e.to_string())?;
     }
     let kitchen = Kitchen::from_env(&home);
-    let finished = knightwatch::review::run(
+    let finished = review::run(
         &pr,
         &home,
         &pr.url.git_url(),
         &pr::gh,
         &kitchen,
-        knightwatch::review::DEADLINE,
+        review::DEADLINE,
         &stop,
     )?;
-    Err(format!(
-        "the review finished in {}, but its verdict isn't built yet",
-        finished.folder.display()
-    ))
+    Ok(print_result(&review::finalize(
+        &pr,
+        &finished.folder,
+        &finished.at,
+        &finished.final_ci,
+    )?))
 }
 
 /// For the review kitchen's sous: checks and stages a step's output.
