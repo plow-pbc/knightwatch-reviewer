@@ -40,7 +40,7 @@ impl Kitchen {
         if let Some(dir) = dir {
             cmd.current_dir(dir);
         }
-        let out = cmd.output().map_err(|e| {
+        let out = crate::child::output(&mut cmd)?.map_err(|e| {
             format!("couldn't run kitchen: {e}; install kitchen release {MIN_RELEASE} or newer")
         })?;
         if !out.status.success() {
@@ -126,6 +126,7 @@ impl Session<'_> {
 
 impl Drop for Session<'_> {
     fn drop(&mut self) {
+        crate::child::disarm();
         let _ = self.kitchen.run(None, &["close", "--kitchen-id", &self.id]);
         let lock = self
             .kitchen

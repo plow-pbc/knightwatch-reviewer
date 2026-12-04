@@ -10,7 +10,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -87,7 +88,8 @@ case "$1" in
         if [ -f "{k}/open-fails" ]; then echo "ERR_KITCHEN sous can't take tickets" >&2; exit 1; fi
         echo '{{"agent":"sous","wiki_created":"{k}/wiki/rev"}}' ;;
   ls) printf '{{"kitchens":[{{"id":"other","cwd":"/elsewhere"}},{{"id":"rev","cwd":"%s"}}]}}\n' "$(cat "{k}/cwd")" ;;
-  ticket) if [ -f "{k}/finish" ]; then echo '{{"done":true,"gave_up":[]}}' > "$(cat "{k}/cwd")/result.json"; fi; echo '{{}}' ;;
+  ticket) if [ -f "{k}/stall" ]; then exec sleep 30; fi
+          if [ -f "{k}/finish" ]; then echo '{{"done":true,"gave_up":[]}}' > "$(cat "{k}/cwd")/result.json"; fi; echo '{{}}' ;;
   close) echo '{{"closed":true}}' ;;
   *) echo "unexpected kitchen $*" >&2; exit 1 ;;
 esac
@@ -124,7 +126,7 @@ esac
         }
     }
 
-    fn run(&self, deadline: Duration, stop: &AtomicBool) -> Result<review::Finished, String> {
+    fn run(&self, deadline: Duration, stop: &Arc<AtomicBool>) -> Result<review::Finished, String> {
         let remote = format!("file://{}", self.origin.display());
         review::run(
             &self.pr(),
@@ -172,7 +174,7 @@ esac
 fn a_finished_review_keeps_its_planned_folder() {
     let fx = Fx::new();
     fs::write(fx.kh.join("finish"), "").unwrap();
-    let finished = fx.run(review::DEADLINE, &AtomicBool::new(false)).unwrap();
+    let finished = fx.run(review::DEADLINE, &Arc::default()).unwrap();
     let folder = finished.folder;
     assert_eq!(finished.staged.changed_lines, 30);
     fx.assert_closed_and_clean();
@@ -236,29 +238,31 @@ fn a_finished_review_keeps_its_planned_folder() {
 fn the_deadline_closes_the_kitchen_and_leaves_nothing() {
     let fx = Fx::new();
     let started = Instant::now();
-    let err = fx
-        .run(Duration::from_secs(1), &AtomicBool::new(false))
-        .unwrap_err();
+    // The deadline counts from the start; this leaves time to stage.
+    let err = fx.run(Duration::from_secs(5), &Arc::default()).unwrap_err();
     assert!(err.contains("deadline"), "{err}");
-    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(started.elapsed() < Duration::from_secs(15));
     fx.assert_closed_and_clean();
     assert!(!fx.home.join(".knightwatch/repos/acme").exists());
 }
 
 #[test]
-fn an_interrupt_closes_the_kitchen_and_leaves_nothing() {
+fn a_stop_kills_a_stalled_kitchen_call_and_cleans_up() {
     let fx = Fx::new();
-    let stop = AtomicBool::new(false);
+    fs::write(fx.kh.join("stall"), "").unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let started = Instant::now();
     let err = std::thread::scope(|s| {
         s.spawn(|| {
             while !fx.calls().iter().any(|c| c.starts_with("ticket")) {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            stop.store(true, Ordering::Relaxed);
         });
         fx.run(review::DEADLINE, &stop).unwrap_err()
     });
     assert!(err.contains("interrupted"), "{err}");
+    assert!(started.elapsed() < Duration::from_secs(10));
     fx.assert_closed_and_clean();
     assert!(!fx.home.join(".knightwatch/repos/acme").exists());
 }
@@ -267,9 +271,7 @@ fn an_interrupt_closes_the_kitchen_and_leaves_nothing() {
 fn a_failed_open_still_closes_the_kitchen_it_left() {
     let fx = Fx::new();
     fs::write(fx.kh.join("open-fails"), "").unwrap();
-    let err = fx
-        .run(review::DEADLINE, &AtomicBool::new(false))
-        .unwrap_err();
+    let err = fx.run(review::DEADLINE, &Arc::default()).unwrap_err();
     assert!(
         err.contains("can't take tickets") && err.contains("trust"),
         "{err}"
@@ -285,9 +287,7 @@ fn an_old_kitchen_stops_the_review_before_anything_is_made() {
         &fx.root.join("kitchen-bin"),
         "#!/bin/sh\necho 'kitchen 0.1.0 (14)'\n",
     );
-    let err = fx
-        .run(review::DEADLINE, &AtomicBool::new(false))
-        .unwrap_err();
+    let err = fx.run(review::DEADLINE, &Arc::default()).unwrap_err();
     assert!(err.contains("release 15 or newer"), "{err}");
     assert!(!fx.home.join(".knightwatch").exists());
 }

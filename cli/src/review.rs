@@ -1,6 +1,7 @@
 //! `review` up to a finished review folder (§3.1 steps 2–7): worktree,
 //! material, plan, then the review's own kitchen until `result.json`.
 
+use crate::child::{self, Watch};
 use crate::github::Gh;
 use crate::kitchen::Kitchen;
 use crate::plan::{self, Plan};
@@ -10,8 +11,9 @@ use crate::stage::{self, EarlierReview, Staged};
 use crate::worktree::Worktree;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 /// The whole review's deadline.
 pub const DEADLINE: Duration = Duration::from_secs(60 * 60);
@@ -54,9 +56,9 @@ pub fn run(
     gh: Gh,
     kitchen: &Kitchen,
     deadline: Duration,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
 ) -> Result<Finished, String> {
-    let started = Instant::now();
+    let _watch = Watch::new(stop, deadline);
     kitchen.check_version()?;
     let url = &pr.url;
     let review_id = plan::review_id();
@@ -98,7 +100,7 @@ pub fn run(
         pr_author: pr.author.clone(),
         repo_visibility: pr.visibility.clone(),
     })?;
-    interrupted(stop)?;
+    child::check()?;
 
     // The sous starts in the review folder, so Claude Code must trust it,
     // which it does when the user has trusted a folder above it.
@@ -116,13 +118,7 @@ pub fn run(
     ))?;
     let result = folder.path.join("result.json");
     while !result.exists() {
-        interrupted(stop)?;
-        if started.elapsed() >= deadline {
-            return Err(format!(
-                "the review passed its {}-minute deadline; nothing was saved",
-                deadline.as_secs() / 60
-            ));
-        }
+        child::check()?;
         std::thread::sleep(POLL);
     }
     drop(session);
@@ -132,11 +128,4 @@ pub fn run(
         folder: folder.path.clone(),
         staged,
     })
-}
-
-fn interrupted(stop: &AtomicBool) -> Result<(), String> {
-    if stop.load(Ordering::Relaxed) {
-        return Err("interrupted; the review was stopped and nothing was saved".into());
-    }
-    Ok(())
 }

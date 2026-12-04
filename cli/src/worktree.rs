@@ -45,7 +45,9 @@ impl Worktree {
                 let mut args = GH_CREDENTIALS.to_vec();
                 args.extend(["clone", "--quiet", "--no-checkout", remote, "clone"]);
                 if let Err(e) = git::run(&work, &args) {
-                    // Only the folders this call made, which are empty.
+                    // Only what this call made: a clone cut short, and
+                    // its empty parents.
+                    let _ = fs::remove_dir_all(work.join("clone"));
                     let _ = fs::remove_dir(&work);
                     let _ = work.parent().map(fs::remove_dir);
                     return Err(e);
@@ -118,6 +120,7 @@ impl Worktree {
 
 impl Drop for Worktree {
     fn drop(&mut self) {
+        crate::child::disarm();
         let dir = self.dir.to_string_lossy().into_owned();
         let _ = git::run(&self.clone, &["worktree", "remove", "--force", &dir]);
         let _ = fs::remove_dir_all(&self.dir);
