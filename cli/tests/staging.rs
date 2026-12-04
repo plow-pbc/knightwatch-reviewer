@@ -236,10 +236,13 @@ fn a_first_review_stages_the_full_diff_and_the_pr() {
             "loc-trend.md",
             "pr-comments.md",
             "previous-review.md",
+            "prior-art.md",
             "probe-schema.md",
             "reeval-status.md",
             "review-task.md",
             "review.md",
+            "search-roots.md",
+            "skipped-angles.md",
             "standards.md",
             "test-results.md",
         ]
@@ -685,4 +688,94 @@ fn a_re_review_stages_the_earlier_reviews() {
     assert!(trend.ends_with(
         "REEVAL-SIZE-TRIGGER: not-applicable (re-review — size redirect is first-review only)"
     ));
+}
+
+#[test]
+fn a_small_first_review_with_no_siblings() {
+    let fx = Fx::new();
+    let (_, _, head) = three_commits(&fx);
+    let (wt, staged) = fx.stage(&head, &[]).unwrap();
+    let get = |n| scratch(&wt, n).unwrap();
+    assert_eq!(
+        get("search-roots.md"),
+        "# coverage: same-repo-only — no siblings in scope"
+    );
+    assert!(!wt.dir.join(".siblings").exists());
+    assert_eq!(get("prior-art.md"), "");
+    // 3 changed lines: only the floor-0 specialists run.
+    assert_eq!(
+        staged.skipped,
+        [
+            "security",
+            "data-integrity",
+            "architecture-refined",
+            "tests",
+            "consumers"
+        ]
+    );
+    let skipped = get("skipped-angles.md");
+    assert!(skipped.starts_with("# Skipped angles\n\nThis diff is 3 changed lines. Screen the skipped specialist prompts below.\n\n## security\n\n"));
+    assert!(!skipped.contains("## shape") && skipped.contains("## consumers\n\n"));
+}
+
+/// A sibling repo at `dir`: a committed `lib.py` that differs from its
+/// working copy, and a committed symlink to `outside`.
+fn sibling_repo(dir: &Path, outside: &Path) {
+    fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "--quiet"], None, None);
+    fs::write(dir.join("lib.py"), "total = widget_total(items)\n").unwrap();
+    std::os::unix::fs::symlink(outside, dir.join("link.py")).unwrap();
+    git(dir, &["add", "-A"], None, None);
+    git(dir, &["commit", "--quiet", "-m", "sibling"], None, None);
+    fs::write(dir.join("lib.py"), "uncommitted\n").unwrap();
+}
+
+#[test]
+fn listed_siblings_are_copied_or_named_as_missing() {
+    let fx = Fx::new();
+    let secret = fx.root.path().join("secret.py");
+    fs::write(&secret, "widget_total = 'local only'\n").unwrap();
+    sibling_repo(&fx.home.join("plow-pbc/gadgets"), &secret);
+    // Not a repo, named by an absolute path: listing it must not touch it.
+    let victim = fx.root.path().join("victim");
+    fs::create_dir(&victim).unwrap();
+    fs::write(victim.join("keep.txt"), "keep\n").unwrap();
+    let listed = format!(
+        "# siblings\nacme/gadgets\nacme/absent\nacme/widgets\n{}\n",
+        victim.display()
+    );
+    let listed = (".knightwatch/siblings", listed.as_str());
+    let base = fx.commit(&[BASE[0], listed], &[], "base");
+    let widgets = "def widget_total(items):\n    return len(items)\n";
+    let head = fx.commit(
+        &[BASE[0], listed, ("widgets.py", widgets)],
+        &[&base],
+        "add widget_total",
+    );
+    fx.publish(&base, &head);
+    let (wt, _) = fx.stage(&head, &[]).unwrap();
+
+    assert!(victim.join("keep.txt").exists());
+    assert_eq!(
+        scratch(&wt, "search-roots.md").unwrap(),
+        format!(
+            "# coverage: partial — included=1 missing=2\nacme/gadgets included .siblings/acme/gadgets\nacme/absent missing no-checkout\n{} missing no-source-path",
+            victim.display()
+        )
+    );
+    let copied = wt.dir.join(".siblings/acme/gadgets");
+    assert_eq!(
+        fs::read_dir(&copied).unwrap().count(),
+        1,
+        "only lib.py: the symlink isn't copied"
+    );
+    assert_eq!(
+        fs::read_to_string(copied.join("lib.py")).unwrap(),
+        "total = widget_total(items)\n",
+        "the sibling's committed file, not its working copy"
+    );
+    assert_eq!(
+        scratch(&wt, "prior-art.md").unwrap(),
+        "## Sibling prior art — new symbols\n\n### widget_total\n- acme/gadgets/lib.py:1: total = widget_total(items)"
+    );
 }
