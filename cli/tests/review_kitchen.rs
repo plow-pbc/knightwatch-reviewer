@@ -57,6 +57,19 @@ struct Fx {
     head: String,
 }
 
+/// The folder the `n`th kitchen call ran in.
+fn ran_in(fx: &Fx, n: usize) -> PathBuf {
+    let calls = fs::read_to_string(fx.kh.join("calls")).unwrap();
+    calls
+        .lines()
+        .nth(n)
+        .unwrap()
+        .split('|')
+        .next()
+        .unwrap()
+        .into()
+}
+
 impl Fx {
     fn new() -> Fx {
         let tmp = tempfile::tempdir().unwrap();
@@ -395,9 +408,7 @@ fn a_finished_review_keeps_its_planned_folder() {
     assert_eq!(&calls[..2], ["--version", "open --detach"]);
     // Opened in the review folder, which is in no repository: kitchen names
     // its wiki after that folder, not after the reviewed repo.
-    let opened_in = fs::read_to_string(fx.kh.join("calls")).unwrap();
-    let opened_in = opened_in.lines().nth(1).unwrap().split('|').next().unwrap();
-    assert_eq!(Path::new(opened_in), folder);
+    assert_eq!(ran_in(&fx, 1), folder);
     assert!(
         Command::new("git")
             .arg("-C")
@@ -415,6 +426,9 @@ fn a_finished_review_keeps_its_planned_folder() {
         "{ticket}"
     );
     assert!(ticket.contains(&format!("{}/plan.json", folder.display())));
+    // From the review folder: run from another kitchen's folder, kitchen
+    // would give the ticket that kitchen as a sender to answer.
+    assert_eq!(ran_in(&fx, 3), folder);
 
     let plan = Plan::read(&folder).unwrap();
     assert_eq!(plan.review_folder, folder);
