@@ -1,9 +1,15 @@
 //! The worktree and the diff against a fixture "GitHub" repository.
 
+mod common;
+
+use common::{AT, INTENT, finished_review};
 use knightwatch::github::{CheckState, Ci, Gh};
 use knightwatch::pr::{Pr, PrUrl};
+use knightwatch::review::finalize;
 use knightwatch::stage::{DEFAULT_REVIEW_MD, EarlierReview, Scope, Staged, stage};
+use knightwatch::storage::History;
 use knightwatch::worktree::Worktree;
+use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -213,6 +219,103 @@ fn three_commits(fx: &Fx) -> (String, String, String) {
     let c2 = fx.commit(&[BASE[0], ("src/lib.rs", l2)], &[&c1], "two");
     fx.publish(&base, &c2);
     (base, c1, c2)
+}
+
+#[test]
+fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
+    let fx = Fx::new();
+    let (_, c1, c2) = three_commits(&fx);
+    let old = fx.pr(&c1);
+    let pr = fx.pr(&c2);
+    let first = finished_review(&fx.home, &old, "20261204T093000Z-aaaa", None);
+    finalize(&old, &first, AT, &Ci::Read(vec![])).unwrap();
+    let aggregator = fs::read_to_string(first.join("accepted/aggregator.md")).unwrap();
+    let unfinished = finished_review(&fx.home, &pr, "20261204T093500Z-bbbb", None);
+    fs::write(unfinished.join("accepted/intent.md"), "unfinished intent").unwrap();
+    let no_aggregator = finished_review(&fx.home, &pr, "20261204T093800Z-cccc", None);
+    fs::remove_file(no_aggregator.join("accepted/aggregator.md")).unwrap();
+    fs::write(no_aggregator.join("accepted/intent.md"), "later intent").unwrap();
+    finalize(
+        &pr,
+        &no_aggregator,
+        "2026-12-04T09:38:00Z",
+        &Ci::Read(vec![]),
+    )
+    .unwrap();
+
+    let history = History::load(&fx.home, &pr.url).unwrap();
+    let earlier = history.earlier().unwrap();
+    assert_eq!(
+        earlier,
+        [EarlierReview {
+            sha: c1.clone(),
+            approved: true,
+            at: AT.into(),
+            aggregator: aggregator.clone(),
+        }]
+    );
+    let running_ci = |args: &[&str]| match args[..2] {
+        ["pr", "checks"] => {
+            Ok(r#"[{"name":"test","state":"IN_PROGRESS","bucket":"pending"}]"#.into())
+        }
+        _ => no_ci_no_comments(args),
+    };
+    let (wt, staged) = fx.stage_gh(&c2, &earlier, &running_ci).unwrap();
+    assert_eq!(staged.scope, Scope::Incremental { known: c1.clone() });
+    assert_eq!(staged.changed_lines, 2);
+    assert_eq!(staged.ci.outcome(), "running");
+    assert!(
+        scratch(&wt, "review-task.md")
+            .unwrap()
+            .contains("approved=true")
+    );
+    assert!(!scratch(&wt, "diff.patch").unwrap().contains("+fn b() {}"));
+    assert!(
+        scratch(&wt, "full-diff.patch")
+            .unwrap()
+            .contains("+fn b() {}")
+    );
+    assert_eq!(
+        scratch(&wt, "previous-review.md").as_deref(),
+        Some(aggregator.trim_end_matches('\n'))
+    );
+    assert!(scratch(&wt, "prior-reviews.md").unwrap().contains(&format!(
+        "--- review at T093000Z ---\n{}",
+        aggregator.trim_end_matches('\n')
+    )));
+    assert!(
+        scratch(&wt, "loc-trend.md")
+            .unwrap()
+            .contains(&format!("| 1 | {AT} | {} |", &c1[..7]))
+    );
+
+    let frozen = history.frozen_intent().unwrap();
+    let second = finished_review(&fx.home, &pr, "20261204T094000Z-dddd", frozen);
+    let plan: Value =
+        serde_json::from_str(&fs::read_to_string(second.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(plan["re_review"], true);
+    assert_eq!(plan["frozen_intent"], json!(INTENT.lines().next().unwrap()));
+    assert!(
+        !knightwatch::plan::Plan::read(&second)
+            .unwrap()
+            .steps()
+            .iter()
+            .any(|step| step == "intent")
+    );
+    for step in ["momentum", "dead-code-search"] {
+        fs::remove_file(second.join(format!("accepted/{step}.md"))).unwrap();
+    }
+    assert_eq!(
+        finalize(&pr, &second, "2026-12-04T09:40:00Z", &staged.ci).unwrap()["verdict"],
+        "APPROVED"
+    );
+    println!(
+        "staged {:?}; earlier review at {}; CI {}; second plan carries {}",
+        staged.scope,
+        earlier[0].at,
+        staged.ci.outcome(),
+        plan["frozen_intent"]
+    );
 }
 
 #[test]

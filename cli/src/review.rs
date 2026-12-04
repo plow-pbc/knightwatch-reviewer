@@ -1,15 +1,19 @@
-//! `review` up to a finished review folder (§3.1 steps 2–7): worktree,
-//! material, plan, then the review's own kitchen until `result.json`.
+//! Run a review, then judge its accepted outputs and save the verdict.
 
 use crate::child::{self, Watch};
-use crate::github::Gh;
+use crate::formats::{self, AggregatorVerdict};
+use crate::github::{Ci, Gh};
 use crate::kitchen::Kitchen;
 use crate::plan::{self, Plan};
 use crate::pr::Pr;
 use crate::prompts::{self, Facts};
-use crate::stage::{self, EarlierReview, Staged};
+use crate::stage::{self, Staged};
+use crate::storage::{History, pr_dir, read_optional};
 use crate::worktree::Worktree;
+use crate::{complexity, rounds};
+use serde_json::{Value, json};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -42,6 +46,7 @@ impl Drop for Folder {
 #[derive(Debug)]
 pub struct Finished {
     pub folder: PathBuf,
+    pub at: String,
     /// Read once while staging; the verdict needs its CI.
     pub staged: Staged,
 }
@@ -59,24 +64,25 @@ pub fn run(
     stop: &Arc<AtomicBool>,
 ) -> Result<Finished, String> {
     let _watch = Watch::new(stop, deadline);
+    let at = rounds::utc_now();
     kitchen.check_version()?;
     let url = &pr.url;
-    let review_id = plan::review_id();
+    let review_id = plan::review_id(&at);
+    let history = History::load(home, url)?;
+    let earlier = history.earlier()?;
+    let frozen = history.frozen_intent()?;
+    let frozen_intent = frozen
+        .as_ref()
+        .map(|saved| formats::parse_intent(&saved.intent).map(|intent| intent.line))
+        .transpose()?;
     // Dropped last: the kitchen closes, then the worktree goes, then this.
     let mut folder = Folder {
-        path: home
-            .join(".knightwatch/repos")
-            .join(&url.owner)
-            .join(&url.repo)
-            .join(format!("pr-{}", url.number))
-            .join(&pr.head_sha)
-            .join(&review_id),
+        path: pr_dir(home, url).join(&pr.head_sha).join(&review_id),
         keep: false,
     };
     fs::create_dir_all(&folder.path)
         .map_err(|e| format!("couldn't create {}: {e}", folder.path.display()))?;
     let wt = Worktree::create(pr, home, remote, &review_id)?;
-    let earlier: Vec<EarlierReview> = Vec::new();
     let staged = stage::stage(pr, &wt, &earlier, home, gh)?;
     let specialists = prompts::specialists()
         .iter()
@@ -89,7 +95,7 @@ pub fn run(
         knightwatch: std::env::current_exe().map_err(|e| e.to_string())?,
         specialists,
         re_review: !earlier.is_empty(),
-        frozen_intent: None,
+        frozen_intent,
         pr_body: pr.body.clone(),
         net_lines: plan::net_lines(&wt.dir, &format!("{}...{}", wt.base_sha, wt.head_sha))?,
     };
@@ -100,6 +106,10 @@ pub fn run(
         pr_author: pr.author.clone(),
         repo_visibility: pr.visibility.clone(),
     })?;
+    if let Some(frozen) = frozen {
+        let budget = complexity::reassess(&plan.pr_body, plan.net_lines, &frozen.complexity);
+        complexity::stage(&folder.path, &plan.scratch(), &budget)?;
+    }
     child::check()?;
 
     // The sous starts in the review folder, so Claude Code must trust it,
@@ -126,6 +136,85 @@ pub fn run(
     folder.keep = true;
     Ok(Finished {
         folder: folder.path.clone(),
+        at,
         staged,
     })
+}
+
+/// Publish the verdict last so readers only see complete records.
+pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, String> {
+    let folder = folder
+        .canonicalize()
+        .map_err(|e| format!("couldn't open {}: {e}", folder.display()))?;
+    let plan = Plan::read(&folder)?;
+    let accepted = |step: &str| {
+        read_optional(&folder.join("accepted").join(format!("{step}.md")))
+            .map(|text| text.filter(|s| !s.trim().is_empty()))
+    };
+    let mut reasons = Vec::new();
+    let mut missing = Vec::new();
+    let mut pending = Vec::new();
+    let aggregator = accepted("aggregator")?;
+    match aggregator
+        .as_deref()
+        .and_then(|text| formats::parse_aggregator(text).ok())
+    {
+        Some(AggregatorVerdict::Approve { pending: items }) => pending = items,
+        Some(AggregatorVerdict::Comment) => reasons.push(json!({
+            "code": "needs_changes", "message": "The final editor requested changes."
+        })),
+        None => missing.push("aggregator".to_string()),
+    }
+    if plan.frozen_intent.is_none() && accepted("intent")?.is_none() {
+        missing.push("intent".into());
+    }
+    for step in &plan.specialists {
+        match accepted(step)? {
+            Some(text) if !formats::probe_ids(&text).is_empty() => {
+                let critic = format!("critic-{step}");
+                if accepted(&critic)?.is_none() {
+                    missing.push(critic);
+                }
+            }
+            Some(_) => {}
+            None => missing.push(step.clone()),
+        }
+    }
+    match ci {
+        Ci::Read(_) if !ci.failed().is_empty() => reasons.push(json!({
+            "code": "ci_failed", "message": "CI failed on the reviewed commit."
+        })),
+        Ci::Unreadable(error) => reasons.push(json!({
+            "code": "review_incomplete", "message": format!("CI could not be read: {error}")
+        })),
+        Ci::Read(_) => {}
+    }
+    if !missing.is_empty() {
+        reasons.push(json!({
+            "code": "review_incomplete",
+            "message": format!("Missing accepted output for {}.", missing.join(", "))
+        }));
+    }
+
+    let verdict = if reasons.is_empty() {
+        "APPROVED"
+    } else {
+        "NOT APPROVED"
+    };
+    let report = folder.join("report.html");
+    fs::write(&report, format!("<h1>{verdict}</h1>\n"))
+        .map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
+    let result = json!({
+        "pr": pr.url.url(), "head_sha": pr.head_sha, "verdict": verdict,
+        "reasons": reasons, "pending": pending, "report": report
+    });
+    let mut saved = result.clone();
+    saved["at"] = json!(at);
+    saved["guidance"] = Value::Null;
+    let path = folder.join("verdict.json");
+    let write = |e| format!("couldn't write {}: {e}", path.display());
+    let mut file = tempfile::NamedTempFile::new_in(&folder).map_err(write)?;
+    writeln!(file, "{saved}").map_err(write)?;
+    file.persist(&path).map_err(|e| write(e.error))?;
+    Ok(result)
 }
