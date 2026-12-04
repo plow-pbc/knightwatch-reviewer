@@ -2,6 +2,7 @@
 //! developer's own machine, and answers APPROVED or NOT APPROVED.
 
 pub mod git;
+pub mod github;
 pub mod pr;
 pub mod prompts;
 pub mod stage;
