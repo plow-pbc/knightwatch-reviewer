@@ -82,6 +82,7 @@ impl Kitchen {
         let session = crate::child::unwatched(|| self.id_of(folder)).map(|id| Session {
             kitchen: self,
             id,
+            folder: folder.to_path_buf(),
             wiki: opened.as_ref().ok().and_then(|out| {
                 let v: Value = serde_json::from_str(out).ok()?;
                 v["wiki_created"].as_str().map(PathBuf::from)
@@ -112,14 +113,21 @@ impl Kitchen {
 pub struct Session<'a> {
     kitchen: &'a Kitchen,
     pub id: String,
+    folder: PathBuf,
     /// The wiki `kitchen open` created for this review.
     wiki: Option<PathBuf>,
 }
 
 impl Session<'_> {
+    /// Sent from the review folder, whose kitchen is the one ticketed, so
+    /// kitchen gives it no sender: run from another kitchen's folder, the
+    /// sous would answer that kitchen.
     pub fn ticket_sous(&self, text: &str) -> Result<(), String> {
         self.kitchen
-            .run(None, &["ticket", "sous", text, "--kitchen-id", &self.id])
+            .run(
+                Some(&self.folder),
+                &["ticket", "sous", text, "--kitchen-id", &self.id],
+            )
             .map(drop)
     }
 }
