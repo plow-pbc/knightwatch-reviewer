@@ -1,11 +1,11 @@
 //! The review material that comes from the diff and the PR (§4.2), staged
 //! into the worktree's `.codex-scratch/` under the names the prompts use.
 
-use crate::git;
 use crate::github::{self, Ci, Gh};
 use crate::pr::Pr;
 use crate::prompts;
 use crate::worktree::Worktree;
+use crate::{git, rounds};
 use std::fs;
 use std::path::Path;
 
@@ -17,11 +17,15 @@ pub const DEFAULT_REVIEW_MD: &str = include_str!("../../prompts/default-review.m
 /// A plain patch, whatever diff tool the user configured.
 const DIFF_FLAGS: [&str; 2] = ["--no-ext-diff", "--no-color"];
 
-/// An earlier review of the PR.
+/// An earlier review of the PR with a final review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EarlierReview {
     pub sha: String,
     pub approved: bool,
+    /// When it ran, `YYYY-MM-DDTHH:MM:SSZ`.
+    pub at: String,
+    /// The final editor's review.
+    pub aggregator: String,
 }
 
 /// What this review covers, from the latest earlier review's commit.
@@ -82,6 +86,7 @@ pub fn stage(
     )?;
     let touched = diff(dir, &["--no-renames", "--name-only", "-z"], &range)?;
     let ci = github::read_ci(gh, &pr.url, head)?;
+    let loc_trend = rounds::loc_trend(dir, base, head, earlier);
 
     let mut files = vec![
         ("review.md", review_md(dir, base)),
@@ -102,6 +107,12 @@ pub fn stage(
         ),
         ("dead-code-static.md", String::new()),
         ("test-results.md", github::test_results(&ci, head)),
+        ("previous-review.md", rounds::previous_review(earlier)),
+        (
+            "reeval-status.md",
+            rounds::reeval_status(&loc_trend, earlier),
+        ),
+        ("loc-trend.md", loc_trend),
         (
             "pr-comments.md",
             match latest {
@@ -111,6 +122,7 @@ pub fn stage(
         ),
     ];
     if latest.is_some() {
+        files.push(("prior-reviews.md", rounds::prior_reviews(earlier)));
         let full = match scope {
             Scope::Incremental { .. } => diff(dir, &[], &full_range)?,
             _ => patch.clone(),
