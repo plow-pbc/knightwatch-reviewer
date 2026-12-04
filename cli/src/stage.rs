@@ -2,6 +2,7 @@
 //! into the worktree's `.codex-scratch/` under the names the prompts use.
 
 use crate::git;
+use crate::github::{self, Ci, Gh};
 use crate::pr::Pr;
 use crate::prompts;
 use crate::worktree::Worktree;
@@ -46,9 +47,10 @@ pub struct Staged {
     pub scope: Scope,
     /// Additions plus deletions in `diff.patch`.
     pub changed_lines: u64,
+    pub ci: Ci,
 }
 
-/// Writes this chunk's files into `.codex-scratch/`, replacing any the PR
+/// Writes the review material into `.codex-scratch/`, replacing any the PR
 /// carries. `earlier` is the PR's earlier reviews, oldest first; `home` is
 /// the user's home. An empty diff is an error.
 pub fn stage(
@@ -56,6 +58,7 @@ pub fn stage(
     wt: &Worktree,
     earlier: &[EarlierReview],
     home: &Path,
+    gh: Gh,
 ) -> Result<Staged, String> {
     let dir = &wt.dir;
     let (base, head) = (&wt.base_sha, &wt.head_sha);
@@ -78,6 +81,7 @@ pub fn stage(
         &["log", "--pretty=format:%h %s", &format!("{base}..{head}")],
     )?;
     let touched = diff(dir, &["--no-renames", "--name-only", "-z"], &range)?;
+    let ci = github::read_ci(gh, &pr.url, head)?;
 
     let mut files = vec![
         ("review.md", review_md(dir, base)),
@@ -97,6 +101,14 @@ pub fn stage(
             trim(prompts::file("probe-schema.md").unwrap()).to_string(),
         ),
         ("dead-code-static.md", String::new()),
+        ("test-results.md", github::test_results(&ci, head)),
+        (
+            "pr-comments.md",
+            match latest {
+                None => github::FIRST_REVIEW_COMMENTS.to_string(),
+                Some(_) => github::pr_comments(gh, &pr.url, &pr.author),
+            },
+        ),
     ];
     if latest.is_some() {
         let full = match scope {
@@ -117,6 +129,7 @@ pub fn stage(
     Ok(Staged {
         scope,
         changed_lines,
+        ci,
     })
 }
 
