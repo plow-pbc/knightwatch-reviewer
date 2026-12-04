@@ -64,7 +64,7 @@ pub fn run(
     deadline: Duration,
     stop: &Arc<AtomicBool>,
 ) -> Result<Finished, String> {
-    let _watch = Watch::new(stop, deadline);
+    let _watch = Watch::new(stop, Some(deadline));
     let at = rounds::utc_now();
     kitchen.check_version()?;
     let url = &pr.url;
