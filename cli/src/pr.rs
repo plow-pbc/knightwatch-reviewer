@@ -1,0 +1,164 @@
+//! The PR argument, and the PR as `gh` describes it.
+
+use serde::Deserialize;
+use std::process::{Command, Stdio};
+
+pub const URL_FORM: &str = "https://github.com/OWNER/REPO/pull/N";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrUrl {
+    pub owner: String,
+    pub repo: String,
+    pub number: u64,
+}
+
+impl PrUrl {
+    /// `https://github.com/OWNER/REPO/pull/N`; a trailing slash or path is
+    /// ignored. Anything else is an error saying the expected form.
+    pub fn parse(raw: &str) -> Result<PrUrl, String> {
+        let bad = || format!("expected a PR URL like {URL_FORM}, got {raw:?}");
+        let rest = raw.strip_prefix("https://github.com/").ok_or_else(bad)?;
+        let parts: Vec<&str> = rest.split('/').collect();
+        match parts[..] {
+            [owner, repo, "pull", number, ..] if !owner.is_empty() && !repo.is_empty() => {
+                let number = number.parse().ok().filter(|n| *n > 0).ok_or_else(bad)?;
+                Ok(PrUrl {
+                    owner: owner.into(),
+                    repo: repo.into(),
+                    number,
+                })
+            }
+            _ => Err(bad()),
+        }
+    }
+
+    pub fn url(&self) -> String {
+        format!(
+            "https://github.com/{}/{}/pull/{}",
+            self.owner, self.repo, self.number
+        )
+    }
+
+    /// `owner/repo#N`, as the prompts name a PR.
+    pub fn id(&self) -> String {
+        format!("{}/{}#{}", self.owner, self.repo, self.number)
+    }
+}
+
+/// The PR as GitHub has it now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pr {
+    pub url: PrUrl,
+    pub title: String,
+    pub body: String,
+    pub author: String,
+    pub head_sha: String,
+    pub base_branch: String,
+    /// `public`, `private` or `internal`.
+    pub visibility: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct View {
+    title: String,
+    body: String,
+    author: Login,
+    head_ref_oid: String,
+    base_ref_name: String,
+}
+
+#[derive(Deserialize)]
+struct Login {
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct Repo {
+    visibility: String,
+}
+
+pub fn look_up(url: &PrUrl) -> Result<Pr, String> {
+    let view: View = json(&gh(&[
+        "pr",
+        "view",
+        &url.url(),
+        "--json",
+        "title,body,author,headRefOid,baseRefName",
+    ])?)?;
+    let slug = format!("{}/{}", url.owner, url.repo);
+    let repo: Repo = json(&gh(&["repo", "view", &slug, "--json", "visibility"])?)?;
+    Ok(Pr {
+        url: url.clone(),
+        title: view.title,
+        body: view.body,
+        author: view.author.login,
+        head_sha: view.head_ref_oid,
+        base_branch: view.base_ref_name,
+        visibility: repo.visibility.to_lowercase(),
+    })
+}
+
+fn json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
+    serde_json::from_str(text)
+        .map_err(|e| format!("gh's answer wasn't what knightwatch expected: {e}"))
+}
+
+/// Runs `gh` and returns its stdout. A failure is one of three messages:
+/// not signed in, no such PR, or anything else with gh's own text.
+pub fn gh(args: &[&str]) -> Result<String, String> {
+    let out = Command::new("gh")
+        .args(args)
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("couldn't run gh, the GitHub CLI: {e}"))?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let text = String::from_utf8_lossy(&out.stderr);
+    let text = text.trim();
+    Err(
+        if out.status.code() == Some(4) || text.contains("gh auth login") {
+            "gh isn't signed in to GitHub; run gh auth login".to_string()
+        } else if text.contains("Could not resolve to a") || text.contains("HTTP 404") {
+            "GitHub has no such PR, or your gh login can't see it".to_string()
+        } else {
+            format!("gh failed: {}", text.replace('\n', " "))
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_full_pr_url_parses() {
+        let want = PrUrl {
+            owner: "acme".into(),
+            repo: "widgets".into(),
+            number: 7,
+        };
+        for ok in [
+            "https://github.com/acme/widgets/pull/7",
+            "https://github.com/acme/widgets/pull/7/",
+            "https://github.com/acme/widgets/pull/7/files",
+        ] {
+            assert_eq!(PrUrl::parse(ok).unwrap(), want, "{ok}");
+        }
+        assert_eq!(want.url(), "https://github.com/acme/widgets/pull/7");
+        assert_eq!(want.id(), "acme/widgets#7");
+        for bad in [
+            "7",
+            "acme/widgets#7",
+            "https://gitlab.com/acme/widgets/pull/7",
+            "https://github.com/acme/widgets/issues/7",
+            "https://github.com/acme/widgets/pull/x",
+            "https://github.com/acme/widgets/pull/0",
+            "https://github.com//widgets/pull/7",
+        ] {
+            assert!(PrUrl::parse(bad).unwrap_err().contains(URL_FORM), "{bad}");
+        }
+    }
+}
