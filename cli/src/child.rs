@@ -35,6 +35,15 @@ pub fn disarm() {
     WATCH.set(None);
 }
 
+/// `f`'s result, with no watch while it runs: for finding what must be
+/// cleaned up after a stop.
+pub fn unwatched<T>(f: impl FnOnce() -> T) -> T {
+    let watch = WATCH.take();
+    let out = f();
+    WATCH.set(watch);
+    out
+}
+
 /// Why the review must stop now, if it must.
 pub fn check() -> Result<(), String> {
     WATCH.with_borrow(|w| match w {

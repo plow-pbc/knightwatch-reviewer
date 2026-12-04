@@ -85,10 +85,11 @@ echo "$(pwd -P)|$KITCHEN_INSTANCE|$*" >> "{k}/calls"
 case "$1" in
   --version) echo "kitchen 0.1.0 (15)" ;;
   open) pwd -P > "{k}/cwd"; mkdir -p "{k}/wiki/rev" "{k}/locks"; : > "{k}/locks/rev.lock"
+        if [ "$(cat "{k}/stall" 2>/dev/null)" = open ]; then exec sleep 30; fi
         if [ -f "{k}/open-fails" ]; then echo "ERR_KITCHEN sous can't take tickets" >&2; exit 1; fi
         echo '{{"agent":"sous","wiki_created":"{k}/wiki/rev"}}' ;;
   ls) printf '{{"kitchens":[{{"id":"other","cwd":"/elsewhere"}},{{"id":"rev","cwd":"%s"}}]}}\n' "$(cat "{k}/cwd")" ;;
-  ticket) if [ -f "{k}/stall" ]; then exec sleep 30; fi
+  ticket) if [ "$(cat "{k}/stall" 2>/dev/null)" = ticket ]; then exec sleep 30; fi
           if [ -f "{k}/finish" ]; then echo '{{"done":true,"gave_up":[]}}' > "$(cat "{k}/cwd")/result.json"; fi; echo '{{}}' ;;
   close) echo '{{"closed":true}}' ;;
   *) echo "unexpected kitchen $*" >&2; exit 1 ;;
@@ -248,23 +249,26 @@ fn the_deadline_closes_the_kitchen_and_leaves_nothing() {
 
 #[test]
 fn a_stop_kills_a_stalled_kitchen_call_and_cleans_up() {
-    let fx = Fx::new();
-    fs::write(fx.kh.join("stall"), "").unwrap();
-    let stop = Arc::new(AtomicBool::new(false));
-    let started = Instant::now();
-    let err = std::thread::scope(|s| {
-        s.spawn(|| {
-            while !fx.calls().iter().any(|c| c.starts_with("ticket")) {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            stop.store(true, Ordering::Relaxed);
+    // A stalled open has already started the kitchen it must close.
+    for call in ["open", "ticket"] {
+        let fx = Fx::new();
+        fs::write(fx.kh.join("stall"), call).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let started = Instant::now();
+        let err = std::thread::scope(|s| {
+            s.spawn(|| {
+                while !fx.calls().iter().any(|c| c.starts_with(call)) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                stop.store(true, Ordering::Relaxed);
+            });
+            fx.run(review::DEADLINE, &stop).unwrap_err()
         });
-        fx.run(review::DEADLINE, &stop).unwrap_err()
-    });
-    assert!(err.contains("interrupted"), "{err}");
-    assert!(started.elapsed() < Duration::from_secs(10));
-    fx.assert_closed_and_clean();
-    assert!(!fx.home.join(".knightwatch/repos/acme").exists());
+        assert!(err.contains("interrupted"), "{call}: {err}");
+        assert!(started.elapsed() < Duration::from_secs(10), "{call}");
+        fx.assert_closed_and_clean();
+        assert!(!fx.home.join(".knightwatch/repos/acme").exists());
+    }
 }
 
 #[test]

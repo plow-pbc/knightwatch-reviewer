@@ -78,8 +78,8 @@ impl Kitchen {
     pub fn open(&self, folder: &Path) -> Result<Session<'_>, String> {
         let opened = self.run(Some(folder), &["open", "--detach"]);
         // A failed open can still leave a kitchen running in the folder;
-        // finding it lets the session close it.
-        let session = self.id_of(folder).map(|id| Session {
+        // finding it lets the session close it, even after a stop.
+        let session = crate::child::unwatched(|| self.id_of(folder)).map(|id| Session {
             kitchen: self,
             id,
             wiki: opened.as_ref().ok().and_then(|out| {
