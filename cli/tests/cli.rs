@@ -133,10 +133,12 @@ fn the_three_gh_failures_say_which_it_was() {
 }
 
 #[test]
-fn review_check_and_merge_are_not_built_yet() {
+fn guidance_check_and_merge_are_not_built_yet() {
     for (args, name) in [
-        (vec!["review", URL], "review"),
-        (vec!["review", URL, "--guidance", "run just test"], "review"),
+        (
+            vec!["review", URL, "--guidance", "run just test"],
+            "review --guidance",
+        ),
         (vec!["check", URL], "check"),
         (vec!["merge", URL, "--", "--squash"], "merge"),
     ] {

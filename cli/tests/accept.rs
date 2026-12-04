@@ -32,10 +32,8 @@ impl Review {
             worktree,
             knightwatch: env!("CARGO_BIN_EXE_knightwatch").into(),
             specialists: vec!["shape".into(), "copy".into()],
-            skipped_specialists: vec![],
             re_review: true,
             frozen_intent: None,
-            guidance: None,
             pr_body: BODY.into(),
             net_lines: 200,
         };

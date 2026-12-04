@@ -2,13 +2,16 @@
 //! developer's own machine, and answers APPROVED or NOT APPROVED.
 
 pub mod accept;
+pub mod child;
 pub mod complexity;
 pub mod formats;
 pub mod git;
 pub mod github;
+pub mod kitchen;
 pub mod plan;
 pub mod pr;
 pub mod prompts;
+pub mod review;
 pub mod rounds;
 pub mod siblings;
 pub mod stage;

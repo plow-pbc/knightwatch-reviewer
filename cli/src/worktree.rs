@@ -42,10 +42,24 @@ impl Worktree {
             if !clone.exists() {
                 fs::create_dir_all(&work)
                     .map_err(|e| format!("couldn't create {}: {e}", work.display()))?;
+                // Cloned aside, then moved into place: a review running at
+                // the same time never sees half a clone, and if it moved its
+                // clone in first, that one is used.
+                let tmp = format!("clone.tmp-{review_id}");
                 let mut args = GH_CREDENTIALS.to_vec();
-                args.extend(["clone", "--quiet", "--no-checkout", remote, "clone"]);
-                if let Err(e) = git::run(&work, &args) {
-                    // Only the folders this call made, which are empty.
+                args.extend(["clone", "--quiet", "--no-checkout", remote, &tmp]);
+                let made = git::run(&work, &args).and_then(|_| {
+                    fs::rename(work.join(&tmp), &clone).or_else(|e| {
+                        if clone.exists() {
+                            Ok(())
+                        } else {
+                            Err(e.to_string())
+                        }
+                    })
+                });
+                // Only what this call made: its own clone, and empty parents.
+                let _ = fs::remove_dir_all(work.join(&tmp));
+                if let Err(e) = made {
                     let _ = fs::remove_dir(&work);
                     let _ = work.parent().map(fs::remove_dir);
                     return Err(e);
@@ -118,6 +132,7 @@ impl Worktree {
 
 impl Drop for Worktree {
     fn drop(&mut self) {
+        crate::child::disarm();
         let dir = self.dir.to_string_lossy().into_owned();
         let _ = git::run(&self.clone, &["worktree", "remove", "--force", &dir]);
         let _ = fs::remove_dir_all(&self.dir);
