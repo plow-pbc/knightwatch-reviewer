@@ -117,21 +117,19 @@ fn anything_but_a_full_pr_url_exits_2_with_one_line() {
 
 #[test]
 fn the_three_gh_failures_say_which_it_was() {
-    let auth = run("auth", &["check", URL]);
-    let nopr = run("nopr", &["check", URL]);
-    let down = run("down", &["check", URL]);
-    assert_eq!(
-        fails(&auth),
-        "knightwatch: gh isn't signed in to GitHub; run gh auth login"
-    );
-    assert_eq!(
-        fails(&nopr),
-        "knightwatch: GitHub has no such PR, or your gh login can't see it"
-    );
-    assert_eq!(
-        fails(&down),
-        "knightwatch: gh failed: error connecting to api.github.com"
-    );
+    for (mode, message) in [
+        ("auth", "gh isn't signed in to GitHub; run gh auth login"),
+        (
+            "nopr",
+            "GitHub has no such PR, or your gh login can't see it",
+        ),
+        ("down", "gh failed: error connecting to api.github.com"),
+    ] {
+        assert_eq!(
+            fails(&run(mode, &["check", URL])),
+            format!("knightwatch: {message}")
+        );
+    }
 }
 
 #[test]

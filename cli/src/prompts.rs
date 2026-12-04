@@ -127,25 +127,17 @@ fn placeholders(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// `text` without a leading `<!-- … -->` maintainer comment. Unlike the
-/// fleet, a `-->` inside a backtick code span doesn't end the comment:
-/// `voice.md`'s comment quotes the voice marker, and ending there would leak
-/// the rest of the maintainer note into the prompt.
+/// `text` without a leading `<!-- … -->` maintainer comment, ended at the
+/// first `-->`, as the fleet's `_strip_leading_html_comment` does.
 fn strip_leading_comment(text: &str) -> &str {
     if !text.trim_start().starts_with("<!--") {
         return text;
     }
     let start = text.find("<!--").unwrap();
-    let mut at = start + 4;
-    while let Some(i) = text[at..].find("-->") {
-        let end = at + i;
-        let line = text[..end].rfind('\n').map_or(0, |n| n + 1).max(start);
-        if text[line..end].matches('`').count().is_multiple_of(2) {
-            return text[end + 3..].trim_start_matches('\n');
-        }
-        at = end + 3;
+    match text[start..].find("-->") {
+        Some(end) => text[start + end + 3..].trim_start_matches('\n'),
+        None => text,
     }
-    text
 }
 
 #[cfg(test)]
@@ -157,10 +149,6 @@ mod tests {
         assert_eq!(strip_leading_comment("  <!-- a\nb -->\n\nbody"), "body");
         assert_eq!(strip_leading_comment("body <!-- x -->"), "body <!-- x -->");
         assert_eq!(strip_leading_comment("<!-- open"), "<!-- open");
-        assert_eq!(
-            strip_leading_comment("<!--\nsee `<!-- M -->` here\n-->\nbody"),
-            "body"
-        );
     }
 
     #[test]
