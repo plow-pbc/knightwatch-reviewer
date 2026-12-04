@@ -1,7 +1,8 @@
 //! The PR argument, and the PR as `gh` describes it.
 
 use serde::Deserialize;
-use std::process::{Command, Stdio};
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
 
 pub const URL_FORM: &str = "https://github.com/OWNER/REPO/pull/N";
 
@@ -140,6 +141,15 @@ pub fn head(url: &PrUrl) -> Result<String, String> {
     Ok(head.head_ref_oid)
 }
 
+pub(crate) fn merge_state(url: &PrUrl) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct State {
+        state: String,
+    }
+    let result: State = json(&gh(&["pr", "view", &url.url(), "--json", "state"])?)?;
+    Ok(result.state)
+}
+
 fn json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
     serde_json::from_str(text)
         .map_err(|e| format!("gh's answer wasn't what knightwatch expected: {e}"))
@@ -148,18 +158,26 @@ fn json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
 /// Runs `gh` and returns its stdout. A failure is one of three messages:
 /// not signed in, no such PR, or anything else with gh's own text.
 pub fn gh(args: &[&str]) -> Result<String, String> {
+    Ok(String::from_utf8_lossy(&gh_output(args, None)?.stdout).into_owned())
+}
+
+pub(crate) fn gh_output(args: &[&str], dir: Option<&Path>) -> Result<Output, String> {
+    crate::child::check()?;
+    let mut command = Command::new("gh");
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
     let out = crate::child::output(
-        Command::new("gh")
+        command
             .args(args)
             .env("GH_PROMPT_DISABLED", "1")
             .stdin(Stdio::null()),
     )?
     .map_err(|e| format!("couldn't run gh, the GitHub CLI: {e}"))?;
     if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+        return Ok(out);
     }
-    let text = String::from_utf8_lossy(&out.stderr);
-    let text = text.trim();
+    let text = gh_message(&out);
     Err(
         if out.status.code() == Some(4) || text.contains("gh auth login") {
             "gh isn't signed in to GitHub; run gh auth login".to_string()
@@ -169,6 +187,15 @@ pub fn gh(args: &[&str]) -> Result<String, String> {
             format!("gh failed: {}", text.replace('\n', " "))
         },
     )
+}
+
+pub(crate) fn gh_message(out: &Output) -> String {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if stderr.trim().is_empty() {
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    } else {
+        stderr.trim().to_owned()
+    }
 }
 
 #[cfg(test)]

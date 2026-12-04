@@ -1,7 +1,8 @@
+use knightwatch::child::Watch;
 use knightwatch::kitchen::Kitchen;
 use knightwatch::pr::{self, PrUrl};
 use knightwatch::prompts::{self, Facts};
-use knightwatch::{print_error, print_result, review, storage};
+use knightwatch::{merge, print_error, print_result, review, storage};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -48,8 +49,8 @@ fn run(args: &[String]) -> Result<i32, String> {
         ["review", url] => review(url),
         ["review", url, "--guidance", _] => not_built("review --guidance", url),
         ["check", url] => Ok(print_result(&storage::check(&PrUrl::parse(url)?)?)),
-        ["merge", url] => not_built("merge", url),
-        ["merge", url, "--", ..] => not_built("merge", url),
+        ["merge", url] => merge(url, &[]),
+        ["merge", url, "--", ref options @ ..] => merge(url, options),
         ["accept", folder, step] => accept(folder, step, false),
         ["accept", folder, step, "--gave-up"] => accept(folder, step, true),
         // Prints a step's assembled prompt for a PR; for development.
@@ -74,10 +75,7 @@ fn run(args: &[String]) -> Result<i32, String> {
 fn review(url: &str) -> Result<i32, String> {
     let pr = pr::look_up(&PrUrl::parse(url)?)?;
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
-    let stop = Arc::new(AtomicBool::new(false));
-    for signal in [SIGINT, SIGTERM] {
-        signal_hook::flag::register(signal, stop.clone()).map_err(|e| e.to_string())?;
-    }
+    let stop = stop_on_signal()?;
     let kitchen = Kitchen::from_env(&home);
     let finished = review::run(
         &pr,
@@ -94,6 +92,21 @@ fn review(url: &str) -> Result<i32, String> {
         &finished.at,
         &finished.final_ci,
     )?))
+}
+
+fn merge(url: &str, options: &[&str]) -> Result<i32, String> {
+    let url = PrUrl::parse(url)?;
+    let stop = stop_on_signal()?;
+    let _watch = Watch::new(&stop, None);
+    Ok(print_result(&merge::run(&url, options)?))
+}
+
+fn stop_on_signal() -> Result<Arc<AtomicBool>, String> {
+    let stop = Arc::new(AtomicBool::new(false));
+    for signal in [SIGINT, SIGTERM] {
+        signal_hook::flag::register(signal, stop.clone()).map_err(|e| e.to_string())?;
+    }
+    Ok(stop)
 }
 
 /// For the review kitchen's sous: checks and stages a step's output.

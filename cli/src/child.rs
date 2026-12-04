@@ -10,16 +10,24 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 thread_local! {
-    static WATCH: RefCell<Option<(Arc<AtomicBool>, Instant, Duration)>> = const { RefCell::new(None) };
+    static WATCH: RefCell<Option<WatchState>> = const { RefCell::new(None) };
+}
+
+struct WatchState {
+    stop: Arc<AtomicBool>,
+    deadline: Option<(Instant, Duration)>,
 }
 
 /// While it lives, commands run on this thread fail once `stop` is set or
-/// `deadline` has passed.
+/// the optional deadline has passed.
 pub struct Watch;
 
 impl Watch {
-    pub fn new(stop: &Arc<AtomicBool>, deadline: Duration) -> Watch {
-        WATCH.set(Some((stop.clone(), Instant::now() + deadline, deadline)));
+    pub fn new(stop: &Arc<AtomicBool>, deadline: Option<Duration>) -> Watch {
+        WATCH.set(Some(WatchState {
+            stop: stop.clone(),
+            deadline: deadline.map(|limit| (Instant::now() + limit, limit)),
+        }));
         Watch
     }
 }
@@ -44,13 +52,18 @@ pub fn unwatched<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
-/// Why the review must stop now, if it must.
+/// Why the command must stop now, if it must.
 pub fn check() -> Result<(), String> {
     WATCH.with_borrow(|w| match w {
-        Some((stop, _, _)) if stop.load(Ordering::Relaxed) => {
-            Err("interrupted; the review was stopped and nothing was saved".into())
-        }
-        Some((_, at, deadline)) if Instant::now() >= *at => Err(format!(
+        Some(watch) if watch.stop.load(Ordering::Relaxed) => Err(if watch.deadline.is_some() {
+            "interrupted; the review was stopped and nothing was saved".into()
+        } else {
+            "interrupted".into()
+        }),
+        Some(WatchState {
+            deadline: Some((at, deadline)),
+            ..
+        }) if Instant::now() >= *at => Err(format!(
             "the review passed its {}-minute deadline; nothing was saved",
             deadline.as_secs() / 60
         )),
