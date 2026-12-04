@@ -1,0 +1,65 @@
+//! `accept`'s critic check against the fleet's own `lib/pipeline.py`, run
+//! with python3 on the same inputs.
+
+use knightwatch::formats::check_critic;
+use std::path::PathBuf;
+use std::process::Command;
+
+fn python(script: &str, args: &[&str]) -> String {
+    let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let out = Command::new("python3")
+        .args(["-I", "-c"])
+        .arg(format!(
+            "import sys; sys.path.insert(0, sys.argv[1] + '/lib'); import pipeline; {script}"
+        ))
+        .arg(&checkout)
+        .args(args)
+        .output()
+        .expect("python3 runs the fleet's pipeline");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn critic_checks_agree_with_the_fleet() {
+    let spec = "### Probe 1\nq\n\n### Probe 2\nq\n";
+    let one = "### Probe 1\n**Answer:** no\n**Evidence:** e\n";
+    let two = "### Probe 2\n**Answer:** yes\n**Evidence:** e\n";
+    let h2 = "## Critic counter-arguments\n\n";
+    let cases: Vec<(&str, String)> = vec![
+        (spec, format!("{h2}{one}{two}")),
+        (spec, format!("{h2}{one}")),
+        (spec, format!("{one}{two}")),
+        (spec, format!("{h2}{one}{two}{one}")),
+        (spec, format!("{h2}{one}{two}### Probe 9\n### Probe 9\n")),
+        (spec, format!("{h2}{one}### Probe 2\n**Answer:** yes\n")),
+        (spec, format!("{h2}{one}```\n{two}```\n")),
+        (spec, format!("{h2}{one}{two}```\n### Probe 1\n```\n")),
+        ("No probes.\n", "No probes.\n".into()),
+        ("No probes.\n", format!("{h2}{one}")),
+        (
+            "```\n### Probe 1\n```\nNo probes.\n",
+            " No probes. \n".into(),
+        ),
+        ("### Probe 1\n### Probe 1\n", format!("{h2}{one}")),
+    ];
+    for (spec, critic) in &cases {
+        let fleet = python(
+            "r = pipeline._validate_critic_output(sys.argv[2], sys.argv[3]); print('ok' if r is None else 'err')",
+            &[spec, critic],
+        );
+        let ours = if check_critic(spec, critic).is_ok() {
+            "ok"
+        } else {
+            "err"
+        };
+        assert_eq!(ours, fleet.trim(), "spec {spec:?} critic {critic:?}");
+    }
+}
