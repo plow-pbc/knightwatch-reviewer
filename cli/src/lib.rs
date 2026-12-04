@@ -7,6 +7,7 @@ pub mod complexity;
 pub mod formats;
 pub mod git;
 pub mod github;
+pub mod guidance;
 pub mod kitchen;
 pub mod merge;
 pub mod plan;
