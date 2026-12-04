@@ -85,14 +85,6 @@ chown -R "$CODEX_REVIEWER_USER:$CODEX_REVIEWER_USER" "$CODEX_HOME" \
     && chmod 700 "/home/$CODEX_REVIEWER_USER" "$CODEX_HOME" \
     || { echo "[review-loop] FATAL: cannot isolate $CODEX_HOME for $CODEX_REVIEWER_USER" >&2; exit 1; }
 
-# Prove the actual OS boundary after the trusted token is loaded: the child gets
-# a fresh allowlisted environment and its own UID/home, so root-only GitHub,
-# repo and test-registry credentials stay unavailable even under prompt injection.
-runuser -u "$CODEX_REVIEWER_USER" -- \
-    env -i PATH="$PATH" HOME="/home/$CODEX_REVIEWER_USER" CODEX_HOME="$CODEX_HOME" \
-    "$REVIEWER_LIB_DIR/codex-isolation-probe.sh" \
-    || exit 1
-
 # Block until the dind daemon answers, so the first `just test` doesn't
 # race the sidecar's startup. Fail loud if it never comes up.
 for i in $(seq 1 60); do
@@ -101,6 +93,16 @@ for i in $(seq 1 60); do
     sleep 2
 done
 log "[review-loop] dind ready at ${DOCKER_HOST:-default}; polling every ${POLL_SECS}s"
+
+# Prove the actual OS boundary after the trusted token is loaded: the child gets
+# a fresh allowlisted environment and its own UID/home, so root-only GitHub,
+# repo and test-registry credentials stay unavailable even under prompt injection.
+# After the dind wait, so the daemon check proves the fence rather than a
+# daemon that is not up yet.
+runuser -u "$CODEX_REVIEWER_USER" -- \
+    env -i PATH="$PATH" HOME="/home/$CODEX_REVIEWER_USER" CODEX_HOME="$CODEX_HOME" \
+    "$REVIEWER_LIB_DIR/codex-isolation-probe.sh" \
+    || exit 1
 
 # An UNPROVISIONED account (compose bind-mounts a codex-account-N dir that was
 # never logged in — docker silently auto-creates it empty) has no auth.json.
