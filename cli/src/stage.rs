@@ -10,9 +10,8 @@ use std::path::Path;
 
 pub const SCRATCH: &str = ".codex-scratch";
 
-/// The fleet's default REVIEW.md (`default_review_md` in
-/// `lib/knightwatch-config.sh`); a test fails if the two differ.
-pub const DEFAULT_REVIEW_MD: &str = include_str!("default-review.md");
+/// The REVIEW.md for a repo without one, shared with the fleet.
+pub const DEFAULT_REVIEW_MD: &str = include_str!("../../prompts/default-review.md");
 
 /// A plain patch, whatever diff tool the user configured.
 const DIFF_FLAGS: [&str; 2] = ["--no-ext-diff", "--no-color"];
@@ -260,18 +259,6 @@ fn standards(dir: &Path) -> String {
 mod tests {
     use super::*;
     use crate::pr::PrUrl;
-
-    #[test]
-    fn default_review_md_matches_the_fleet() {
-        let src = fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../lib/knightwatch-config.sh"
-        ))
-        .unwrap();
-        let start = src.find("REVIEW_MD_EOF'\n").unwrap() + "REVIEW_MD_EOF'\n".len();
-        let end = start + src[start..].find("\nREVIEW_MD_EOF").unwrap();
-        assert_eq!(&src[start..end], trim(DEFAULT_REVIEW_MD));
-    }
 
     #[test]
     fn author_intent_has_title_body_and_issues() {

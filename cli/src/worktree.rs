@@ -44,13 +44,24 @@ impl Worktree {
                     .map_err(|e| format!("couldn't create {}: {e}", work.display()))?;
                 let mut args = GH_CREDENTIALS.to_vec();
                 args.extend(["clone", "--quiet", "--no-checkout", remote, "clone"]);
-                git::run(&work, &args)?;
+                if let Err(e) = git::run(&work, &args) {
+                    // Only the folders this call made, which are empty.
+                    let _ = fs::remove_dir(&work);
+                    let _ = work.parent().map(fs::remove_dir);
+                    return Err(e);
+                }
             }
             clone
         };
+        // Made here, and only if new, so a review ID already in use fails
+        // before anything owns that review's folder.
+        let dir = work.join(format!("pr-{}", url.number)).join(review_id);
+        fs::create_dir_all(dir.parent().unwrap())
+            .and_then(|_| fs::create_dir(&dir))
+            .map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
         let mut wt = Worktree {
             clone,
-            dir: work.join(format!("pr-{}", url.number)).join(review_id),
+            dir,
             head_sha: String::new(),
             base_sha: String::new(),
             refs: format!("refs/knightwatch/pr-{}", url.number),
@@ -90,7 +101,16 @@ impl Worktree {
         let dir = wt.dir.to_string_lossy().into_owned();
         git::run(
             &wt.clone,
-            &["worktree", "add", "--quiet", "--detach", &dir, &wt.head_sha],
+            &[
+                "-c",
+                "core.hooksPath=/dev/null",
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                &dir,
+                &wt.head_sha,
+            ],
         )?;
         Ok(wt)
     }

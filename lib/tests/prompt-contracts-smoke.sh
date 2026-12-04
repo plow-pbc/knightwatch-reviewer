@@ -58,9 +58,10 @@ assert_no_grep() {
 # as .codex-scratch/review.md. A prompt that hardcodes the stage silently
 # overrides any repo that states a different one — the drift PR #201 left
 # behind when it moved the operating point to REVIEW.md without updating the
-# layer that acts on it.
+# layer that acts on it. default-review.md is exempt: it is the REVIEW.md a
+# repo without one gets, not a prompt.
 echo "  asserting no prompt hardcodes the operating point..."
-if grep -rniE "pre-pmf" prompts/; then
+if grep -rniE --exclude=default-review.md "pre-pmf" prompts/; then
     echo "FAIL: a prompt hardcodes the pre-PMF operating point — read it from .codex-scratch/review.md instead"
     exit 1
 fi
