@@ -65,7 +65,7 @@ impl Fx {
         Fx { root, bare, home }
     }
 
-    /// A commit holding exactly `files`.
+    /// A commit holding exactly `files`; a file starting `#!` is executable.
     fn commit(&self, files: &[(&str, &str)], parents: &[&str], msg: &str) -> String {
         let index = self.root.path().join("index");
         git(&self.bare, &["read-tree", "--empty"], None, Some(&index));
@@ -76,7 +76,12 @@ impl Fx {
                 Some(text),
                 None,
             );
-            let info = format!("100644,{oid},{path}");
+            let mode = if text.starts_with("#!") {
+                "100755"
+            } else {
+                "100644"
+            };
+            let info = format!("{mode},{oid},{path}");
             git(
                 &self.bare,
                 &["update-index", "--add", "--cacheinfo", &info],
@@ -473,4 +478,61 @@ fn a_scratch_folder_in_the_pr_is_replaced() {
         scratch(&wt, "review.md").unwrap(),
         DEFAULT_REVIEW_MD.trim_end()
     );
+}
+
+#[test]
+fn adding_the_worktree_runs_no_hooks() {
+    let fx = Fx::new();
+    let marker = fx.root.path().join("hooked");
+    let hook = format!("#!/bin/sh\ntouch '{}'\n", marker.display());
+    let files = [BASE[0], BASE[1], (".githooks/post-checkout", &hook)];
+    let base = fx.commit(&files, &[], "base");
+    let head = fx.commit(
+        &[files[0], ("src/lib.rs", "fn b() {}\n"), files[2]],
+        &[&base],
+        "head",
+    );
+    fx.publish(&base, &head);
+    let remote = format!("file://{}", fx.bare.display());
+    git(
+        &fx.home,
+        &["clone", "--quiet", &remote, "plow-pbc/widgets"],
+        None,
+        None,
+    );
+    let clone = fx.home.join("plow-pbc/widgets");
+    git(
+        &clone,
+        &["config", "core.hooksPath", ".githooks"],
+        None,
+        None,
+    );
+    let wt = fx.worktree(&head).unwrap();
+    assert!(wt.dir.join(".githooks/post-checkout").exists());
+    assert!(!marker.exists(), "post-checkout ran");
+}
+
+#[test]
+fn a_review_id_in_use_fails_and_leaves_that_review_alone() {
+    let fx = Fx::new();
+    let (_, _, head) = three_commits(&fx);
+    let first = fx.worktree(&head).unwrap();
+    let e = fx.worktree(&head).unwrap_err();
+    assert!(e.contains("File exists"), "{e}");
+    assert!(first.dir.join("src/lib.rs").exists());
+    assert_eq!(
+        git(&first.dir, &["rev-parse", "HEAD"], None, None),
+        head,
+        "the first review's worktree is still registered"
+    );
+}
+
+#[test]
+fn a_failed_clone_leaves_no_work_folder() {
+    let fx = Fx::new();
+    let (_, _, head) = three_commits(&fx);
+    let missing = format!("file://{}", fx.root.path().join("nowhere.git").display());
+    let e = Worktree::create(&fx.pr(&head), &fx.home, &missing, "r1").unwrap_err();
+    assert!(e.contains("git clone"), "{e}");
+    assert!(!fx.home.join(".knightwatch/work/acme").exists());
 }
