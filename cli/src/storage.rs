@@ -176,6 +176,21 @@ pub fn check(url: &PrUrl) -> Result<Value, String> {
     Ok(History::load(Path::new(&home), url)?.answer(url, &head))
 }
 
+/// The verdict this review last posted to the PR, from `posted.json`.
+pub fn posted_verdict(folder: &Path) -> Option<String> {
+    let text = fs::read_to_string(folder.join("posted.json")).ok()?;
+    let posted: Value = serde_json::from_str(&text).ok()?;
+    posted["verdict"].as_str().map(String::from)
+}
+
+/// Records a successful post of `verdict` as `comment`.
+pub fn record_post(folder: &Path, verdict: &Value, comment: &str) -> Result<(), String> {
+    let path = folder.join("posted.json");
+    let text = json!({"verdict": verdict, "comment": comment});
+    fs::write(&path, format!("{text}\n"))
+        .map_err(|e| format!("couldn't write {}: {e}", path.display()))
+}
+
 pub(crate) fn read_optional(path: &Path) -> Result<Option<String>, String> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
