@@ -374,6 +374,19 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
             .all(|step| step != "guidance")
     );
     assert!(!folder.join("prompts/guidance.md").exists());
+    // Only the newest review of a head is reused: a guided one since means
+    // a new review, so review and check answer from the same record.
+    fx.answer(&["review", &url, "--guidance", "run the tests"], "Adds b.");
+    fs::write(fx.kh.join("ci-red"), "").unwrap();
+    let out = fx.command().args(["review", &url]).output().unwrap();
+    let red: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let out = fx.command().args(["check", &url]).output().unwrap();
+    let checked: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        (&red["verdict"], &checked["verdict"], opens(&fx)),
+        (&json!("NOT APPROVED"), &json!("NOT APPROVED"), 4)
+    );
+    fs::remove_file(fx.kh.join("ci-red")).unwrap();
     let first_head = fx.head.clone();
     println!(
         "review and check exit 0 with {} for {first_head}",
