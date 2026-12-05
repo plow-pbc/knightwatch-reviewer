@@ -17,9 +17,10 @@ with your gh login, edited in place by later reviews.
 Commands (URL is https://github.com/OWNER/REPO/pull/N):
   knightwatch review URL [--guidance \"TEXT\"] [--force]
       Review the latest pushed commit (unpushed work is not seen), then
-      post the verdict, the final editor's review and each step's output
-      to the PR. A commit whose latest review is complete and ran with the
-      same guidance is answered from it in seconds; --force reviews it again.
+      post the verdict, the final editor's review and each review step's
+      output to the PR; a guided run's report stays local. A commit whose
+      latest review is complete and ran with the same guidance is answered
+      from it in seconds; --force reviews it again.
       Use --guidance to run code during review. Its text appears in the
       PR comment:
         knightwatch review https://github.com/acme/app/pull/7 \\
@@ -57,8 +58,10 @@ Reasons, each {\"code\", \"message\"}, and what to do:
                      fix, push, and review the new commit.
   ci_failed          CI failed on the reviewed commit. Fix it, push, review.
   guidance_failed    The --guidance tests failed. Fix, push, review.
-  review_incomplete  A reviewer's output never passed its format checks, or
-                     CI couldn't be read. Run review again.
+  ci_unreadable      CI couldn't be read. Run review again: it reuses the
+                     review and reads CI again.
+  review_incomplete  A reviewer's output never passed its format checks.
+                     Run review again.
   no_review          (check, merge) The latest commit has no saved review.
                      Run review.
   Exit 2 asking to trust the review folder: ask the human to trust

@@ -23,17 +23,24 @@ pub struct Size {
 }
 
 impl Size {
-    /// From `--numstat` output; binary files count as changed, with no lines.
+    /// From `--numstat -z` output, whose paths are unquoted and whose renames
+    /// give both paths as records of their own; binary files count as
+    /// changed, with no lines.
     pub fn from_numstat(numstat: &str) -> Size {
         let mut size = Size::default();
-        for line in numstat.lines() {
-            let mut fields = line.splitn(3, '\t');
-            let (Some(a), Some(r), Some(path)) = (fields.next(), fields.next(), fields.next())
+        let mut records = numstat.split('\0');
+        while let Some(record) = records.next() {
+            let mut fields = record.splitn(3, '\t');
+            let (Some(a), Some(r), Some(mut path)) = (fields.next(), fields.next(), fields.next())
             else {
                 continue;
             };
+            if path.is_empty() {
+                records.next();
+                path = records.next().unwrap_or_default();
+            }
             size.files += 1;
-            let lines = match kind(&destination(path)) {
+            let lines = match kind(path) {
                 Kind::Tests => &mut size.tests,
                 Kind::Docs => &mut size.docs,
                 Kind::Other => &mut size.other,
@@ -70,7 +77,7 @@ impl Size {
 
 /// The PR's size over `range` in `dir`.
 pub fn measure(dir: &Path, range: &str) -> Result<Size, String> {
-    let numstat = git::run(dir, &["diff", "--no-ext-diff", "--numstat", range])?;
+    let numstat = git::run(dir, &["diff", "--no-ext-diff", "--numstat", "-z", range])?;
     Ok(Size::from_numstat(&numstat))
 }
 
@@ -91,21 +98,6 @@ enum Kind {
     Tests,
     Docs,
     Other,
-}
-
-/// A renamed file's new path: `a/{b => c}/d` is `a/c/d`, `b => c` is `c`.
-fn destination(path: &str) -> String {
-    match (path.find('{'), path.find(" => "), path.find('}')) {
-        (Some(open), Some(arrow), Some(close)) if open < arrow && arrow < close => format!(
-            "{}{}{}",
-            &path[..open],
-            &path[arrow + 4..close],
-            &path[close + 1..]
-        )
-        .replace("//", "/"),
-        (_, Some(arrow), _) => path[arrow + 4..].to_string(),
-        _ => path.to_string(),
-    }
 }
 
 fn kind(path: &str) -> Kind {
@@ -156,15 +148,17 @@ mod tests {
 
     #[test]
     fn files_are_split_by_kind() {
-        let numstat = "40\t2\tcli/src/size.rs\n\
-            25\t0\tcli/tests/size.rs\n\
-            3\t1\tlib/test_pipeline.py\n\
-            4\t1\tcli/README.md\n\
-            1\t1\tcli/Cargo.toml\n\
-            90\t10\tCargo.lock\n\
-            -\t-\tdocs/logo.png\n\
-            2\t2\tcli/src/{old.rs => new.rs}\n\
-            1\t0\tnotes.txt => cli/tests/notes.rs\n";
+        // As `--numstat -z` prints them: a renamed file's two paths follow
+        // its counts, and no path is quoted.
+        let numstat = "40\t2\tcli/src/size.rs\0\
+            25\t0\tcli/tests/size.rs\0\
+            3\t1\tlib/test_pipeline.py\0\
+            4\t1\tdocs/résumé.md\0\
+            1\t1\tcli/Cargo.toml\0\
+            90\t10\tCargo.lock\0\
+            -\t-\tdocs/logo.png\0\
+            2\t2\t\0cli/src/old.rs\0cli/src/new.rs\0\
+            1\t0\t\0notes.txt\0cli/tests/notes.rs\0";
         let size = Size::from_numstat(numstat);
         let lines = |added, removed| Lines { added, removed };
         assert_eq!(
