@@ -53,6 +53,10 @@ impl Ci {
     }
 }
 
+/// The commit status the hosted knightwatch reviewer sets on a PR's head:
+/// its verdict, not CI.
+const HOSTED_STATUS: &str = "knightwatch";
+
 #[derive(Deserialize)]
 struct PrCheck {
     name: String,
@@ -85,6 +89,7 @@ pub fn read_ci(gh: Gh, pr: &PrUrl, head: &str) -> Result<Ci, String> {
             Ok(checks) => Ci::Read(
                 checks
                     .into_iter()
+                    .filter(|c| c.name != HOSTED_STATUS)
                     .map(|c| Check {
                         state: match c.bucket.as_str() {
                             "fail" => CheckState::Failed,
@@ -282,6 +287,18 @@ mod tests {
             Ci::Unreadable("gh failed: HTTP 502".into())
         );
         assert_eq!(ci(Ok("{}")).outcome(), "unreadable");
+    }
+
+    #[test]
+    fn the_hosted_reviewers_own_status_is_not_ci() {
+        let checks = r#"[{"name":"build","state":"SUCCESS","bucket":"pass"},
+            {"name":"knightwatch","state":"FAILURE","bucket":"fail"}]"#;
+        let read = ci(Ok(checks));
+        let names: Vec<&str> = match &read {
+            Ci::Read(checks) => checks.iter().map(|c| c.name.as_str()).collect(),
+            Ci::Unreadable(e) => panic!("{e}"),
+        };
+        assert_eq!((names, read.outcome()), (vec!["build"], "passed"));
     }
 
     #[test]
