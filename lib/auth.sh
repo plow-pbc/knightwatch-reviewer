@@ -279,3 +279,18 @@ submit_approval() {
     log "$repo#$pr_num: gh pr review --approve FAILED — see journal; not marking approved"
     return 1
 }
+
+# approve_reviewed_head REPO PR_NUM BOT_USER PR_AUTHOR APPROVE_BODY REVIEWED_SHA —
+# the worker's auto-approve. `gh pr review --approve` binds the review to the
+# PR's head at submission time, so it must only fire for the commit reviewed.
+# A moved (or unreadable) head skips the approval: the commit status still lands
+# on REVIEWED_SHA, and the new head gets its own review.
+approve_reviewed_head() {
+    local head
+    head=$(gh pr view "$2" --repo "$1" --json headRefOid --jq '.headRefOid' 2>/dev/null)
+    if [ "$head" != "$6" ]; then
+        log "Skipping approve on $1#$2 — head is ${head:0:7}, reviewed ${6:0:7}"
+        return 1
+    fi
+    submit_approval "$1" "$2" "$3" "$4" "$5"
+}
