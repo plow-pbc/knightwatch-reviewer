@@ -1,7 +1,8 @@
-//! `accept`'s critic check against the fleet's own `lib/pipeline.py`, run
-//! with python3 on the same inputs.
+//! `accept`'s critic check and each step's reasoning effort against the
+//! fleet's own `lib/pipeline.py`, run with python3 on the same inputs.
 
 use knightwatch::formats::check_critic;
+use knightwatch::plan::effort;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -62,4 +63,21 @@ fn critic_checks_agree_with_the_fleet() {
         };
         assert_eq!(ours, fleet.trim(), "spec {spec:?} critic {critic:?}");
     }
+}
+
+#[test]
+fn effort_agrees_with_the_fleet() {
+    let sizes = ["0", "120", "499", "500", "5000"];
+    let fleet = python(
+        "print(' '.join(pipeline._reasoning_effort(int(n)) for n in sys.argv[2:]))",
+        &sizes,
+    );
+    let ours: Vec<&str> = sizes
+        .iter()
+        .map(|n| effort("security", n.parse().unwrap()))
+        .collect();
+    assert_eq!(fleet.trim(), ours.join(" "));
+    assert_eq!(effort("critic-security", 120), "medium");
+    assert_eq!(effort("dead-code-search", 5000), "medium");
+    assert_eq!(effort("aggregator", 120), "xhigh");
 }

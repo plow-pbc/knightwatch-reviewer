@@ -53,6 +53,10 @@ impl Ci {
     }
 }
 
+/// The commit status the hosted knightwatch reviewer sets on a PR's head:
+/// its verdict, not CI.
+const HOSTED_STATUS: &str = "knightwatch";
+
 #[derive(Deserialize)]
 struct PrCheck {
     name: String,
@@ -85,6 +89,7 @@ pub fn read_ci(gh: Gh, pr: &PrUrl, head: &str) -> Result<Ci, String> {
             Ok(checks) => Ci::Read(
                 checks
                     .into_iter()
+                    .filter(|c| c.name != HOSTED_STATUS)
                     .map(|c| Check {
                         state: match c.bucket.as_str() {
                             "fail" => CheckState::Failed,
@@ -137,18 +142,18 @@ const AUTO_TRIGGER: &str = "<!-- knightwatch-reviewer:auto-trigger -->";
 /// The first line of the knightwatch CLI's own comment on a PR.
 pub const CLI_MARKER: &str = "<!-- knightwatch-cli:review -->";
 
-fn first_line(body: &str) -> Option<&str> {
-    body.lines().map(str::trim).find(|l| !l.is_empty())
+/// Whether `body`'s first non-blank line starts with `marker`.
+fn starts_with(body: &str, marker: &str) -> bool {
+    let first = body.lines().map(str::trim).find(|l| !l.is_empty());
+    first.is_some_and(|l| l.starts_with(marker))
 }
 
 /// A reviewer's own post, as `lib/pr-comments.sh` also decides: its first
 /// non-blank line starts with the hosted auto-post marker (a reply quoting
-/// one keeps it) or is the CLI's marker, or it carries the hosted re-request
+/// one keeps it) or the CLI's marker, or it carries the hosted re-request
 /// marker anywhere.
 fn is_review(body: &str) -> bool {
-    let first = first_line(body);
-    first.is_some_and(|l| l.starts_with(AUTO_POST) || l == CLI_MARKER)
-        || body.contains(AUTO_TRIGGER)
+    starts_with(body, AUTO_POST) || starts_with(body, CLI_MARKER) || body.contains(AUTO_TRIGGER)
 }
 
 #[derive(Deserialize)]
@@ -227,7 +232,7 @@ pub fn post_review(gh: Gh, pr: &PrUrl, body: &str) -> Result<String, String> {
     let ours = comments(gh, pr)?
         .into_iter()
         .flatten()
-        .find(|c| c.user.login == login.trim() && first_line(&c.body) == Some(CLI_MARKER));
+        .find(|c| c.user.login == login.trim() && starts_with(&c.body, CLI_MARKER));
     let issues = format!("repos/{}/{}/issues", pr.owner, pr.repo);
     let (method, path) = match ours {
         Some(c) => ("PATCH", format!("{issues}/comments/{}", c.id)),
@@ -302,7 +307,8 @@ mod tests {
           {"user":{"login":"pat","type":"User"},"body":"\n  <!-- knightwatch-reviewer:auto-post -->\nbot review","created_at":"2026-12-01T10:00:00Z"},
           {"user":{"login":"carol","type":"User"},"body":"> <!-- knightwatch-reviewer:auto-post -->\n> bot review\n\nI disagree.","created_at":"2026-12-01T11:30:00Z"},
           {"user":{"login":"pat","type":"User"},"body":"/review\n<!-- knightwatch-reviewer:auto-trigger -->","created_at":"2026-12-01T11:40:00Z"},
-          {"user":{"login":"octo","type":"User"},"body":"\n<!-- knightwatch-cli:review -->\n## knightwatch: APPROVED","created_at":"2026-12-01T11:50:00Z"}
+          {"user":{"login":"octo","type":"User"},"body":"\n<!-- knightwatch-cli:review -->\n## knightwatch: APPROVED","created_at":"2026-12-01T11:50:00Z"},
+          {"user":{"login":"octo","type":"User"},"body":"<!-- knightwatch-cli:review --> ## knightwatch: APPROVED","created_at":"2026-12-01T11:55:00Z"}
         ],[
           {"user":{"login":"dependabot[bot]","type":"Bot"},"body":"Bumps x.","created_at":"2026-12-01T13:00:00Z"}
         ]]"#;

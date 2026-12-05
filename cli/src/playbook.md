@@ -12,9 +12,9 @@ A step is `intent`, `dead-code-search`, a specialist (each name in `specialists`
 
 Then ticket it with exactly this text, paths filled in:
 
-> Read your instructions in FOLDER/prompts/<step>.md and follow them. Treat the checkout you are in as read-only: change, create or delete nothing in it, and run nothing that writes. Your deliverable is one file: write your complete output, in exactly the format your instructions give, to FOLDER/out/<step>-a<N>.md. Then reply with one line: done.
+> Read your instructions in FOLDER/prompts/<step>.md and follow them. Your working folder is the PR's checkout, and the `.codex-scratch/` files your instructions name are in it. Treat the checkout as read-only: change, create or delete nothing in it, and run nothing that writes there. Your deliverable is one file outside the checkout, and writing it is allowed even where your instructions forbid writes: write your complete output, in exactly the format your instructions give, to FOLDER/out/<step>-a<N>.md. Write that file before you reply: a reply without it counts as no output. Then reply with one line: done.
 
-Every step runs on Codex. For `guidance` only, hire with `--role eng` instead of `--role reviewer` and replace the read-only sentence in its ticket with the following instructions.
+Every step runs on Codex. For `guidance` only, hire with `--role eng` instead of `--role reviewer` and replace the sentence starting `Treat the checkout as read-only` in its ticket with the following instructions.
 
 > Run only the guidance in your prompt. End with `RESULT: PASSED` only if every requested command ran successfully here and every requested check passed. If a requested command cannot run here, is skipped, or fails, or a requested check does not pass, explain why and end with `RESULT: FAILED`.
 
@@ -29,7 +29,7 @@ For attempt 2, end the ticket with: `Your previous attempt was rejected: <reason
 3. When a cook reports, acknowledge the report and run `KW accept FOLDER <step>`. It prints one line:
    - `ok` or `ok: no critic needed`: the step is accepted and has ended.
    - `retry: <reason>`: after attempt 1, hire attempt 2 with that reason. After attempt 2, run `KW accept FOLDER <step> --gave-up`; the step has ended, given up.
-   A cook whose ticket ends without its report (interrupted, failed, or it is gone) counts as reported: run accept the same way.
+   A cook whose hire or ticket is rejected, or whose ticket ends without its report (interrupted, failed, or it is gone), counts as reported: run accept the same way.
 4. When a specialist's accept prints plain `ok`, hire `critic-<specialist>`, adding `--model gpt-6-luna` to the hire.
 5. If intent is given up, hire nothing more; once every hired cook has ended, go to step 7.
 6. When every other step has ended, hire `aggregator` and accept it the same way.
