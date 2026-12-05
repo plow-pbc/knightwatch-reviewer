@@ -288,15 +288,7 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
             steps.push((step, text));
         }
     }
-    let md = report::markdown(
-        pr,
-        verdict,
-        &reasons,
-        guided,
-        aggregator.as_deref(),
-        &steps,
-        &report,
-    );
+    let md = report::markdown(pr, verdict, &reasons, guided, aggregator.as_deref(), &steps);
     let result = json!({
         "pr": pr.url.url(), "head_sha": pr.head_sha, "verdict": verdict,
         "reasons": reasons, "pending": pending, "report": report,
