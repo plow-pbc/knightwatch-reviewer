@@ -476,6 +476,12 @@ fn a_comment_that_cant_be_written_leaves_the_verdict_saved() {
     let result = finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap();
     assert_eq!(result["verdict"], "APPROVED");
     assert!(folder.join("verdict.json").is_file());
+    let left: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n.to_string_lossy().starts_with(".tmp"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]
