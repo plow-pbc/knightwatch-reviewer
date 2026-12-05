@@ -10,7 +10,7 @@ use crate::prompts::{self, Facts};
 use crate::stage::{self, Staged};
 use crate::storage::{History, pr_dir, read_optional};
 use crate::worktree::Worktree;
-use crate::{complexity, guidance, report, rounds};
+use crate::{complexity, guidance, report, rounds, size};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::fs;
@@ -97,6 +97,8 @@ pub fn run(
         .map(|(s, _)| s.clone())
         .filter(|s| !staged.skipped.contains(&s.as_str()))
         .collect();
+    let size = size::measure(&wt.dir, &format!("{}...{}", wt.base_sha, wt.head_sha))?;
+    size::save(&folder.path, &size)?;
     let plan = Plan {
         review_folder: folder.path.clone(),
         worktree: wt.dir.clone(),
@@ -106,7 +108,7 @@ pub fn run(
         frozen_intent,
         guidance: options.guidance.map(str::to_owned),
         pr_body: pr.body.clone(),
-        net_lines: plan::net_lines(&wt.dir, &format!("{}...{}", wt.base_sha, wt.head_sha))?,
+        net_lines: size.net(),
         changed_lines: staged.changed_lines,
     };
     plan.write(&Facts {
@@ -272,12 +274,21 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
     } else {
         "NOT APPROVED"
     };
+    let size = size::read(&folder);
+    let budget = read_optional(&folder.join("complexity.json"))?
+        .and_then(|text| serde_json::from_str::<complexity::Budget>(&text).ok());
+    let about: Vec<String> = size
+        .iter()
+        .map(|s| format!("**Size:** {}", s.line()))
+        .chain(budget.iter().map(|b| b.note.clone()))
+        .collect();
     let report = folder.join("report.html");
     let html = report::render(
         pr,
         verdict,
         &reasons,
         &pending,
+        &about,
         guided,
         aggregator.as_deref(),
     );
@@ -288,11 +299,27 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
             steps.push((step, text));
         }
     }
-    let md = report::markdown(pr, verdict, &reasons, guided, aggregator.as_deref(), &steps);
+    let md = report::markdown(
+        pr,
+        verdict,
+        &reasons,
+        &about,
+        guided,
+        aggregator.as_deref(),
+        &steps,
+    );
+    let mut size = json!(size);
+    if let (Some(fields), Some(b)) = (size.as_object_mut(), &budget) {
+        let limit = complexity::limit(b.expected);
+        fields.insert(
+            "budget".into(),
+            json!({"expected": b.expected, "actual": b.actual, "limit": limit, "over": b.over}),
+        );
+    }
     let result = json!({
         "pr": pr.url.url(), "head_sha": pr.head_sha, "verdict": verdict,
         "reasons": reasons, "pending": pending, "report": report,
-        "findings": crate::storage::findings(&folder)
+        "findings": crate::storage::findings(&folder), "size": size
     });
     let mut saved = result.clone();
     saved["at"] = json!(at);

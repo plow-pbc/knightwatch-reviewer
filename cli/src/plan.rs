@@ -1,8 +1,8 @@
 //! The review folder up to the kitchen (§4.1): `plan.json`, `playbook.md`
 //! and every prompt a cook will read.
 
+use crate::guidance;
 use crate::prompts::{self, Facts};
-use crate::{git, guidance};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -116,18 +116,6 @@ impl Plan {
         }
         Ok(())
     }
-}
-
-/// Additions minus deletions over `range`; binary files count zero.
-pub fn net_lines(dir: &Path, range: &str) -> Result<i64, String> {
-    let numstat = git::run(dir, &["diff", "--no-ext-diff", "--numstat", range])?;
-    Ok(numstat
-        .lines()
-        .map(|line| {
-            let mut n = line.split('\t').map(|n| n.parse::<i64>().unwrap_or(0));
-            n.next().unwrap_or(0) - n.next().unwrap_or(0)
-        })
-        .sum())
 }
 
 /// A UTC start time plus a short random suffix, so IDs sort by time:
