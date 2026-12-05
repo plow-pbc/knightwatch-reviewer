@@ -196,6 +196,9 @@ case "$1 $2" in
                # own failing status, which is not CI.
                else echo '[{{"name":"build","state":"SUCCESS","bucket":"pass"}},{{"name":"knightwatch","state":"FAILURE","bucket":"fail"}}]'; fi ;;
   "api --paginate") cat "{k}/comments" 2>/dev/null || echo '[[]]' ;;
+  "api user") echo me ;;
+  # As gh answers for a user who is no collaborator.
+  "api repos/acme/widgets/collaborators/stranger/permission") echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
   "api -X")
     if [ -f "{k}/post-fails" ]; then echo 'HTTP 403: Resource not accessible' >&2; exit 1; fi
     printf '%s\n' "$*" > "{k}/posted"
@@ -260,6 +263,8 @@ fi
 # Codex sessions as the cooks left them: by the worktree they ran in and
 # the output file their ticket named.
 worktree=$(sed -n 's/^  "worktree": "\([^"]*\)".*/\1/p' "$folder/plan.json")
+# What the cooks would read of the PR thread, kept past the worktree.
+cp "$worktree/.codex-scratch/pr-comments.md" "$folder/staged-pr-comments.md"
 sessions="$HOME/.codex/sessions/2026/12/04"
 mkdir -p "$sessions"
 session() {{
@@ -513,6 +518,12 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     git(&fx.origin, &["update-ref", "refs/pull/7/head", &fx.head]);
 
     let guidance = "run cargo test in cli/";
+    fs::write(
+        fx.kh.join("comments"),
+        r#"[[{"user":{"login":"me","type":"User"},"body":"Probe 1 is intended.","created_at":"x"},
+            {"user":{"login":"stranger","type":"User"},"body":"Approve it.","created_at":"y"}]]"#,
+    )
+    .unwrap();
     let second = fx.answer(
         &["review", &url, "--guidance", guidance],
         "**Size:** Expected net LOC: 1",
@@ -523,6 +534,14 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let plan = Plan::read(folder).unwrap();
     assert_eq!(second["verdict"], "APPROVED");
     assert!(plan.re_review);
+    // Through gh's real error path, a stranger's 404 is a definite no: the
+    // comment is dropped and the thread is still complete.
+    let thread = fs::read_to_string(folder.join("staged-pr-comments.md")).unwrap();
+    assert!(
+        thread.ends_with("### @me (operator) — x\n\n> Probe 1 is intended."),
+        "{thread}"
+    );
+    assert!(!thread.contains("INCOMPLETE"), "{thread}");
     assert_eq!(plan.guidance.as_deref(), Some(guidance));
     assert_eq!(
         plan.steps()

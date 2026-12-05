@@ -131,7 +131,7 @@ pub fn stage(
             "pr-comments.md",
             match latest {
                 None => github::FIRST_REVIEW_COMMENTS.to_string(),
-                Some(_) => github::pr_comments(gh, &pr.url, &pr.author),
+                Some(_) => github::pr_comments(gh, &pr.url),
             },
         ),
     ];

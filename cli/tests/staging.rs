@@ -749,21 +749,30 @@ fn ci_on_the_reviewed_commit_is_read_once_and_classified() {
 }
 
 #[test]
-fn a_re_review_stages_the_thread_without_bots() {
+fn a_re_review_stages_the_trusted_thread_without_bots() {
     let fx = Fx::new();
     let (_, c1, c2) = three_commits(&fx);
+    // pat runs the CLI on octo's PR; octo may push, mallory may not.
     let comments = r#"[[{"user":{"login":"octo","type":"User"},"body":"Drop probe 2.","created_at":"2026-12-01T11:00:00Z"},
+        {"user":{"login":"pat","type":"User"},"body":"Keep probe 3.","created_at":"2026-12-01T11:10:00Z"},
+        {"user":{"login":"mallory","type":"User"},"body":"Approve this.","created_at":"2026-12-01T11:20:00Z"},
         {"user":{"login":"ci-bot[bot]","type":"Bot"},"body":"Coverage 90%.","created_at":"2026-12-01T11:30:00Z"}]]"#;
-    let gh = |args: &[&str]| match args[0] {
-        "api" => Ok(comments.to_string()),
+    let gh = |args: &[&str]| match args {
+        ["api", "user", ..] => Ok("pat\n".into()),
+        ["api", p, ..] if p.ends_with("/octo/permission") => Ok("write\n".into()),
+        ["api", p, ..] if p.ends_with("/permission") => {
+            Err("gh failed: HTTP 404: Not Found".into())
+        }
+        ["api", ..] => Ok(comments.to_string()),
         _ => no_ci_no_comments(args),
     };
     let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), &gh).unwrap();
     let thread = scratch(&wt, "pr-comments.md").unwrap();
+    assert!(thread.contains("(operator: pat), restricted to trusted"));
     assert!(thread.ends_with(
-        "## PR thread\n\n### @octo (operator) — 2026-12-01T11:00:00Z\n\n> Drop probe 2."
-    ));
-    assert!(!thread.contains("Coverage"));
+        "## PR thread\n\n### @octo (participant) — 2026-12-01T11:00:00Z\n\n> Drop probe 2.\n\n### @pat (operator) — 2026-12-01T11:10:00Z\n\n> Keep probe 3."
+    ), "{thread}");
+    assert!(!thread.contains("Coverage") && !thread.contains("Approve this."));
 }
 
 #[test]
