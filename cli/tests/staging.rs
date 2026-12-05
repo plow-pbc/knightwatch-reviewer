@@ -306,7 +306,9 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
         fs::remove_file(second.join(format!("accepted/{step}.md"))).unwrap();
     }
     assert_eq!(
-        finalize(&pr, &second, "2026-12-04T09:40:00Z", &staged.ci).unwrap()["verdict"],
+        finalize(&pr, &second, "2026-12-04T09:40:00Z", &staged.ci)
+            .unwrap()
+            .0["verdict"],
         "APPROVED"
     );
     println!(

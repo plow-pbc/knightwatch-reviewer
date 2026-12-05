@@ -191,7 +191,9 @@ case "$1 $2" in
                  else
                    echo '[{{"name":"test","state":"PENDING","bucket":"pending"}}]'
                  fi
-               else echo '[]'; fi ;;
+               # As gh --json answers: passing CI, and the hosted reviewer's
+               # own failing status, which is not CI.
+               else echo '[{{"name":"build","state":"SUCCESS","bucket":"pass"}},{{"name":"knightwatch","state":"FAILURE","bucket":"fail"}}]'; fi ;;
   "api --paginate") cat "{k}/comments" 2>/dev/null || echo '[[]]' ;;
   "api user") echo me ;;
   "api -X")
@@ -247,7 +249,6 @@ esac
 set -eu
 folder="$1"
 kw="{}"
-mkdir -p "$folder/out"
 if [ -f "$folder/prompts/guidance.md" ]; then
   echo 'Tests passed.' > "$folder/out/guidance-a1.md"
   if retry=$("$kw" accept "$folder" guidance); then exit 1; else [ "$?" -eq 1 ]; fi
@@ -348,6 +349,11 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert_eq!(opens(&fx), 1);
     assert_eq!(fs::read_to_string(fx.kh.join("posted")).unwrap(), posted);
     // CI is read again: a failure since turns the saved verdict, and back.
+    // The comment posted is the new one even when comment.md can't be
+    // replaced.
+    let comment_md = Path::new(first["report"].as_str().unwrap()).with_file_name("comment.md");
+    fs::remove_file(&comment_md).unwrap();
+    fs::create_dir(&comment_md).unwrap();
     fs::write(fx.kh.join("ci-red"), "").unwrap();
     let out = fx.command().args(["review", &url]).output().unwrap();
     let red: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -358,6 +364,11 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
             &red["reasons"][0]["code"]
         ),
         (Some(1), &json!("NOT APPROVED"), &json!("ci_failed"))
+    );
+    let reposted = fs::read_to_string(fx.kh.join("posted")).unwrap();
+    assert!(
+        reposted.contains("## knightwatch: NOT APPROVED"),
+        "{reposted}"
     );
     fs::remove_file(fx.kh.join("ci-red")).unwrap();
     assert_eq!(fx.answer(&["review", &url], "Adds b."), first);

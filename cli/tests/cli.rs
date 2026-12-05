@@ -194,7 +194,7 @@ fn merge_fixture(mode: &str) -> tempfile::TempDir {
     let pr = pr();
     let folder = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
     assert_eq!(
-        finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap()["verdict"],
+        finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap().0["verdict"],
         "APPROVED"
     );
     dir
@@ -383,7 +383,7 @@ fn check_reports_saved_verdicts_for_the_exact_head_and_lists_history() {
     let pr = pr();
     let first = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
     let ci = Ci::Read(vec![]);
-    let review = finalize(&pr, &first, AT, &ci).unwrap();
+    let review = finalize(&pr, &first, AT, &ci).unwrap().0;
     let review_code = knightwatch::print_result(&review);
     assert_eq!(review_code, 0);
     assert_eq!(review["pending"], json!(["tidy imports", "rename field"]));
@@ -430,7 +430,9 @@ fn check_reports_saved_verdicts_for_the_exact_head_and_lists_history() {
         "Change requested.\nVERDICT: COMMENT\n",
     )
     .unwrap();
-    let later_review = finalize(&pr, &later, "2026-12-04T09:40:00Z", &ci).unwrap();
+    let later_review = finalize(&pr, &later, "2026-12-04T09:40:00Z", &ci)
+        .unwrap()
+        .0;
     let review_code = knightwatch::print_result(&later_review);
     assert_eq!(review_code, 1);
     let (code, checked) = check(HEAD);
@@ -453,7 +455,9 @@ fn incomplete_review_is_listed_but_cannot_be_an_incremental_baseline() {
     pr.head_sha = NEXT.into();
     let next = finished_review(dir.path(), &pr, "20261204T093500Z-bbbb", None);
     fs::remove_file(next.join("accepted/critic-shape.md")).unwrap();
-    let incomplete = finalize(&pr, &next, "2026-12-04T09:35:00Z", &Ci::Read(vec![])).unwrap();
+    let incomplete = finalize(&pr, &next, "2026-12-04T09:35:00Z", &Ci::Read(vec![]))
+        .unwrap()
+        .0;
     assert_eq!(incomplete["reasons"][0]["code"], "review_incomplete");
     assert!(next.join("accepted/aggregator.md").exists());
 
@@ -477,7 +481,7 @@ fn a_comment_that_cant_be_written_leaves_the_verdict_saved() {
     let pr = pr();
     let folder = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
     fs::create_dir(folder.join("comment.md")).unwrap();
-    let result = finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap();
+    let result = finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap().0;
     assert_eq!(result["verdict"], "APPROVED");
     assert!(folder.join("verdict.json").is_file());
     let left: Vec<_> = fs::read_dir(&folder)
@@ -504,7 +508,7 @@ fn report_renders_markdown_and_escapes_raw_html_and_guidance() {
         folder.join("accepted/aggregator.md"),
         "## Widget checks\n\n- Tested the **constructor**.\n\n<script>alert('block')</script>\n\nInline <script>alert('inline')</script>.\n\nVERDICT: APPROVE — pending: tidy <imports>\n",
     ).unwrap();
-    let result = finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap();
+    let result = finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap().0;
     assert_eq!(result["verdict"], "APPROVED");
     let html = fs::read_to_string(folder.join("report.html")).unwrap();
     for snippet in [
@@ -593,7 +597,7 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
                 None => fs::remove_file(accepted).unwrap(),
             }
         }
-        let result = finalize(&pr, &folder, AT, ci).unwrap();
+        let result = finalize(&pr, &folder, AT, ci).unwrap().0;
         assert_eq!(result["verdict"], "NOT APPROVED", "{result}");
         let reasons = result["reasons"].as_array().unwrap();
         assert_eq!(reasons.len(), 1, "{result}");
