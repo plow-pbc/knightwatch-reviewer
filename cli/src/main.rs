@@ -73,6 +73,7 @@ Results: ~/.knightwatch/repos/OWNER/REPO/pr-N/SHA/REVIEW-ID/
   accepted/aggregator.md  the final editor's review: what to act on
   accepted/STEP.md        each other reviewer's accepted output
   accept.log              each output check: ok, retry (and why), gave up
+  models.json             each step's model and effort, as its cook ran
   verdict.json            the saved verdict
   Don't edit anything there: later reviews build on it.
 

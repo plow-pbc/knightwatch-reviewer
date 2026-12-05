@@ -65,6 +65,7 @@ pub fn accept(folder: &Path, step: &str, gave_up: bool) -> Result<Outcome, Strin
                 Outcome::Retry(format!("no output file for {step} in out/")),
             ),
             Some((n, path)) => {
+                crate::models::record(folder, &plan, step, n)?;
                 let text = fs::read_to_string(&path)
                     .map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
                 let outcome = check_and_stage(&plan, folder, step, &text)?;
