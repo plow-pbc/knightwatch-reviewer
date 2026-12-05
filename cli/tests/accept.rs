@@ -99,7 +99,7 @@ fn intent_stages_its_line_and_the_budget() {
     let r = Review::new();
     assert_eq!(
         retry(r.accept(&["intent"])),
-        "no output at out/intent-a1.md"
+        "no output file for intent in out/"
     );
     r.out(
         "intent-a1.md",
@@ -131,7 +131,7 @@ fn intent_stages_its_line_and_the_budget() {
     assert_eq!(
         r.log(),
         [
-            "intent - retry: no output at out/intent-a1.md",
+            "intent - retry: no output file for intent in out/",
             "intent a1 retry: there must be exactly one 'Minimal fix estimate: ' line and one 'Smaller fix sketch: ' line",
             "intent a2 ok",
         ]

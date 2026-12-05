@@ -12,9 +12,9 @@ A step is `intent`, `dead-code-search`, a specialist (each name in `specialists`
 
 Then ticket it with exactly this text, paths filled in:
 
-> Read your instructions in FOLDER/prompts/<step>.md and follow them. Treat the checkout you are in as read-only: change, create or delete nothing in it, and run nothing that writes. Your deliverable is one file: write your complete output, in exactly the format your instructions give, to FOLDER/out/<step>-a<N>.md. Then reply with one line: done.
+> Read your instructions in FOLDER/prompts/<step>.md and follow them. Your working folder is the PR's checkout, and the `.codex-scratch/` files your instructions name are in it. Treat the checkout as read-only: change, create or delete nothing in it, and run nothing that writes there. Your deliverable is one file outside the checkout, and writing it is allowed even where your instructions forbid writes: write your complete output, in exactly the format your instructions give, to FOLDER/out/<step>-a<N>.md. Then reply with one line: done.
 
-Every step runs on Codex. For `guidance` only, hire with `--role eng` instead of `--role reviewer` and replace the read-only sentence in its ticket with the following instructions.
+Every step runs on Codex. For `guidance` only, hire with `--role eng` instead of `--role reviewer` and replace the sentence starting `Treat the checkout as read-only` in its ticket with the following instructions.
 
 > Run only the guidance in your prompt. End with `RESULT: PASSED` only if every requested command ran successfully here and every requested check passed. If a requested command cannot run here, is skipped, or fails, or a requested check does not pass, explain why and end with `RESULT: FAILED`.
 

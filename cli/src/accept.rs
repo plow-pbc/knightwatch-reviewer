@@ -62,7 +62,7 @@ pub fn accept(folder: &Path, step: &str, gave_up: bool) -> Result<Outcome, Strin
         match newest_attempt(folder, step)? {
             None => (
                 None,
-                Outcome::Retry(format!("no output at out/{step}-a1.md")),
+                Outcome::Retry(format!("no output file for {step} in out/")),
             ),
             Some((n, path)) => {
                 let text = fs::read_to_string(&path)
