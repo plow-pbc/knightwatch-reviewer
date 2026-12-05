@@ -376,7 +376,11 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert!(!folder.join("prompts/guidance.md").exists());
     // Only the newest review of a head is reused: a guided one since means
     // a new review, so review and check answer from the same record.
+    // History orders reviews by the second each started in.
+    let next_second = || std::thread::sleep(Duration::from_millis(1100));
+    next_second();
     fx.answer(&["review", &url, "--guidance", "run the tests"], "Adds b.");
+    next_second();
     fs::write(fx.kh.join("ci-red"), "").unwrap();
     let out = fx.command().args(["review", &url]).output().unwrap();
     let red: Value = serde_json::from_slice(&out.stdout).unwrap();
