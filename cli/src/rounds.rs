@@ -148,18 +148,32 @@ pub fn loc_trend(dir: &Path, base: &str, head: &str, earlier: &[EarlierReview]) 
     out
 }
 
-/// Whether an earlier final review carries `marker` as one of its first
-/// eight lines (`reeval_marker_fired`).
-fn fired(earlier: &[EarlierReview], marker: &str) -> &'static str {
-    let any = earlier
-        .iter()
-        .any(|e| e.aggregator.lines().take(8).any(|l| l == marker));
+/// Whether an earlier final review, the CLI's or one the hosted reviewer
+/// posted, carries `marker` as one of its first eight lines
+/// (`reeval_marker_fired`).
+fn fired(earlier: &[EarlierReview], hosted: &[String], marker: &str) -> &'static str {
+    let opens_with = |review: &str| {
+        review
+            .lines()
+            .take(8)
+            .any(|l| l.trim_end_matches('\r') == marker)
+    };
+    let any = earlier.iter().any(|e| opens_with(&e.aggregator))
+        || hosted.iter().any(|post| opens_with(hosted_review(post)));
     if any { "yes" } else { "no" }
 }
 
+/// The final review in a hosted post: what follows the roster line that
+/// ends the header the hosted reviewer puts above it.
+fn hosted_review(post: &str) -> &str {
+    post.split_once("<!-- knightwatch-bakeoff:")
+        .and_then(|(_, rest)| rest.split_once('\n'))
+        .map_or(post, |(_, review)| review)
+}
+
 /// `reeval-status.md`, from `loc-trend.md`'s trigger lines and the markers
-/// of earlier reviews.
-pub fn reeval_status(loc_trend: &str, earlier: &[EarlierReview]) -> String {
+/// of earlier reviews and of the hosted reviewer's `hosted` posts.
+pub fn reeval_status(loc_trend: &str, earlier: &[EarlierReview], hosted: &[String]) -> String {
     let line = |prefix: &str| {
         loc_trend
             .lines()
@@ -183,8 +197,12 @@ REEVAL-LOC-FIRED: {}
 REEVAL-STALL-FIRED: {}",
         line("REEVAL-LOC-TRIGGER:"),
         line("REEVAL-SIZE-TRIGGER:"),
-        fired(earlier, "<!-- knightwatch-reviewer:reeval-loc -->"),
-        fired(earlier, "<!-- knightwatch-reviewer:reeval-stall -->"),
+        fired(earlier, hosted, "<!-- knightwatch-reviewer:reeval-loc -->"),
+        fired(
+            earlier,
+            hosted,
+            "<!-- knightwatch-reviewer:reeval-stall -->"
+        ),
     )
 }
 
@@ -228,7 +246,7 @@ mod tests {
             ),
             review("t", &deep),
         ];
-        let s = reeval_status("REEVAL-LOC-TRIGGER: fired (x)\n", &e);
+        let s = reeval_status("REEVAL-LOC-TRIGGER: fired (x)\n", &e, &[]);
         assert!(s.contains("## This round\nREEVAL-LOC-TRIGGER: fired (x)\nREEVAL-SIZE-TRIGGER: unknown (no flag emitted)\n"));
         assert!(s.ends_with("REEVAL-LOC-FIRED: yes\nREEVAL-STALL-FIRED: no"));
     }

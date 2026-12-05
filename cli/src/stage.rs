@@ -97,6 +97,11 @@ pub fn stage(
     let search_roots = siblings::copy(dir, home, &listed, &own)?;
     let skipped = under_floor(changed_lines);
 
+    // A banner needs earlier rounds, so a first review reads no comments.
+    let hosted = match latest {
+        None => Vec::new(),
+        Some(_) => github::hosted_posts(gh, &pr.url),
+    };
     let mut files = vec![
         ("review.md", review_md(dir, base)),
         (
@@ -124,7 +129,7 @@ pub fn stage(
         ("previous-review.md", rounds::previous_review(earlier)),
         (
             "reeval-status.md",
-            rounds::reeval_status(&loc_trend, earlier),
+            rounds::reeval_status(&loc_trend, earlier, &hosted),
         ),
         ("loc-trend.md", loc_trend),
         (
