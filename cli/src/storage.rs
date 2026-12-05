@@ -133,17 +133,21 @@ impl History {
         Ok(None)
     }
 
+    /// The record `check` and `merge` answer from, and the only one reused.
+    fn newest_for_head(&self, head: &str) -> Option<&SavedReview> {
+        self.0.iter().rev().find(|r| r.saved.head_sha == head)
+    }
+
     /// The newest review of `head`, if complete and run with `guidance`:
-    /// when it ran, and its folder. Its steps need not run again. Only the
-    /// newest, since `check` and `merge` answer from it.
+    /// when it ran, and its folder. Its steps need not run again.
     pub fn reusable(&self, head: &str, guidance: Option<&str>) -> Option<(String, &Path)> {
-        let review = self.0.iter().rev().find(|r| r.saved.head_sha == head)?;
+        let review = self.newest_for_head(head)?;
         (review.complete() && review.saved.guidance.as_deref() == guidance)
             .then(|| (review.saved.at.clone(), review.folder.as_path()))
     }
 
     fn answer(&self, url: &PrUrl, head: &str) -> Value {
-        let current = self.0.iter().rev().find(|r| r.saved.head_sha == head);
+        let current = self.newest_for_head(head);
         let reviews = self.0.iter().rev().map(|r| &r.saved);
         let (verdict, reasons) = match current {
             Some(r) => (r.saved.verdict, r.saved.reasons.clone()),
