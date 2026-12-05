@@ -439,6 +439,35 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
         posts(&fx),
         "POST repos/acme/widgets/issues/7/comments\n".repeat(3)
     );
+    // A verdict that never reached the PR is posted by the next run: the
+    // --no-post review's, then a failed post's. Once posted, it isn't again.
+    let count = |fx: &Fx| posts(fx).lines().count();
+    let unposted = fx.answer(&["review", &url], "Adds b.");
+    assert_eq!(
+        (unposted["report"].clone(), count(&fx)),
+        (forced["report"].clone(), 4)
+    );
+    assert_eq!(
+        fx.answer(&["review", &url], "Adds b.")["comment"],
+        Value::Null
+    );
+    fs::write(fx.kh.join("ci-red"), "").unwrap();
+    fs::write(fx.kh.join("post-fails"), "").unwrap();
+    fx.command().args(["review", &url]).output().unwrap();
+    fs::remove_file(fx.kh.join("post-fails")).unwrap();
+    fx.command().args(["review", &url]).output().unwrap();
+    assert_eq!(count(&fx), 5);
+    assert!(
+        fs::read_to_string(fx.kh.join("posted"))
+            .unwrap()
+            .contains("## knightwatch: NOT APPROVED")
+    );
+    fs::remove_file(fx.kh.join("ci-red")).unwrap();
+    assert_eq!(
+        fx.answer(&["review", &url], "Adds b.")["verdict"],
+        "APPROVED"
+    );
+    assert_eq!(count(&fx), 6);
     let folder = Path::new(first["report"].as_str().unwrap())
         .parent()
         .unwrap();
@@ -510,10 +539,10 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
         "api -X POST repos/acme/widgets/issues/7/comments -f body=<!-- knightwatch-cli:review -->\n## knightwatch: APPROVED\n\nReviewed commit {}.",
         fx.head
     )));
-    // Two runs on the first head since, then this one.
+    // Two reviews of the first head since, then this one.
     assert_eq!(
         posts(&fx),
-        "POST repos/acme/widgets/issues/7/comments\n".repeat(6)
+        "POST repos/acme/widgets/issues/7/comments\n".repeat(9)
     );
     assert!(posted.contains(&format!("**Guidance: PASSED**\n\n> {guidance}")));
     // The guided run's own report stays local, with the other steps' shown.
