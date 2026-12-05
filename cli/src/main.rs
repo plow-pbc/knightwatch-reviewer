@@ -161,10 +161,9 @@ fn review(url: &str, guidance: Option<&str>, force: bool) -> Result<i32, String>
             (f.folder, f.at, f.final_ci)
         }
     };
-    let mut result = review::finalize(&pr, &folder, &at, &ci)?;
+    let (mut result, body) = review::finalize(&pr, &folder, &at, &ci)?;
     let _watch = Watch::new(&stop, None);
-    let body = std::fs::read_to_string(folder.join("comment.md")).map_err(|e| e.to_string());
-    result["comment"] = match body.and_then(|body| github::post_review(&pr::gh, &pr.url, &body)) {
+    result["comment"] = match github::post_review(&pr::gh, &pr.url, &body) {
         Ok(url) => url.into(),
         Err(e) => {
             print_error(&format!("could not post to the PR: {e}"));
