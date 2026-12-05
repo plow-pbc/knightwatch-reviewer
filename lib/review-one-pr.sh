@@ -2081,7 +2081,7 @@ if review_is_approval "$VERDICT" "$RUN_DIR"; then
     fi
     # PR_AUTHOR was fetched at line ~305 — pass it through so submit_approval
     # doesn't re-query GitHub for a value the worker already has.
-    submit_approval "$REPO" "$PR_NUM" "$BOT_USER" "$PR_AUTHOR" "$APPROVE_BODY" || true
+    approve_reviewed_head "$REPO" "$PR_NUM" "$BOT_USER" "$PR_AUTHOR" "$APPROVE_BODY" "$REVIEWED_SHA" || true
     post_knightwatch_status "$REPO" "$REVIEWED_SHA" success "Approved: no findings that block merge" || true
 else
     log "Commented on $PR_ID (no approval)"

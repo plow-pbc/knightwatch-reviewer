@@ -235,12 +235,13 @@ trust_denial_reason() {
     esac
 }
 
-# submit_approval REPO PR_NUM BOT_USER PR_AUTHOR APPROVE_BODY — wraps the
+# submit_approval REPO PR_NUM BOT_USER PR_AUTHOR APPROVE_BODY SHA — wraps the
 # full auto-approve flow that lib/review-one-pr.sh used to inline:
 #   - If PR_AUTHOR == BOT_USER, skip the API call (GitHub rejects
 #     self-approval with "Can not approve your own pull request"; the
 #     resulting GraphQL noise pollutes the journal). Returns 1.
-#   - Else call `gh pr review --approve`. Returns 0 on success, 1 on
+#   - Else POST an APPROVE review bound to SHA (`commit_id`), so a push landing
+#     mid-call cannot inherit it. Returns 0 on success, 1 on
 #     failure. Failures are logged loud instead of being swallowed by
 #     the prior `||`-suppressed call (which used to leave the caller
 #     setting APPROVED=true unconditionally).
@@ -264,18 +265,33 @@ post_knightwatch_status() {
 }
 
 submit_approval() {
-    local repo="$1" pr_num="$2" bot_user="$3" pr_author="$4" body="$5"
+    local repo="$1" pr_num="$2" bot_user="$3" pr_author="$4" body="$5" sha="$6"
     if [ "$pr_author" = "$bot_user" ]; then
         log "Skipping approve on $repo#$pr_num — PR authored by $bot_user (GitHub forbids self-approval)"
         return 1
     fi
     # Via the wrapper: an approve is a content-creating write, so a throttled one
     # must stamp the pause like every other. The create-verb guard covers
-    # `pr review` too, so it is never retried into a duplicate approval.
-    if gh pr review "$pr_num" --repo "$repo" --approve --body "$body" 2>&1 >/dev/null; then
+    # `--method POST` too, so it is never retried into a duplicate approval.
+    if gh api "repos/$repo/pulls/$pr_num/reviews" --method POST -f event=APPROVE \
+            -f body="$body" -f commit_id="$sha" 2>&1 >/dev/null; then
         log "Approved $repo#$pr_num ($body)"
         return 0
     fi
-    log "$repo#$pr_num: gh pr review --approve FAILED — see journal; not marking approved"
+    log "$repo#$pr_num: approve of ${sha:0:7} FAILED — see journal; not marking approved"
     return 1
+}
+
+# approve_reviewed_head REPO PR_NUM BOT_USER PR_AUTHOR APPROVE_BODY REVIEWED_SHA —
+# the worker's auto-approve. A head that moved (or is unreadable) by approval
+# time skips the approval: the commit status still lands on REVIEWED_SHA, and
+# the new head gets its own review.
+approve_reviewed_head() {
+    local head
+    head=$(gh pr view "$2" --repo "$1" --json headRefOid --jq '.headRefOid' 2>/dev/null)
+    if [ "$head" != "$6" ]; then
+        log "Skipping approve on $1#$2 — head is ${head:0:7}, reviewed ${6:0:7}"
+        return 1
+    fi
+    submit_approval "$1" "$2" "$3" "$4" "$5" "$6"
 }
