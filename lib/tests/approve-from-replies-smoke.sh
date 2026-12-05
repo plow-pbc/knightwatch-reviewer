@@ -382,7 +382,9 @@ n=$(count_approves)
 # approval nor knightwatch=success — whether the tick runs right after the push
 # or after a rate-limited attempt deferred the request. The skipped request is
 # marked seen with a re-post note, so the human re-approves the new head.
-for row in plain rate-limited; do
+# The same-second row: a head first seen in the comment's own second may have
+# been pushed just after it, so it is not approved either.
+for row in plain rate-limited same-second; do
     echo "  scenario 10d: push after /approve ($row) — not approved, re-post note..."
     echo '{}' > "$APPROVES_SEEN_FILE"; rm -f "$HEADS_SEEN_FILE" "$STATE_DIR/gh-rate-limited-until"
     printf '[{"id":1012,"created_at":"%s","user":{"login":"someuser"},"body":"/srosro-approve"}]\n' "$NOW_ISO" > "$MOCK_COMMENTS_FILE"
@@ -390,8 +392,13 @@ for row in plain rate-limited; do
         MOCK_FAIL_PR_REVIEW=1 MOCK_PR_REVIEW_RATE_LIMITED=1 run_approve
         rm -f "$STATE_DIR/gh-rate-limited-until"
     fi
-    sleep 1   # the push lands strictly after the comment
-    MOCK_HEAD=headPUSHED run_approve
+    pushed=headPUSHED
+    if [ "$row" = same-second ]; then
+        echo "{\"test-org/probe-repo#1\":\"$pushed $NOW_ISO\"}" > "$HEADS_SEEN_FILE"
+    else
+        sleep 1   # the push lands strictly after the comment
+    fi
+    MOCK_HEAD=$pushed run_approve
     n=$(count_approves)
     [ "$n" -eq 0 ] || { echo "FAIL scenario 10d ($row): the pushed head inherited the approval"; cat "$STUB_ACTIONS_LOG"; exit 1; }
     ! grep -q 'STATUS sha=headPUSHED' "$STUB_ACTIONS_LOG" || { echo "FAIL scenario 10d ($row): the pushed head got knightwatch status"; cat "$STUB_ACTIONS_LOG"; exit 1; }
@@ -514,4 +521,4 @@ MOCK_TRUSTED_USERS="someuser" run_approve
 n=$(count_approves)
 [ "$n" -eq 1 ] || { echo "FAIL scenario 14: expected 1 approve on recovery tick, got $n (dropped after transient failure)"; cat "$STUB_ACTIONS_LOG"; cat "$LOG_FILE"; exit 1; }
 
-echo "  PASS (16 scenarios + ${#APPROVE_BODY_MATRIX[@]} body rows: empty, trusted-approve, already-seen, bot-self-marker, large-body-approve-fires, untrusted-skip, [bot]-skip, invocation-vs-mention matrix (first-non-blank-line), gh-failure-marked-seen, push-after-approve-not-inherited[2 rows], rate-limited-approve-deferred, successful-approve-retained-across-sibling-pause, REPOS-override-observed, page-2-paginated, gh-api-failure-fail-loud, indeterminate-trust-deferred-then-retried)"
+echo "  PASS (16 scenarios + ${#APPROVE_BODY_MATRIX[@]} body rows: empty, trusted-approve, already-seen, bot-self-marker, large-body-approve-fires, untrusted-skip, [bot]-skip, invocation-vs-mention matrix (first-non-blank-line), gh-failure-marked-seen, push-after-approve-not-inherited[3 rows: plain/rate-limited/same-second], rate-limited-approve-deferred, successful-approve-retained-across-sibling-pause, REPOS-override-observed, page-2-paginated, gh-api-failure-fail-loud, indeterminate-trust-deferred-then-retried)"

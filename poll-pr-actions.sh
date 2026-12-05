@@ -112,10 +112,10 @@ approve_check() {
         # The approval covers only a head that existed when the human asked: one
         # pushed after the comment must not inherit it. GitHub records no push
         # time (commit dates are the pusher's to set), so the clock is this
-        # poller's own first sighting of the head. A head first seen after the
-        # comment is skipped and the human re-posts; the cost of a push landing
-        # just before the comment is one re-post.
-        if [[ "$HEAD_SEEN" > "$(echo "$COMMENT" | jq -r '.created_at // ""')" ]]; then
+        # poller's own first sighting of the head, whole seconds: only a head
+        # seen strictly before the comment counts. Otherwise the human re-posts;
+        # the cost of a push landing just before the comment is one re-post.
+        if ! [[ "$HEAD_SEEN" < "$(echo "$COMMENT" | jq -r '.created_at // ""')" ]]; then
             log "$APPROVE_KEY: head ${HEAD:0:7} first seen after the /${BOT_CMD_PREFIX}-approve — not approving it"
             gh pr comment "$PR_NUM" --repo "$REPO" --body "$BOT_AUTO_POST_MARKER
 @${USER}: new commits landed after your /${BOT_CMD_PREFIX}-approve, so it was not applied to \`${HEAD:0:7}\`. Re-post /${BOT_CMD_PREFIX}-approve to approve the current head." >/dev/null \
