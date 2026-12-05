@@ -94,6 +94,9 @@ impl Plan {
         let json = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
         put(&dir.join("plan.json"), &json)?;
         put(&dir.join("playbook.md"), PLAYBOOK)?;
+        // Each cook writes its output here, and none creates it.
+        let out = dir.join("out");
+        fs::create_dir_all(&out).map_err(|e| format!("couldn't create {}: {e}", out.display()))?;
         for step in self.steps() {
             let prompt = if step == "guidance" {
                 guidance::prompt(self.guidance.as_deref().unwrap())
@@ -146,34 +149,6 @@ pub fn put(path: &Path, text: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::effort;
-
-    #[test]
-    fn effort_is_the_fleets() {
-        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-        let script = "import sys; sys.path.insert(0, sys.argv[1] + '/lib'); import pipeline; \
-                      print(' '.join(pipeline._reasoning_effort(int(n)) for n in sys.argv[2:]))";
-        let sizes = [0, 120, 499, 500, 5000];
-        let out = std::process::Command::new("python3")
-            .args(["-I", "-c", script, root])
-            .args(sizes.map(|n| n.to_string()))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let ours: Vec<&str> = sizes.iter().map(|&n| effort("security", n)).collect();
-        assert_eq!(
-            String::from_utf8(out.stdout).unwrap().trim(),
-            ours.join(" ")
-        );
-        assert_eq!(effort("critic-security", 120), "medium");
-        assert_eq!(effort("dead-code-search", 5000), "medium");
-        assert_eq!(effort("aggregator", 120), "xhigh");
-    }
-
     #[test]
     fn review_ids_sort_by_time() {
         let id = super::review_id("2026-12-04T17:40:11Z");

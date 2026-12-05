@@ -258,9 +258,7 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
         aggregator.as_deref(),
     );
     fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
-    let comment = folder.join("comment.md");
     let md = report::markdown(pr, verdict, &reasons, guided, aggregator.as_deref());
-    fs::write(&comment, md).map_err(|e| format!("couldn't write {}: {e}", comment.display()))?;
     let result = json!({
         "pr": pr.url.url(), "head_sha": pr.head_sha, "verdict": verdict,
         "reasons": reasons, "pending": pending, "report": report
@@ -268,10 +266,18 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
     let mut saved = result.clone();
     saved["at"] = json!(at);
     saved["guidance"] = json!(plan.guidance);
-    let path = folder.join("verdict.json");
-    let write = |e| format!("couldn't write {}: {e}", path.display());
-    let mut file = tempfile::NamedTempFile::new_in(&folder).map_err(write)?;
-    writeln!(file, "{saved}").map_err(write)?;
-    file.persist(&path).map_err(|e| write(e.error))?;
+    save(&folder.join("verdict.json"), &format!("{saved}\n"))?;
+    // Only the PR comment needs it: without it, the post fails, not the verdict.
+    let _ = save(&folder.join("comment.md"), &md);
     Ok(result)
+}
+
+/// Writes `text` to `path` whole or not at all: a temp file beside it,
+/// renamed into place.
+fn save(path: &Path, text: &str) -> Result<(), String> {
+    let write = |e| format!("couldn't write {}: {e}", path.display());
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(write)?;
+    file.write_all(text.as_bytes()).map_err(write)?;
+    file.persist(path).map_err(|e| write(e.error))?;
+    Ok(())
 }
