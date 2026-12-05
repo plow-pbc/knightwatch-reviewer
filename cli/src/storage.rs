@@ -133,13 +133,13 @@ impl History {
         Ok(None)
     }
 
-    /// The newest complete review of `head` run with `guidance`: when it
-    /// ran, and its folder. Its steps need not run again.
+    /// The newest review of `head`, if complete and run with `guidance`:
+    /// when it ran, and its folder. Its steps need not run again. Only the
+    /// newest, since `check` and `merge` answer from it.
     pub fn reusable(&self, head: &str, guidance: Option<&str>) -> Option<(String, &Path)> {
-        let review = self.0.iter().rev().find(|r| {
-            r.saved.head_sha == head && r.complete() && r.saved.guidance.as_deref() == guidance
-        })?;
-        Some((review.saved.at.clone(), &review.folder))
+        let review = self.0.iter().rev().find(|r| r.saved.head_sha == head)?;
+        (review.complete() && review.saved.guidance.as_deref() == guidance)
+            .then(|| (review.saved.at.clone(), review.folder.as_path()))
     }
 
     fn answer(&self, url: &PrUrl, head: &str) -> Value {

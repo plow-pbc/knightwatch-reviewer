@@ -18,8 +18,8 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
   knightwatch review URL [--guidance \"TEXT\"] [--force]
       Review the latest pushed commit (unpushed work is not seen), then
       post the verdict, the final editor's review and each step's output
-      to the PR. A commit with a complete review run with the same
-      guidance is answered from it in seconds; --force reviews it again.
+      to the PR. A commit whose latest review is complete and ran with the
+      same guidance is answered from it in seconds; --force reviews it again.
       Use --guidance to run code during review. Its text appears in the
       PR comment:
         knightwatch review https://github.com/acme/app/pull/7 \\
