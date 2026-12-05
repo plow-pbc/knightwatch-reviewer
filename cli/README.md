@@ -25,7 +25,7 @@ knightwatch merge  https://github.com/owner/repo/pull/42 -- --squash
 ## How a review works
 
 ```text
-GitHub PR ──▶ git worktree ──▶ private review kitchen ──▶ verdict + HTML report
+GitHub PR ──▶ git worktree ──▶ private review kitchen ──▶ verdict + HTML report + PR comment
 ```
 
 1. Looks up the PR with `gh` and creates a git worktree of your local clone at the PR's head commit.
@@ -37,7 +37,7 @@ GitHub PR ──▶ git worktree ──▶ private review kitchen ──▶ verd
    - a progress check on re-reviews, and
    - a final editor who writes the review.
 4. Validates each reviewer's output against knightwatch's own format rules.
-5. Closes the kitchen, removes the worktree, and prints the verdict.
+5. Closes the kitchen, removes the worktree, posts the result as one PR comment (edited in place on later reviews), and prints the verdict.
 
 A full review runs roughly 15–20 AI agents and takes several minutes (about 5 minutes on a 100-line PR).
 
@@ -46,7 +46,7 @@ A full review runs roughly 15–20 AI agents and takes several minutes (about 5 
 `knightwatch --help` is the complete guide for people and AI agents: commands, how long a review takes and how to run one, the JSON output, every reason a commit isn't approved and what to do about it, and where results are kept.
 
 - **`knightwatch review <PR URL> [--guidance "TEXT"]`**
-  Runs a full review of the PR's latest commit and prints the verdict. `--guidance` is free text—for example:
+  Runs a full review of the PR's latest commit, posts the result to the PR, and prints the verdict. `--guidance` is free text—for example:
   ```bash
   knightwatch review https://github.com/owner/repo/pull/42 \
     --guidance "run just test"
@@ -115,9 +115,9 @@ All of these must hold on the PR's **latest commit**:
 
 ## What it doesn't do
 
-- **No GitHub posting.** It never posts comments, approvals, or labels. `merge` is its only GitHub action.
+- **One PR comment, no approvals or labels.** Each `review` posts its verdict, reasons, the reviewed commit, any guidance result and the final editor's review as one comment on the PR, with your `gh` login; later reviews edit that comment in place. `check` and `merge` post nothing. If posting fails, the verdict stands: `comment` is `null` and stderr says why.
 - **Not the hosted bot.** It runs locally on demand, not as a polling service.
-- **No built-in sandbox.** It is meant for your own code on your own machine. Reviewers are instructed to stay read-only (like the hosted bot's), but if you need isolation, run it inside a container.
+- **No built-in sandbox.** It is meant for your own code on your own machine. Reviewers are instructed to stay read-only (like the hosted bot's), but if you need isolation, run it inside a container. The final review is posted to the PR, so review only PRs whose text you trust.
 
 ## Status
 
