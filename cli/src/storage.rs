@@ -36,12 +36,39 @@ struct SavedVerdict {
     reasons: Vec<Value>,
     at: String,
     report: PathBuf,
+    #[serde(default)]
+    guidance: Option<String>,
 }
 
 struct SavedReview {
     id: String,
     folder: PathBuf,
     saved: SavedVerdict,
+}
+
+impl SavedReview {
+    fn complete(&self) -> bool {
+        !self
+            .saved
+            .reasons
+            .iter()
+            .any(|r| r["code"] == "review_incomplete")
+    }
+
+    /// Beside the saved report, so the path matches the one review printed.
+    fn findings(&self) -> Value {
+        findings(self.saved.report.parent().unwrap_or(&self.folder))
+    }
+}
+
+/// The path to the final editor's review in `folder`, or null.
+pub fn findings(folder: &Path) -> Value {
+    let path = folder.join("accepted/aggregator.md");
+    if path.exists() {
+        json!(path)
+    } else {
+        Value::Null
+    }
 }
 
 pub struct History(Vec<SavedReview>);
@@ -75,12 +102,7 @@ impl History {
     pub fn earlier(&self) -> Result<Vec<EarlierReview>, String> {
         let mut earlier = Vec::new();
         for review in &self.0 {
-            if review
-                .saved
-                .reasons
-                .iter()
-                .any(|r| r["code"] == "review_incomplete")
-            {
+            if !review.complete() {
                 continue;
             }
             if let Some(aggregator) = read_optional(&review.folder.join("accepted/aggregator.md"))?
@@ -111,11 +133,20 @@ impl History {
         Ok(None)
     }
 
+    /// The newest review of `head`, if complete and run with `guidance`:
+    /// when it ran, and its folder. Its steps need not run again. Only the
+    /// newest, since `check` and `merge` answer from it.
+    pub fn reusable(&self, head: &str, guidance: Option<&str>) -> Option<(String, &Path)> {
+        let review = self.0.iter().rev().find(|r| r.saved.head_sha == head)?;
+        (review.complete() && review.saved.guidance.as_deref() == guidance)
+            .then(|| (review.saved.at.clone(), review.folder.as_path()))
+    }
+
     fn answer(&self, url: &PrUrl, head: &str) -> Value {
+        let current = self.0.iter().rev().find(|r| r.saved.head_sha == head);
         let reviews = self.0.iter().rev().map(|r| &r.saved);
-        let current = reviews.clone().find(|r| r.head_sha == head);
         let (verdict, reasons) = match current {
-            Some(r) => (r.verdict, r.reasons.clone()),
+            Some(r) => (r.saved.verdict, r.saved.reasons.clone()),
             None => (
                 Verdict::NotApproved,
                 vec![
@@ -130,7 +161,8 @@ impl History {
                 })
             })
             .collect();
-        json!({"pr": url.url(), "head_sha": head, "verdict": verdict, "reasons": reasons, "reviews": reviews})
+        let findings = current.map_or(Value::Null, SavedReview::findings);
+        json!({"pr": url.url(), "head_sha": head, "verdict": verdict, "reasons": reasons, "findings": findings, "reviews": reviews})
     }
 }
 

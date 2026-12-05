@@ -83,22 +83,30 @@ pub(crate) fn render(
     html
 }
 
-/// The PR comment: `render`'s inputs as Markdown, led by the CLI's marker.
+/// GitHub's limit on a comment's length, in characters.
+const COMMENT_LIMIT: usize = 65536;
+
+/// The PR comment: `render`'s inputs as Markdown, led by the CLI's marker,
+/// then each other step's accepted output, collapsed. Steps that don't fit
+/// GitHub's limit are left out, from the last, for a note; if even none
+/// fit, only the verdict, its reasons and the note are left.
 pub(crate) fn markdown(
     pr: &Pr,
     verdict: &str,
     reasons: &[Reason],
     guidance: Option<(&str, Option<Outcome>)>,
     review: Option<&str>,
+    steps: &[(String, String)],
 ) -> String {
-    let mut md = format!(
+    let mut head = format!(
         "{}\n## knightwatch: {verdict}\n\nReviewed commit {}.\n",
         crate::github::CLI_MARKER,
         pr.head_sha
     );
     for reason in reasons {
-        md += &format!("\n- {}", reason.message);
+        head += &format!("\n- {}", reason.message);
     }
+    let mut md = head.clone();
     if let Some((text, outcome)) = guidance {
         let status = outcome.map_or("Incomplete", Outcome::label);
         md += &format!("\n\n**Guidance: {status}**\n");
@@ -109,7 +117,25 @@ pub(crate) fn markdown(
     if let Some(review) = review {
         md += &format!("\n\n---\n\n{}", review.trim());
     }
-    md + "\n\n---\n<sub>A local review by the knightwatch CLI, run with this account's gh login.</sub>\n"
+    let sections: Vec<String> = steps
+        .iter()
+        .map(|(step, text)| {
+            format!(
+                "\n\n<details><summary>{step}</summary>\n\n{}\n\n</details>",
+                text.trim()
+            )
+        })
+        .collect();
+    let note = "\n\nThe rest didn't fit here; each step's output is in the review's accepted/ folder on the machine that ran it.";
+    let footer = "\n\n---\n<sub>A local review by the knightwatch CLI, run with this account's gh login.</sub>\n";
+    for kept in (0..=sections.len()).rev() {
+        let cut = if kept < sections.len() { note } else { "" };
+        let body = md.clone() + &sections[..kept].concat() + cut + footer;
+        if body.chars().count() <= COMMENT_LIMIT {
+            return body;
+        }
+    }
+    head + note + footer
 }
 
 fn list<'a>(html: &mut String, title: &str, items: impl Iterator<Item = &'a str>) {
@@ -128,4 +154,49 @@ fn escaped(text: &str) -> String {
     let mut html = String::new();
     comrak::html::escape(&mut html, text).unwrap();
     html
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pr::PrUrl;
+
+    #[test]
+    fn the_comment_drops_steps_from_the_end_to_fit_github() {
+        let pr = Pr {
+            url: PrUrl::parse("https://github.com/acme/widgets/pull/7").unwrap(),
+            title: String::new(),
+            body: String::new(),
+            author: String::new(),
+            head_sha: "abc".into(),
+            base_branch: String::new(),
+            visibility: String::new(),
+            linked_issues: vec![],
+        };
+        let comment = |size: usize, review: &str| {
+            let steps: Vec<(String, String)> = ["shape", "tests", "copy"]
+                .iter()
+                .map(|s| (s.to_string(), "x".repeat(size)))
+                .collect();
+            markdown(&pr, "APPROVED", &[], None, Some(review), &steps)
+        };
+        let note = "\n\nThe rest didn't fit here; each step's output is in the review's accepted/ folder on the machine that ran it.\n\n---\n<sub>";
+        let small = comment(10, "Ready.");
+        assert_eq!(small.matches("<details><summary>").count(), 3);
+        assert!(!small.contains("didn't fit"));
+        let big = comment(25_000, "Ready.");
+        assert!(big.chars().count() <= COMMENT_LIMIT);
+        assert!(
+            big.contains("<summary>tests</summary>") && !big.contains("<summary>copy</summary>")
+        );
+        assert!(big.contains(note));
+        // A final review too long on its own leaves the verdict and the note.
+        let huge = comment(10, &"y".repeat(COMMENT_LIMIT));
+        assert!(huge.chars().count() <= COMMENT_LIMIT);
+        assert!(
+            huge.contains("## knightwatch: APPROVED\n\nReviewed commit abc.\n")
+                && huge.contains(note)
+        );
+        assert!(!huge.contains("yyy") && !huge.contains("<details>"));
+    }
 }

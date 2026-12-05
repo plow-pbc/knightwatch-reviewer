@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub const MIN_RELEASE: u32 = 15;
+pub const MIN_RELEASE: u32 = 23;
 
 pub struct Kitchen {
     pub program: PathBuf,
@@ -58,7 +58,7 @@ impl Kitchen {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
-    /// `kitchen --version` prints `kitchen 0.1.0 (15)`; the release is in
+    /// `kitchen --version` prints `kitchen 0.1.0 (23)`; the release is in
     /// the parentheses.
     pub fn check_version(&self) -> Result<(), String> {
         let out = self.run(None, &["--version"])?;
