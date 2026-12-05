@@ -29,7 +29,7 @@ For attempt 2, end the ticket with: `Your previous attempt was rejected: <reason
 3. When a cook reports, acknowledge the report and run `KW accept FOLDER <step>`. It prints one line:
    - `ok` or `ok: no critic needed`: the step is accepted and has ended.
    - `retry: <reason>`: after attempt 1, hire attempt 2 with that reason. After attempt 2, run `KW accept FOLDER <step> --gave-up`; the step has ended, given up.
-   A cook whose ticket ends without its report (interrupted, failed, or it is gone) counts as reported: run accept the same way.
+   A cook whose hire or ticket is rejected, or whose ticket ends without its report (interrupted, failed, or it is gone), counts as reported: run accept the same way.
 4. When a specialist's accept prints plain `ok`, hire `critic-<specialist>`, adding `--model gpt-6-luna` to the hire.
 5. If intent is given up, hire nothing more; once every hired cook has ended, go to step 7.
 6. When every other step has ended, hire `aggregator` and accept it the same way.
