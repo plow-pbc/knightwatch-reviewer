@@ -2,7 +2,7 @@
 # Smoke test for poll-pr-actions.sh (approve path; the re-request check no-ops here).
 #
 # Stubs `gh` via PATH so neither the network nor real PR infrastructure
-# is touched. Captures `gh pr review --approve` calls in a stub log so
+# is touched. Captures APPROVE review calls in a stub log so
 # scenarios can assert on the EXACT side effects of the approve path.
 #
 # Covered scenarios:
@@ -53,7 +53,7 @@ export PATH="$HOME/.local/bin:$PATH"
 # Stubbed gh. Inputs:
 #   MOCK_COMMENTS_FILE — JSON array of issue comments
 #   MOCK_TRUSTED_USERS — space-separated logins with `write` permission
-# Stub log: $TMPDIR/state/gh-actions.log records `pr review --approve` calls.
+# Stub log: $TMPDIR/state/gh-actions.log records APPROVE review calls.
 STUB_ACTIONS_LOG="$STATE_DIR/gh-actions.log"
 export STUB_ACTIONS_LOG
 
@@ -84,7 +84,7 @@ if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
     else
         echo '[]'
     fi
-elif [ "$1" = "pr" ] && [ "$2" = "review" ]; then
+elif [ "$1" = "api" ] && [[ "$2" == */pulls/*/reviews ]]; then
     # MOCK_FAIL_PR_REVIEW=1 simulates gh's exit-1 on transient errors,
     # PR author self-approve rejections, merged-PR rejections, etc.
     # When set, no APPROVE log line is written so count_approves() sees
@@ -97,23 +97,16 @@ elif [ "$1" = "pr" ] && [ "$2" = "review" ]; then
         exit 1
     fi
     # Capture the approve invocation. The script passes:
-    #   gh pr review <pr_num> --repo <repo> --approve --body <body>
-    pr_num="$3"
-    repo=""
-    body=""
-    shift 3
-    while [ "$#" -gt 0 ]; do
-        case "$1" in
-            --repo)    repo="$2"; shift 2 ;;
-            --body)    body="$2"; shift 2 ;;
-            --approve) shift ;;
-            *)         shift ;;
-        esac
+    #   gh api repos/<repo>/pulls/<pr_num>/reviews --method POST -f event=APPROVE -f body=<body> -f commit_id=<sha>
+    path="${2#repos/}"; repo="${path%/pulls/*}"; pr_num="${path#*/pulls/}"; pr_num="${pr_num%/reviews}"
+    body=""; sha=""
+    for a in "$@"; do
+        case "$a" in body=*) body="${a#body=}" ;; commit_id=*) sha="${a#commit_id=}" ;; esac
     done
     # Use a sentinel to keep the body single-line in the log.
     body_oneline=$(printf '%s' "$body" | tr '\n' '|')
     echo "headsha2" > "$STUB_ACTIONS_LOG.head"   # a push landing while the approval is in flight
-    echo "APPROVE repo=$repo pr=$pr_num body=$body_oneline" >> "$STUB_ACTIONS_LOG"
+    echo "APPROVE repo=$repo pr=$pr_num sha=$sha body=$body_oneline" >> "$STUB_ACTIONS_LOG"
     # MOCK_SIBLING_STAMPS_PAUSE simulates another host timer stamping the SHARED
     # pause file in the window right after this approve succeeded. The pause file
     # is fleet-shared, so global pause state says nothing about THIS call.
@@ -243,7 +236,7 @@ printf '[{"id":1001,"created_at":"%s","user":{"login":"someuser"},"body":"/srosr
 run_approve
 n=$(count_approves)
 [ "$n" -eq 1 ] || { echo "FAIL scenario 2: expected 1 approve, got $n"; cat "$STUB_ACTIONS_LOG"; cat "$LOG_FILE"; exit 1; }
-# The success goes on the head as approved, never on a push that lands during it.
+# The approval and the success both go on the head as approved, never on a push that lands during it.
 grep -qx 'STATUS sha=headsha1 state=success' "$STUB_ACTIONS_LOG" && ! grep -q 'sha=headsha2' "$STUB_ACTIONS_LOG" \
     || { echo "FAIL scenario 2: knightwatch=success not pinned to the head read before the approval"; cat "$STUB_ACTIONS_LOG"; exit 1; }
 # Marker must LEAD the body, not merely appear in it. With no body-wide
@@ -361,11 +354,11 @@ for row in "${APPROVE_BODY_MATRIX[@]}"; do
     mid=$((mid + 1))
 done
 
-# Scenario 10: gh pr review --approve fails (PR author self-approve rejected,
+# Scenario 10: the approve review fails (PR author self-approve rejected,
 # transient API error, etc.) → no successful approve, but the comment IS
 # marked seen so the next tick doesn't retry the same request forever.
 # Without this, a stuck failure would spam every tick.
-echo "  scenario 10: gh pr review --approve fails — log + mark seen + don't retry on rerun..."
+echo "  scenario 10: approve review fails — log + mark seen + don't retry on rerun..."
 echo '{}' > "$APPROVES_SEEN_FILE"
 printf '[{"id":1010,"created_at":"%s","user":{"login":"someuser"},"body":"/srosro-approve"}]\n' "$NOW_ISO" > "$MOCK_COMMENTS_FILE"
 MOCK_FAIL_PR_REVIEW=1 run_approve

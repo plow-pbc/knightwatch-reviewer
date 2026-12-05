@@ -7,7 +7,7 @@
 #
 # Mechanism per PR:
 #   approve_check    — scan issue comments for a trusted /<prefix>-approve and
-#                      submit gh pr review --approve (presence-deduped in
+#                      submit an APPROVE review (presence-deduped in
 #                      approves-seen.json via the flock-safe state-io seen store).
 #   rerequest_check  — scan the issue timeline for review_requested events
 #                      targeting $BOT_USER and post a /<prefix>-review trigger,
@@ -49,7 +49,7 @@ is_approve_request() {
         jq -Rse --arg cmd "${BOT_CMD_PREFIX}-approve" "$JQ_FIRSTLINE"'asks($cmd)' >/dev/null 2>&1
 }
 
-# Submit gh pr review --approve for any new trusted /<prefix>-approve on the PR.
+# Submit an APPROVE review for any new trusted /<prefix>-approve on the PR.
 approve_check() {
     local REPO="$1" PR_NUM="$2" PR_AUTHOR="$3" BATCHED="${4:-}"
     local COMMENTS COMMENT BODY ID USER APPROVE_KEY APPROVE_BODY APPROVED_HEAD
@@ -126,7 +126,7 @@ Approved on @${USER}'s /${BOT_CMD_PREFIX}-approve request."
         # The head as approved, read BEFORE the approval: a push landing after it
         # must not inherit the success.
         APPROVED_HEAD=$(gh pr view "$PR_NUM" --repo "$REPO" --json headRefOid --jq '.headRefOid') || APPROVED_HEAD=""
-        if ! submit_approval "$REPO" "$PR_NUM" "$BOT_USER" "$PR_AUTHOR" "$APPROVE_BODY" \
+        if ! submit_approval "$REPO" "$PR_NUM" "$BOT_USER" "$PR_AUTHOR" "$APPROVE_BODY" "$APPROVED_HEAD" \
            && gh_pause_active; then
             log "$APPROVE_KEY: github rate-limited — leaving unseen to retry after the pause"
             continue

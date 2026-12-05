@@ -23,8 +23,9 @@ export LOG_FILE="$TMPDIR/log"
 # `gh` stub for two endpoints:
 #   gh api repos/<repo>/collaborators/<user>/permission --jq .permission
 #       → echoes "write" if user ∈ MOCK_TRUSTED_USERS, else "none"
-#   gh pr review <num> --repo <repo> --approve --body <body>
+#   gh api repos/<repo>/pulls/<num>/reviews --method POST -f event=APPROVE …
 #       → records the call, exits 0 unless MOCK_GH_REVIEW_FAILS=1
+#   gh pr view … --jq .headRefOid → echoes MOCK_PR_HEAD
 GH_REVIEW_LOG="$TMPDIR/gh-review.log"
 export GH_REVIEW_LOG
 GH_API_LOG="$TMPDIR/gh-api.log"
@@ -36,7 +37,10 @@ if [ "$1" = "api" ]; then
     for arg in "$@"; do
         case "$arg" in repos/*) endpoint="$arg" ;; esac
     done
-    if [[ "$endpoint" == */collaborators/*/permission ]]; then
+    if [[ "$endpoint" == */pulls/*/reviews ]]; then
+        echo "REVIEW $*" >> "$GH_REVIEW_LOG"
+        [ -z "${MOCK_GH_REVIEW_FAILS:-}" ] || { echo "gh: server error" >&2; exit 1; }
+    elif [[ "$endpoint" == */collaborators/*/permission ]]; then
         echo "API $endpoint" >> "$GH_API_LOG"
         # MOCK_PERM_MODE drives the tri-state matrix below. Mirrors how real
         # `gh api` behaves per outcome: stdout = role (200), stderr + non-zero
@@ -57,13 +61,6 @@ if [ "$1" = "api" ]; then
     fi
 elif [ "$1" = "pr" ] && [ "$2" = "view" ]; then
     echo "${MOCK_PR_HEAD:-}"
-elif [ "$1" = "pr" ] && [ "$2" = "review" ]; then
-    echo "REVIEW $*" >> "$GH_REVIEW_LOG"
-    if [ -n "${MOCK_GH_REVIEW_FAILS:-}" ]; then
-        echo "gh: server error" >&2
-        exit 1
-    fi
-    exit 0
 else
     echo "{}"
 fi
@@ -144,27 +141,28 @@ is_trusted_repo_author "cncorp/plow" "" && { echo "FAIL scenario 3: empty user s
 reset_gh_pause; reset_trust_cache
 echo "  scenario 4: submit_approval skips the API call when bot is the PR author..."
 reset_state
-submit_approval "cncorp/plow" "100" "srosro" "srosro" "Approving per automated review above." && { echo "FAIL scenario 4: expected return 1 on self-author"; exit 1; } || true
-[ ! -s "$GH_REVIEW_LOG" ] || { echo "FAIL scenario 4: gh pr review was called when bot is the PR author"; cat "$GH_REVIEW_LOG"; exit 1; }
+submit_approval "cncorp/plow" "100" "srosro" "srosro" "Approving per automated review above." "reviewed-sha" && { echo "FAIL scenario 4: expected return 1 on self-author"; exit 1; } || true
+[ ! -s "$GH_REVIEW_LOG" ] || { echo "FAIL scenario 4: approve was called when bot is the PR author"; cat "$GH_REVIEW_LOG"; exit 1; }
 grep -q "Skipping approve on cncorp/plow#100 — PR authored by srosro" "$LOG_FILE" || { echo "FAIL scenario 4: expected 'Skipping approve' log line"; cat "$LOG_FILE"; exit 1; }
 
 reset_gh_pause; reset_trust_cache
-echo "  scenario 5: submit_approval calls gh pr review --approve and returns 0 on success..."
+echo "  scenario 5: submit_approval posts an APPROVE bound to the given commit and returns 0 on success..."
 reset_state
-submit_approval "cncorp/plow" "100" "srosro" "delattre1" "Approving per automated review above." || { echo "FAIL scenario 5: expected return 0 on successful approve"; cat "$LOG_FILE"; exit 1; }
-[ "$(grep -c '^REVIEW' "$GH_REVIEW_LOG")" = "1" ] || { echo "FAIL scenario 5: expected exactly 1 gh pr review call, got $(grep -c '^REVIEW' "$GH_REVIEW_LOG" 2>/dev/null || echo 0)"; cat "$GH_REVIEW_LOG"; exit 1; }
+submit_approval "cncorp/plow" "100" "srosro" "delattre1" "Approving per automated review above." "reviewed-sha" || { echo "FAIL scenario 5: expected return 0 on successful approve"; cat "$LOG_FILE"; exit 1; }
+[ "$(grep -c '^REVIEW' "$GH_REVIEW_LOG")" = "1" ] || { echo "FAIL scenario 5: expected exactly 1 approve call, got $(grep -c '^REVIEW' "$GH_REVIEW_LOG" 2>/dev/null || echo 0)"; cat "$GH_REVIEW_LOG"; exit 1; }
+grep -q 'event=APPROVE.*commit_id=reviewed-sha' "$GH_REVIEW_LOG" || { echo "FAIL scenario 5: approval not bound to the reviewed commit"; cat "$GH_REVIEW_LOG"; exit 1; }
 grep -q "Approved cncorp/plow#100" "$LOG_FILE" || { echo "FAIL scenario 5: expected 'Approved' log line"; cat "$LOG_FILE"; exit 1; }
 
 reset_gh_pause; reset_trust_cache
-echo "  scenario 6: submit_approval logs failure and returns 1 when gh pr review --approve fails..."
+echo "  scenario 6: submit_approval logs failure and returns 1 when the approve fails..."
 reset_state
-MOCK_GH_REVIEW_FAILS=1 submit_approval "cncorp/plow" "100" "srosro" "delattre1" "Approving per automated review above." && { echo "FAIL scenario 6: expected return 1 on gh failure"; exit 1; } || true
-[ "$(grep -c '^REVIEW' "$GH_REVIEW_LOG")" = "1" ] || { echo "FAIL scenario 6: expected exactly 1 gh pr review call (the failed attempt)"; cat "$GH_REVIEW_LOG"; exit 1; }
-grep -q "gh pr review --approve FAILED" "$LOG_FILE" || { echo "FAIL scenario 6: expected 'FAILED' log line"; cat "$LOG_FILE"; exit 1; }
+MOCK_GH_REVIEW_FAILS=1 submit_approval "cncorp/plow" "100" "srosro" "delattre1" "Approving per automated review above." "reviewed-sha" && { echo "FAIL scenario 6: expected return 1 on gh failure"; exit 1; } || true
+[ "$(grep -c '^REVIEW' "$GH_REVIEW_LOG")" = "1" ] || { echo "FAIL scenario 6: expected exactly 1 approve call (the failed attempt)"; cat "$GH_REVIEW_LOG"; exit 1; }
+grep -q "approve of reviewe FAILED" "$LOG_FILE" || { echo "FAIL scenario 6: expected 'FAILED' log line"; cat "$LOG_FILE"; exit 1; }
 
 # approve_reviewed_head: GitHub binds an approval to whatever the head is at
 # submission, so a push landing mid-review must not inherit the approval.
-# Rows: <live head> <expected gh pr review calls>.
+# Rows: <live head> <expected approve calls>.
 for row in "reviewed-sha 1" "moved-sha 0"; do
     set -- $row
     reset_gh_pause; reset_trust_cache
@@ -172,7 +170,7 @@ for row in "reviewed-sha 1" "moved-sha 0"; do
     reset_state
     MOCK_PR_HEAD="$1" approve_reviewed_head "cncorp/plow" "100" "srosro" "delattre1" "Approving per automated review above." "reviewed-sha" || true
     [ "$(grep -c '^REVIEW' "$GH_REVIEW_LOG")" = "$2" ] \
-        || { echo "FAIL scenario 6b: live head $1 — expected $2 gh pr review call(s), got $(grep -c '^REVIEW' "$GH_REVIEW_LOG")"; cat "$GH_REVIEW_LOG"; exit 1; }
+        || { echo "FAIL scenario 6b: live head $1 — expected $2 approve call(s), got $(grep -c '^REVIEW' "$GH_REVIEW_LOG")"; cat "$GH_REVIEW_LOG"; exit 1; }
 done
 
 # --- just_test_skip_reason ---
@@ -390,4 +388,4 @@ set -e
 [ "$got" = 1 ] \
     || { echo "FAIL scenario 17: expected rc=1 with no manifest loaded, got rc=$got (a crash here takes down every review on a manifest-less consumer)"; exit 1; }
 
-echo "  PASS (18 scenarios: trust-tristate-matrix[10 rows: 3×trusted/2×untrusted/404/403-transient/403-structural-permanent/5xx/empty], indeterminate-defers-not-trusted, trust-empty, approval-self-skipped, approval-success, approval-failure-fail-loud, approval-only-on-reviewed-head[2 rows], just-test run/untrusted-skip/no-justfile/denial-reason-matrix[3 rows]+no-flatten-on-the-PR-visible-path, trust-cache hit/non-trusted-never-cached[403+untrusted]/live-bypasses-cache/expired-re-probes/keyed-per-repo-user, allowlist-matrix[11 rows: owner/repo keys, case, prefix+suffix near-miss, empty]+no-API, allowlist-grants-reading-only, allowlist-absent-manifest)"
+echo "  PASS (18 scenarios: trust-tristate-matrix[10 rows: 3×trusted/2×untrusted/404/403-transient/403-structural-permanent/5xx/empty], indeterminate-defers-not-trusted, trust-empty, approval-self-skipped, approval-success-bound-to-commit, approval-failure-fail-loud, approval-only-on-reviewed-head[2 rows], just-test run/untrusted-skip/no-justfile/denial-reason-matrix[3 rows]+no-flatten-on-the-PR-visible-path, trust-cache hit/non-trusted-never-cached[403+untrusted]/live-bypasses-cache/expired-re-probes/keyed-per-repo-user, allowlist-matrix[11 rows: owner/repo keys, case, prefix+suffix near-miss, empty]+no-API, allowlist-grants-reading-only, allowlist-absent-manifest)"
