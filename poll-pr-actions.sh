@@ -25,6 +25,7 @@ require_tracked_targets
 LOG_FILE="${LOG_FILE:-$STATE_DIR/poll.log}"
 APPROVES_SEEN_FILE="${APPROVES_SEEN_FILE:-$STATE_DIR/approves-seen.json}"
 RR_SEEN_FILE="${RR_SEEN_FILE:-$STATE_DIR/re-request-seen.json}"
+HEADS_SEEN_FILE="${HEADS_SEEN_FILE:-$STATE_DIR/pr-heads-seen.json}"
 
 # Both seen stores are created on demand by state-io's seen_set/seen_set_value
 # (presence for approves, timestamp watermark for re-request), and seen_get
@@ -50,9 +51,11 @@ is_approve_request() {
 }
 
 # Submit an APPROVE review for any new trusted /<prefix>-approve on the PR.
+# approve_check REPO PR_NUM PR_AUTHOR HEAD HEAD_SEEN [BATCHED] — HEAD is this
+# tick's enumerated head and HEAD_SEEN when this poller first saw it.
 approve_check() {
-    local REPO="$1" PR_NUM="$2" PR_AUTHOR="$3" BATCHED="${4:-}"
-    local COMMENTS COMMENT BODY ID USER APPROVE_KEY APPROVE_BODY APPROVED_HEAD
+    local REPO="$1" PR_NUM="$2" PR_AUTHOR="$3" HEAD="$4" HEAD_SEEN="$5" BATCHED="${6:-}"
+    local COMMENTS COMMENT BODY ID USER APPROVE_KEY APPROVE_BODY
     if [ -n "$BATCHED" ]; then
         # Straight through: the enumeration already emits the REST shape this
         # loop reads, so there is one comment schema rather than a GraphQL one
@@ -106,6 +109,19 @@ approve_check() {
             log "$APPROVE_KEY: /${BOT_CMD_PREFIX}-approve from @$USER ignored ($(trust_denial_reason "$trust_rc" "$REPO"))"
             seen_set "$APPROVES_SEEN_FILE" "$APPROVE_KEY"; continue
         fi
+        # The approval covers only a head that existed when the human asked: one
+        # pushed after the comment must not inherit it. GitHub records no push
+        # time (commit dates are the pusher's to set), so the clock is this
+        # poller's own first sighting of the head. A head first seen after the
+        # comment is skipped and the human re-posts; the cost of a push landing
+        # just before the comment is one re-post.
+        if [[ "$HEAD_SEEN" > "$(echo "$COMMENT" | jq -r '.created_at // ""')" ]]; then
+            log "$APPROVE_KEY: head ${HEAD:0:7} first seen after the /${BOT_CMD_PREFIX}-approve — not approving it"
+            gh pr comment "$PR_NUM" --repo "$REPO" --body "$BOT_AUTO_POST_MARKER
+@${USER}: new commits landed after your /${BOT_CMD_PREFIX}-approve, so it was not applied to \`${HEAD:0:7}\`. Re-post /${BOT_CMD_PREFIX}-approve to approve the current head." >/dev/null \
+                || log "$APPROVE_KEY: re-post note failed to post"
+            seen_set "$APPROVES_SEEN_FILE" "$APPROVE_KEY"; continue
+        fi
         # Body carries the marker so later ticks (and review.sh's filter) treat it
         # as a bot post and don't reprocess.
         APPROVE_BODY="$BOT_AUTO_POST_MARKER
@@ -123,15 +139,9 @@ Approved on @${USER}'s /${BOT_CMD_PREFIX}-approve request."
         # pause file is shared by every host timer, so a sibling stamping one in
         # the window after a SUCCESSFUL approve would leave the key unseen and
         # the next tick would post a second approve plus a duplicate comment.
-        # The head as approved, read BEFORE the approval: a push landing after it
-        # must not inherit the approval or the success. Unreadable, nothing was
-        # delivered, so leave the request unseen for the next tick.
-        APPROVED_HEAD=$(gh pr view "$PR_NUM" --repo "$REPO" --json headRefOid --jq '.headRefOid') || APPROVED_HEAD=""
-        if [ -z "$APPROVED_HEAD" ]; then
-            log "$APPROVE_KEY: PR head unreadable — leaving unseen to retry next tick"
-            continue
-        fi
-        if ! submit_approval "$REPO" "$PR_NUM" "$BOT_USER" "$PR_AUTHOR" "$APPROVE_BODY" "$APPROVED_HEAD" \
+        # Approval and status both bind to HEAD, so a push landing during this
+        # tick inherits neither.
+        if ! submit_approval "$REPO" "$PR_NUM" "$BOT_USER" "$PR_AUTHOR" "$APPROVE_BODY" "$HEAD" \
            && gh_pause_active; then
             log "$APPROVE_KEY: github rate-limited — leaving unseen to retry after the pause"
             continue
@@ -139,7 +149,7 @@ Approved on @${USER}'s /${BOT_CMD_PREFIX}-approve request."
         # A trusted approve is the verdict even when GitHub refuses the review
         # itself (the bot's own PRs): without it, a PR converged by declining
         # findings keeps the review's `failure` and a required check never clears.
-        post_knightwatch_status "$REPO" "$APPROVED_HEAD" success "Approved by @${USER}'s /${BOT_CMD_PREFIX}-approve" \
+        post_knightwatch_status "$REPO" "$HEAD" success "Approved by @${USER}'s /${BOT_CMD_PREFIX}-approve" \
             || log "$APPROVE_KEY: knightwatch status not set; re-post /${BOT_CMD_PREFIX}-approve to retry"
         seen_set "$APPROVES_SEEN_FILE" "$APPROVE_KEY" \
             || log "$APPROVE_KEY: WARNING — seen_set failed after approval attempt; next tick may reprocess"
@@ -226,6 +236,14 @@ while IFS= read -r PR_JSON; do
     REPO=$(echo "$PR_JSON" | jq -r '.repository.nameWithOwner')
     PR_NUM=$(echo "$PR_JSON" | jq -r '.number')
     PR_AUTHOR=$(echo "$PR_JSON" | jq -r '.author.login // ""')
+    HEAD=$(echo "$PR_JSON" | jq -r '.headRefOid')
+    # First sighting of this head, by this poller's clock (approve_check's
+    # pushed-after-the-comment gate). Stored as "<sha> <iso>".
+    HEAD_SEEN=$(seen_get "$HEADS_SEEN_FILE" "$REPO#$PR_NUM")
+    if [ "${HEAD_SEEN%% *}" != "$HEAD" ]; then
+        HEAD_SEEN="$HEAD $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        seen_set_value "$HEADS_SEEN_FILE" "$REPO#$PR_NUM" "$HEAD_SEEN"
+    fi
     # `// empty` yields "" for a PR that came via the per-repo `gh pr list`
     # fallthrough, which cannot carry these fields — that empty string is what
     # selects the REST path inside each check. A PR with a genuinely empty list
@@ -233,6 +251,6 @@ while IFS= read -r PR_JSON; do
     # batched" and does not silently fall back to a REST call.
     BATCHED_COMMENTS=$(echo "$PR_JSON" | jq -c '.comments.nodes // empty')
     BATCHED_RRS=$(echo "$PR_JSON" | jq -c '.reviewRequests.nodes // empty')
-    approve_check "$REPO" "$PR_NUM" "$PR_AUTHOR" "$BATCHED_COMMENTS"
+    approve_check "$REPO" "$PR_NUM" "$PR_AUTHOR" "$HEAD" "${HEAD_SEEN#* }" "$BATCHED_COMMENTS"
     rerequest_check "$REPO" "$PR_NUM" "$BATCHED_RRS"
 done < <(echo "$ALL_PRS" | jq -c '.[]')
