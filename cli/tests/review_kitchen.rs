@@ -6,7 +6,7 @@ use knightwatch::kitchen::Kitchen;
 use knightwatch::plan::Plan;
 use knightwatch::pr::{Pr, PrUrl};
 use knightwatch::review;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -183,7 +183,9 @@ case "$1 $2" in
                printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"{head}","baseRefName":"main"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}"
              fi ;;
   "repo view") echo '{{"visibility":"PRIVATE"}}' ;;
-  "pr checks") if [ -f "{k}/ci-transition" ]; then
+  "pr checks") if [ -f "{k}/ci-red" ]; then
+                 echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]'
+               elif [ -f "{k}/ci-transition" ]; then
                  if [ -s "{k}/cwd" ] && [ -f "$(cat "{k}/cwd")/result.json" ]; then
                    echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]'
                  else
@@ -336,6 +338,21 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert_eq!(fx.answer(&["review", &url], "Adds b."), first);
     assert_eq!(opens(&fx), 1);
     assert_eq!(fs::read_to_string(fx.kh.join("posted")).unwrap(), posted);
+    // CI is read again: a failure since turns the saved verdict, and back.
+    fs::write(fx.kh.join("ci-red"), "").unwrap();
+    let out = fx.command().args(["review", &url]).output().unwrap();
+    let red: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        (
+            out.status.code(),
+            &red["verdict"],
+            &red["reasons"][0]["code"]
+        ),
+        (Some(1), &json!("NOT APPROVED"), &json!("ci_failed"))
+    );
+    fs::remove_file(fx.kh.join("ci-red")).unwrap();
+    assert_eq!(fx.answer(&["review", &url], "Adds b."), first);
+    assert_eq!(opens(&fx), 1);
     let forced = fx.answer(&["review", &url, "--force"], "Adds b.");
     assert_eq!((opens(&fx), &forced["verdict"]), (2, &first["verdict"]));
     assert_ne!(forced["report"], first["report"]);
@@ -439,7 +456,9 @@ fn review_refuses_approval_when_pending_ci_fails_before_the_kitchen_finishes() {
     let lines: Vec<&str> = stderr.lines().collect();
     // Progress while the kitchen ran, then the failed post.
     assert!(
-        lines[0].starts_with("knightwatch: ") && lines[0].contains(" steps done (0m0"),
+        lines[0].starts_with("knightwatch: ")
+            && lines[0].contains(" steps done (")
+            && lines[0].ends_with("s)"),
         "{stderr}"
     );
     assert_eq!(

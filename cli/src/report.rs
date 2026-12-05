@@ -89,7 +89,8 @@ const COMMENT_LIMIT: usize = 65536;
 
 /// The PR comment: `render`'s inputs as Markdown, led by the CLI's marker,
 /// then each other step's accepted output, collapsed. Steps that don't fit
-/// GitHub's limit are left out, from the last, for a pointer to `report`.
+/// GitHub's limit are left out, from the last, for a pointer to the
+/// `accepted/` folder beside `report`.
 pub(crate) fn markdown(
     pr: &Pr,
     verdict: &str,
@@ -132,8 +133,8 @@ pub(crate) fn markdown(
         let mut body = md.clone() + &sections[..kept].concat();
         if kept < sections.len() {
             body += &format!(
-                "\n\nThe other steps' output didn't fit here; the full report is local at {}.",
-                report.display()
+                "\n\nThe other steps' output didn't fit here; each step's output is local in {}.",
+                report.with_file_name("accepted").display()
             );
         }
         body += footer;
@@ -189,12 +190,12 @@ mod tests {
         };
         let small = comment(10);
         assert_eq!(small.matches("<details><summary>").count(), 3);
-        assert!(!small.contains("full report"));
+        assert!(!small.contains("didn't fit"));
         let big = comment(25_000);
         assert!(big.chars().count() <= COMMENT_LIMIT);
         assert!(
             big.contains("<summary>tests</summary>") && !big.contains("<summary>copy</summary>")
         );
-        assert!(big.contains("the full report is local at /r/report.html.\n\n---\n<sub>"));
+        assert!(big.contains("each step's output is local in /r/accepted.\n\n---\n<sub>"));
     }
 }

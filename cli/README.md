@@ -46,7 +46,7 @@ A full review runs roughly 15–20 AI agents and takes several minutes (about 5 
 `knightwatch --help` is the complete guide for people and AI agents: commands, how long a review takes and how to run one, the JSON output, every reason a commit isn't approved and what to do about it, and where results are kept.
 
 - **`knightwatch review <PR URL> [--guidance "TEXT"] [--force]`**
-  Runs a full review of the PR's latest commit, posts the result to the PR, and prints the verdict. While it runs, it prints a progress line on stderr as each step is done (`knightwatch: 6/18 steps done (2m10s)`). If that commit already has a complete review run with the same guidance, it answers from that review in seconds, without starting a kitchen, and posts it again; `--force` runs a new review anyway. `--guidance` is free text—for example:
+  Runs a full review of the PR's latest commit, posts the result to the PR, and prints the verdict. While it runs, it prints a progress line on stderr as each step is done (`knightwatch: 6/18 steps done (2m10s)`). If that commit already has a complete review run with the same guidance, it answers from that review in seconds, with CI read again, without starting a kitchen, and posts it again; `--force` runs a new review anyway. `--guidance` is free text—for example:
   ```bash
   knightwatch review https://github.com/owner/repo/pull/42 \
     --guidance "run just test"
