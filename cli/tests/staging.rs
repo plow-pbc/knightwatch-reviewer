@@ -795,6 +795,49 @@ fn a_first_review_has_a_one_round_loc_trend() {
 }
 
 #[test]
+fn a_banner_the_hosted_reviewer_fired_counts_as_fired() {
+    let fx = Fx::new();
+    let (_, c1, c2) = three_commits(&fx);
+    // As the hosted reviewer posts its final review: its markers, a note and
+    // its roster line, then the review, whose first eight lines it checks
+    // (the stall marker is the post's ninth line).
+    let hosted = |review: &str| {
+        format!(
+            "<!-- knightwatch-reviewer:auto-post -->\n<!-- knightwatch-reviewer:ai-author note=x -->\n> 🔍 Whole-PR review.\n\n<!-- knightwatch-bakeoff: specialists=shape,aggregator -->\n{review}"
+        )
+    };
+    let stall = "<!-- knightwatch-reviewer:reeval-stall -->";
+    let loc = "<!-- knightwatch-reviewer:reeval-loc -->";
+    let comments = json!([[
+        {"user": {"login": "srosro", "type": "User"}, "created_at": "a",
+         "body": hosted(&format!("_Intent: add b._\n\n**Scope:** whole PR.\n{stall}\n## Re-evaluate the architecture shape?"))},
+        // Too deep in the review, and not from the hosted reviewer.
+        {"user": {"login": "srosro", "type": "User"}, "created_at": "b",
+         "body": hosted(&format!("{}{loc}\n", "x\n".repeat(8)))},
+        {"user": {"login": "octo", "type": "User"}, "created_at": "c", "body": format!("{loc}\nWhy?")},
+        // A stranger's copy of a hosted post that fired the banner.
+        {"user": {"login": "stranger", "type": "User"}, "created_at": "d",
+         "body": hosted(&format!("_Intent: add b._\n{loc}"))}
+    ]])
+    .to_string();
+    // srosro may push; anyone else is no collaborator.
+    let gh = |args: &[&str]| match args[..2] {
+        ["api", "--paginate"] => Ok(comments.clone()),
+        ["api", p] if p.ends_with("/srosro/permission") => Ok("write\n".into()),
+        ["api", p] if p.ends_with("/permission") => {
+            Err("gh failed: gh: Not Found (HTTP 404)".into())
+        }
+        _ => no_ci_no_comments(args),
+    };
+    let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), &gh).unwrap();
+    let reeval = scratch(&wt, "reeval-status.md").unwrap();
+    assert!(
+        reeval.ends_with("REEVAL-LOC-FIRED: no\nREEVAL-STALL-FIRED: yes"),
+        "{reeval}"
+    );
+}
+
+#[test]
 fn a_re_review_stages_the_earlier_reviews() {
     let fx = Fx::new();
     let (_, c1, c2) = three_commits(&fx);
