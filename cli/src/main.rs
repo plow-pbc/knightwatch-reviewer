@@ -69,9 +69,10 @@ Results: ~/.knightwatch/repos/OWNER/REPO/pr-N/SHA/REVIEW-ID/
 
 Needs: gh signed in; kitchen release 15 or newer; Codex signed in (it runs
 every review step); Claude Code signed in (it runs the review kitchen) and
-trusting ~/.knightwatch, once: cd ~/.knightwatch && claude, then answer yes;
-a clone at ~/plow-pbc/REPO (else one is made under ~/.knightwatch/work/,
-also trusted once).
+trusting ~/.knightwatch, once: run
+  mkdir -p ~/.knightwatch && cd ~/.knightwatch && claude
+and answer yes; a clone at ~/plow-pbc/REPO (else one is made under
+~/.knightwatch/work/, also trusted once).
 ";
 
 fn main() {
