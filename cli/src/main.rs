@@ -137,10 +137,15 @@ fn review(url: &str, guidance: Option<&str>, force: bool) -> Result<i32, String>
         true => None,
         false => storage::History::load(&home, &pr.url)?
             .reusable(&pr.head_sha, guidance)
-            .map(|(answer, folder)| (answer, folder.to_path_buf())),
+            .map(|(at, folder)| (at, folder.to_path_buf())),
     };
     let (mut result, folder) = match saved {
-        Some(saved) => saved,
+        // From its accepted outputs, with CI as it is now.
+        Some((at, folder)) => {
+            let _watch = Watch::new(&stop, None);
+            let ci = github::read_ci(&pr::gh, &pr.url, &pr.head_sha)?;
+            (review::finalize(&pr, &folder, &at, &ci)?, folder)
+        }
         None => {
             let finished = review::run(
                 &pr,

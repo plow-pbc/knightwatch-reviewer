@@ -44,8 +44,6 @@ struct SavedReview {
     id: String,
     folder: PathBuf,
     saved: SavedVerdict,
-    /// `verdict.json` as saved: review's JSON, plus `at` and `guidance`.
-    raw: Value,
 }
 
 impl SavedReview {
@@ -84,9 +82,8 @@ impl History {
                 let Some(text) = read_optional(&path)? else {
                     continue;
                 };
-                let parse = |e| format!("couldn't parse {}: {e}", path.display());
-                let raw: Value = serde_json::from_str(&text).map_err(parse)?;
-                let saved: SavedVerdict = serde_json::from_value(raw.clone()).map_err(parse)?;
+                let saved: SavedVerdict = serde_json::from_str(&text)
+                    .map_err(|e| format!("couldn't parse {}: {e}", path.display()))?;
                 if sha.file_name().and_then(|s| s.to_str()) != Some(&saved.head_sha) {
                     return Err(format!("head commit does not match {}", path.display()));
                 }
@@ -94,7 +91,6 @@ impl History {
                     id: folder.file_name().unwrap().to_string_lossy().into_owned(),
                     folder,
                     saved,
-                    raw,
                 });
             }
         }
@@ -137,18 +133,13 @@ impl History {
         Ok(None)
     }
 
-    /// The newest complete review of `head` run with `guidance`, as `review`
-    /// printed it, and its folder: a review that need not run again.
-    pub fn reusable(&self, head: &str, guidance: Option<&str>) -> Option<(Value, &Path)> {
+    /// The newest complete review of `head` run with `guidance`: when it
+    /// ran, and its folder. Its steps need not run again.
+    pub fn reusable(&self, head: &str, guidance: Option<&str>) -> Option<(String, &Path)> {
         let review = self.0.iter().rev().find(|r| {
             r.saved.head_sha == head && r.complete() && r.saved.guidance.as_deref() == guidance
         })?;
-        let mut answer = review.raw.clone();
-        let fields = answer.as_object_mut()?;
-        fields.remove("at");
-        fields.remove("guidance");
-        fields.insert("findings".into(), review.findings());
-        Some((answer, &review.folder))
+        Some((review.saved.at.clone(), &review.folder))
     }
 
     fn answer(&self, url: &PrUrl, head: &str) -> Value {
