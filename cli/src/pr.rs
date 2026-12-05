@@ -156,7 +156,8 @@ fn json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
 }
 
 /// Runs `gh` and returns its stdout. A failure is one of three messages:
-/// not signed in, no such PR, or anything else with gh's own text.
+/// not signed in, no such PR, or anything else with gh's own text, which a
+/// `gh api` 404 keeps, since there it may mean no collaborator.
 pub fn gh(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&gh_output(args, None)?.stdout).into_owned())
 }
@@ -181,7 +182,9 @@ pub(crate) fn gh_output(args: &[&str], dir: Option<&Path>) -> Result<Output, Str
     Err(
         if out.status.code() == Some(4) || text.contains("gh auth login") {
             "gh isn't signed in to GitHub; run gh auth login".to_string()
-        } else if text.contains("Could not resolve to a") || text.contains("HTTP 404") {
+        } else if args.first() != Some(&"api")
+            && (text.contains("Could not resolve to a") || text.contains("HTTP 404"))
+        {
             "GitHub has no such PR, or your gh login can't see it".to_string()
         } else {
             format!("gh failed: {}", text.replace('\n', " "))
