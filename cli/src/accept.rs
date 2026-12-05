@@ -89,6 +89,9 @@ fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result
                 Ok(i) => i,
                 Err(why) => return Ok(Outcome::Retry(why)),
             };
+            if plan.frozen_intent.is_some() {
+                return Ok(Outcome::Ok);
+            }
             put(
                 &scratch.join("inferred-intent.md"),
                 &format!("{}\n", intent.line),

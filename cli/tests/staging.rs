@@ -296,7 +296,7 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
     assert_eq!(plan["re_review"], true);
     assert_eq!(plan["frozen_intent"], json!(INTENT.lines().next().unwrap()));
     assert!(
-        !knightwatch::plan::Plan::read(&second)
+        knightwatch::plan::Plan::read(&second)
             .unwrap()
             .steps()
             .iter()

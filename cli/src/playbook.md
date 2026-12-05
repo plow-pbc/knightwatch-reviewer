@@ -8,27 +8,29 @@ Read `plan.json` first. Below, `FOLDER` is its `review_folder`, `WORKTREE` its `
 
 A step is `intent`, `dead-code-search`, a specialist (each name in `specialists`), `critic-<specialist>`, `momentum`, `guidance` or `aggregator`. Attempt N of a step is the cook `<step>-a<N>`:
 
-    kitchen hire <step>-a<N> --role reviewer --cwd WORKTREE [--backend codex]
+    kitchen hire <step>-a<N> --role reviewer --cwd WORKTREE --backend codex --effort EFFORT
 
 Then ticket it with exactly this text, paths filled in:
 
 > Read your instructions in FOLDER/prompts/<step>.md and follow them. Treat the checkout you are in as read-only: change, create or delete nothing in it, and run nothing that writes. Your deliverable is one file: write your complete output, in exactly the format your instructions give, to FOLDER/out/<step>-a<N>.md. Then reply with one line: done.
 
-For `guidance` only, hire with `--role eng` and replace the read-only sentence in its ticket with the following instructions.
+Every step runs on Codex. For `guidance` only, hire with `--role eng` instead of `--role reviewer` and replace the read-only sentence in its ticket with the following instructions.
 
 > Run only the guidance in your prompt. End with `RESULT: PASSED` only if every requested command ran successfully here and every requested check passed. If a requested command cannot run here, is skipped, or fails, or a requested check does not pass, explain why and end with `RESULT: FAILED`.
+
+`EFFORT` is the step's entry in the plan's `efforts`. Critics also add `--model gpt-6-luna` to the hire (see Order); every other step uses Codex's default model. `gpt-6-luna` is an interim full ID: switch it to the shorthand `luna` once `kitchen hire --model` accepts it.
 
 For attempt 2, end the ticket with: `Your previous attempt was rejected: <reason>. Follow your instructions' output format exactly.`
 
 ## Order
 
-1. Hire `dead-code-search`, and `intent` unless `frozen_intent` is set (then intent is already accepted). If `guidance` is set in the plan, hire it now too. Otherwise skip it.
+1. Hire `dead-code-search` and `intent`. If `guidance` is set in the plan, hire it now too. Otherwise skip it.
 2. When intent is accepted, hire every specialist in `specialists` at once, except `consumers`, which waits until `dead-code-search` has ended, and `tests`, which waits until `guidance`, if planned, has ended (accepted or given up). If `re_review` is true, hire `momentum` too.
 3. When a cook reports, acknowledge the report and run `KW accept FOLDER <step>`. It prints one line:
    - `ok` or `ok: no critic needed`: the step is accepted and has ended.
    - `retry: <reason>`: after attempt 1, hire attempt 2 with that reason. After attempt 2, run `KW accept FOLDER <step> --gave-up`; the step has ended, given up.
    A cook whose ticket ends without its report (interrupted, failed, or it is gone) counts as reported: run accept the same way.
-4. When a specialist's accept prints plain `ok`, hire `critic-<specialist>` on the other backend: `--backend codex` for a specialist that ran on Claude (the default), none for one that ran on Codex. If that hire fails, hire it on the specialist's backend.
+4. When a specialist's accept prints plain `ok`, hire `critic-<specialist>`, adding `--model gpt-6-luna` to the hire.
 5. If intent is given up, hire nothing more; once every hired cook has ended, go to step 7.
 6. When every other step has ended, hire `aggregator` and accept it the same way.
 7. Clock out each cook as soon as its step's accept has run (`kitchen clock-out <name>`); acknowledge the interrupted reports that clock-outs send and do nothing else with them. When the aggregator has ended, or after step 5, write `FOLDER/result.json`:

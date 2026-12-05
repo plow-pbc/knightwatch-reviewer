@@ -21,6 +21,10 @@ struct Review {
 
 impl Review {
     fn new() -> Review {
+        Review::with_frozen_intent(None)
+    }
+
+    fn with_frozen_intent(frozen_intent: Option<&str>) -> Review {
         let tmp = tempfile::tempdir().unwrap();
         let folder = tmp.path().join("review");
         let worktree = tmp.path().join("worktree");
@@ -33,10 +37,11 @@ impl Review {
             knightwatch: env!("CARGO_BIN_EXE_knightwatch").into(),
             specialists: vec!["shape".into(), "copy".into()],
             re_review: true,
-            frozen_intent: None,
+            frozen_intent: frozen_intent.map(String::from),
             guidance: None,
             pr_body: BODY.into(),
             net_lines: 200,
+            changed_lines: 200,
         };
         fs::write(
             folder.join("plan.json"),
@@ -131,6 +136,20 @@ fn intent_stages_its_line_and_the_budget() {
             "intent a2 ok",
         ]
     );
+}
+
+#[test]
+fn a_re_review_checks_its_intent_but_keeps_the_frozen_line_and_budget() {
+    let frozen = "Inferred intent: It appears to add a.";
+    let r = Review::with_frozen_intent(Some(frozen));
+    fs::write(r.scratch.join("inferred-intent.md"), format!("{frozen}\n")).unwrap();
+    r.out("intent-a1.md", "Inferred intent: none here\n");
+    assert!(retry(r.accept(&["intent"])).contains("Minimal fix estimate"));
+    r.out("intent-a2.md", INTENT);
+    assert_eq!(r.accept(&["intent"]), (0, "ok\n".into()));
+    assert_eq!(r.read("inferred-intent.md"), format!("{frozen}\n"));
+    assert!(!r.folder.join("complexity.json").exists());
+    assert!(!r.scratch.join("complexity.md").exists());
 }
 
 #[test]

@@ -385,7 +385,8 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
         plan.frozen_intent.as_deref(),
         Some("Inferred intent: Add b.")
     );
-    assert!(!folder.join("prompts/intent.md").exists());
+    // The intent step runs again and must pass; the first line stays.
+    assert!(folder.join("accepted/intent.md").is_file());
     let budget: Value =
         serde_json::from_slice(&fs::read(folder.join("complexity.json")).unwrap()).unwrap();
     assert_eq!(budget["expected"], 3);
@@ -485,6 +486,13 @@ fn a_finished_review_keeps_its_planned_folder() {
         );
     }
     assert_eq!(plan.steps().len(), 2 + 6 * 2 + 1);
+    let json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(folder.join("plan.json")).unwrap()).unwrap();
+    let efforts = json["efforts"].as_object().unwrap();
+    assert_eq!(efforts.len(), plan.steps().len());
+    assert_eq!(efforts["security"], "medium");
+    assert_eq!(efforts["critic-security"], "medium");
+    assert_eq!(efforts["aggregator"], "xhigh");
     assert_eq!(
         fs::read_to_string(folder.join("playbook.md")).unwrap(),
         knightwatch::plan::PLAYBOOK
