@@ -373,9 +373,19 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     fs::remove_file(fx.kh.join("ci-red")).unwrap();
     assert_eq!(fx.answer(&["review", &url], "Adds b."), first);
     assert_eq!(opens(&fx), 1);
-    let forced = fx.answer(&["review", &url, "--force"], "Adds b.");
+    // --no-post writes nothing to GitHub, and still saves the comment.
+    fs::remove_file(fx.kh.join("posted")).unwrap();
+    let forced = fx.answer(&["review", &url, "--no-post", "--force"], "Adds b.");
     assert_eq!((opens(&fx), &forced["verdict"]), (2, &first["verdict"]));
     assert_ne!(forced["report"], first["report"]);
+    assert_eq!(forced["comment"], Value::Null);
+    assert!(!fx.kh.join("posted").exists());
+    let saved = Path::new(forced["report"].as_str().unwrap()).with_file_name("comment.md");
+    assert!(
+        fs::read_to_string(saved)
+            .unwrap()
+            .contains("## knightwatch: APPROVED")
+    );
     // Later reviews edit that comment: the gh user's, with the marker.
     fs::write(
         fx.kh.join("comments"),

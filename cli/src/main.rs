@@ -15,12 +15,13 @@ PR's latest pushed commit. Each review posts its result as one PR comment
 with your gh login, edited in place by later reviews.
 
 Commands (URL is https://github.com/OWNER/REPO/pull/N):
-  knightwatch review URL [--guidance \"TEXT\"] [--force]
+  knightwatch review URL [--guidance \"TEXT\"] [--force] [--no-post]
       Review the latest pushed commit (unpushed work is not seen), then
       post the verdict, the final editor's review and each review step's
       output to the PR; a guided run's report stays local. A commit whose
       latest review is complete and ran with the same guidance is answered
-      from it in seconds; --force reviews it again.
+      from it in seconds; --force reviews it again. --no-post writes
+      nothing to GitHub: comment is null, comment.md is still saved.
       Use --guidance to run code during review. Its text appears in the
       PR comment:
         knightwatch review https://github.com/acme/app/pull/7 \\
@@ -102,11 +103,26 @@ fn run(args: &[String]) -> Result<i32, String> {
             println!("knightwatch {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
-        ["review", url] => review(url, None, false),
-        ["review", url, "--force"] => review(url, None, true),
-        ["review", url, "--guidance", text] => review(url, Some(text), false),
-        ["review", url, "--guidance", text, "--force"]
-        | ["review", url, "--force", "--guidance", text] => review(url, Some(text), true),
+        ["review", url, ref flags @ ..] => {
+            let (mut guidance, mut force, mut post) = (None, false, true);
+            let mut flags = flags.iter();
+            while let Some(flag) = flags.next() {
+                match (*flag, flags.clone().next()) {
+                    ("--force", _) => force = true,
+                    ("--no-post", _) => post = false,
+                    ("--guidance", Some(text)) if guidance.is_none() => {
+                        guidance = Some(*text);
+                        flags.next();
+                    }
+                    _ => {
+                        return Err(format!(
+                            "unrecognized arguments {args:?}; see knightwatch --help"
+                        ));
+                    }
+                }
+            }
+            review(url, guidance, force, post)
+        }
         ["check", url] => Ok(print_result(&storage::check(&PrUrl::parse(url)?)?)),
         ["merge", url] => merge(url, &[]),
         ["merge", url, "--", ref options @ ..] => merge(url, options),
@@ -131,7 +147,7 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
 }
 
-fn review(url: &str, guidance: Option<&str>, force: bool) -> Result<i32, String> {
+fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<i32, String> {
     let pr = pr::look_up(&PrUrl::parse(url)?)?;
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
     let stop = stop_on_signal()?;
@@ -166,12 +182,13 @@ fn review(url: &str, guidance: Option<&str>, force: bool) -> Result<i32, String>
     };
     let (mut result, body) = review::finalize(&pr, &folder, &at, &ci)?;
     let _watch = Watch::new(&stop, None);
-    result["comment"] = match github::post_review(&pr::gh, &pr.url, &body) {
-        Ok(url) => url.into(),
-        Err(e) => {
+    result["comment"] = match post.then(|| github::post_review(&pr::gh, &pr.url, &body)) {
+        Some(Ok(url)) => url.into(),
+        Some(Err(e)) => {
             print_error(&format!("could not post to the PR: {e}"));
             serde_json::Value::Null
         }
+        None => serde_json::Value::Null,
     };
     Ok(print_result(&result))
 }
