@@ -30,7 +30,7 @@ GitHub PR ──▶ git worktree ──▶ private review kitchen ──▶ verd
 
 1. Looks up the PR with `gh` and creates a git worktree of your local clone at the PR's head commit.
 2. Gathers the review material: diff, author's intent, earlier reviews, PR comments, CI status, and file history.
-3. Opens a private `kitchen` just for that review. Its lead agent (Claude Code) follows a short written playbook to run these steps, each on Codex as in the hosted reviewer:
+3. Opens a private `kitchen` just for that review. Its lead agent (Claude Code) follows a short written playbook to run these steps, each on Codex as in the hosted reviewer, with the same models it pins (`gpt-6-luna` for critics, `gpt-6.1-sol` for every other step), re-pinned here when the hosted reviewer moves:
    - an intent reader and a dead-code search,
    - eight specialist reviewers,
    - a critic for each specialist's questions,
