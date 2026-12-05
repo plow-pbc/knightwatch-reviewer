@@ -197,7 +197,7 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
         )),
         None => missing.push("aggregator".to_string()),
     }
-    if plan.frozen_intent.is_none() && accepted("intent")?.is_none() {
+    if accepted("intent")?.is_none() {
         missing.push("intent".into());
     }
     for step in &plan.specialists {

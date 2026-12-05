@@ -385,7 +385,8 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
         plan.frozen_intent.as_deref(),
         Some("Inferred intent: Add b.")
     );
-    assert!(!folder.join("prompts/intent.md").exists());
+    // The intent step runs again and must pass; the first line stays.
+    assert!(folder.join("accepted/intent.md").is_file());
     let budget: Value =
         serde_json::from_slice(&fs::read(folder.join("complexity.json")).unwrap()).unwrap();
     assert_eq!(budget["expected"], 3);

@@ -20,7 +20,9 @@ pub struct Plan {
     /// Specialists that clear their floor, in the fleet's order.
     pub specialists: Vec<String>,
     pub re_review: bool,
-    /// An earlier review's `Inferred intent:` line; no intent cook runs.
+    /// An earlier review's `Inferred intent:` line. It stays the staged
+    /// intent, and its budget stays frozen; the intent cook still runs and
+    /// its output must still pass.
     pub frozen_intent: Option<String>,
     pub guidance: Option<String>,
     /// For the complexity budget.
@@ -61,10 +63,7 @@ impl Plan {
 
     /// Every step a cook may be hired for.
     pub fn steps(&self) -> Vec<String> {
-        let mut steps = vec!["dead-code-search".to_string()];
-        if self.frozen_intent.is_none() {
-            steps.insert(0, "intent".into());
-        }
+        let mut steps = vec!["intent".to_string(), "dead-code-search".to_string()];
         steps.extend(self.specialists.iter().cloned());
         steps.extend(self.specialists.iter().map(|s| format!("critic-{s}")));
         if self.re_review {
