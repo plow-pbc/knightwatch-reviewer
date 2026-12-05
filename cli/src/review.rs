@@ -198,8 +198,9 @@ impl Reason {
     }
 }
 
-/// Publish the verdict last so readers only see complete records.
-pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, String> {
+/// Publish the verdict last so readers only see complete records. Returns
+/// the result and the PR comment's body.
+pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<(Value, String), String> {
     let folder = folder
         .canonicalize()
         .map_err(|e| format!("couldn't open {}: {e}", folder.display()))?;
@@ -325,9 +326,9 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
     saved["at"] = json!(at);
     saved["guidance"] = json!(plan.guidance);
     save(&folder.join("verdict.json"), &format!("{saved}\n"))?;
-    // Only the PR comment needs it: without it, the post fails, not the verdict.
+    // A copy for the reader; the post uses `md` itself.
     let _ = save(&folder.join("comment.md"), &md);
-    Ok(result)
+    Ok((result, md))
 }
 
 /// Writes `text` to `path` whole or not at all: a temp file beside it,
