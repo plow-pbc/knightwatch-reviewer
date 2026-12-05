@@ -37,7 +37,7 @@ GitHub PR ──▶ git worktree ──▶ private review kitchen ──▶ verd
    - a progress check on re-reviews, and
    - a final editor who writes the review.
 4. Validates each reviewer's output against knightwatch's own format rules.
-5. Closes the kitchen, removes the worktree, posts the result as one PR comment (edited in place on later reviews), and prints the verdict.
+5. Closes the kitchen, removes the worktree, posts the result as a new PR comment, and prints the verdict.
 
 A full review runs roughly 15–20 AI agents and takes several minutes (about 5 minutes on a 100-line PR).
 
@@ -46,7 +46,7 @@ A full review runs roughly 15–20 AI agents and takes several minutes (about 5 
 `knightwatch --help` is the complete guide for people and AI agents: commands, how long a review takes and how to run one, the JSON output, every reason a commit isn't approved and what to do about it, and where results are kept.
 
 - **`knightwatch review <PR URL> [--guidance "TEXT"] [--force] [--no-post]`**
-  Runs a full review of the PR's latest commit, posts the result to the PR, and prints the verdict. While it runs, it prints a progress line on stderr as each step is done (`knightwatch: 6/18 steps done (2m10s)`). If that commit's latest review is complete and ran with the same guidance, it answers from that review in seconds, with CI read again, without starting a kitchen, and posts it again; `--force` runs a new review anyway. `--no-post` makes no GitHub write at all: `comment` is `null`, and `report.html` and `comment.md` are still saved. `--guidance` is free text—for example:
+  Runs a full review of the PR's latest commit, posts the result to the PR, and prints the verdict. While it runs, it prints a progress line on stderr as each step is done (`knightwatch: 6/18 steps done (2m10s)`). If that commit's latest review is complete and ran with the same guidance, it answers from that review in seconds, with CI read again, without starting a kitchen, and posts it again only if CI has changed its verdict; `--force` runs a new review anyway. `--no-post` makes no GitHub write at all: `comment` is `null`, and `report.html` and `comment.md` are still saved. `--guidance` is free text—for example:
   ```bash
   knightwatch review https://github.com/owner/repo/pull/42 \
     --guidance "run just test"
@@ -118,7 +118,7 @@ All of these must hold on the PR's **latest commit**:
 
 ## What it doesn't do
 
-- **One PR comment, no approvals or labels.** Each `review` posts its verdict, the reviewed commit, the PR's size (files, and lines added and removed in code, tests, docs and other files) with its complexity budget, the reasons, any guidance result and the final editor's review as one comment on the PR, followed by each other review step's output in a collapsed section (the last ones are left out if the comment would pass GitHub's size limit), with your `gh` login; later reviews edit that comment in place. The guided run's own report stays local: the comment shows only its PASSED or FAILED. The comment includes the `--guidance` text, so don't put secrets in it. `check` and `merge` post nothing. If posting fails, the verdict stands: `comment` is `null` and stderr says why.
+- **One PR comment per review, no approvals or labels.** Each `review` posts its verdict, the reviewed commit, the PR's size (files, and lines added and removed in code, tests, docs and other files) with its complexity budget, the reasons, any guidance result and the final editor's review as a new comment on the PR, followed by each other review step's output in a collapsed section (the last ones are left out if the comment would pass GitHub's size limit), with your `gh` login, so the PR shows each review in turn. A reused review posts nothing unless its verdict changed. The guided run's own report stays local: the comment shows only its PASSED or FAILED. The comment includes the `--guidance` text, so don't put secrets in it. `check` and `merge` post nothing. If posting fails, the verdict stands: `comment` is `null` and stderr says why.
 - **Not the hosted bot.** It runs locally on demand, not as a polling service.
 - **No built-in sandbox.** It is meant for your own code on your own machine. Reviewers are instructed to stay read-only (like the hosted bot's), but if you need isolation, run it inside a container. The final review is posted to the PR, so review only PRs whose text you trust.
 
