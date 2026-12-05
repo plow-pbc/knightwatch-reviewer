@@ -8,7 +8,21 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const PLAYBOOK: &str = include_str!("playbook.md");
+/// The playbook, naming the models `lib/pipeline.py` pins.
+pub fn playbook() -> String {
+    let pin = |name| {
+        let pipeline = include_str!("../../lib/pipeline.py");
+        let value = pipeline
+            .lines()
+            .find_map(|l| l.strip_prefix(name)?.strip_prefix(" = "));
+        value
+            .expect("lib/pipeline.py pins its models")
+            .trim_matches('"')
+    };
+    include_str!("playbook.md")
+        .replace("$CRITIC_MODEL", pin("CRITIC_MODEL"))
+        .replace("$DEFAULT_MODEL", pin("DEFAULT_MODEL"))
+}
 
 /// `plan.json`: what the sous sequences and what `accept` checks against.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,7 +107,7 @@ impl Plan {
             .into();
         let json = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
         put(&dir.join("plan.json"), &json)?;
-        put(&dir.join("playbook.md"), PLAYBOOK)?;
+        put(&dir.join("playbook.md"), &playbook())?;
         // Each cook writes its output here, and none creates it.
         let out = dir.join("out");
         fs::create_dir_all(&out).map_err(|e| format!("couldn't create {}: {e}", out.display()))?;

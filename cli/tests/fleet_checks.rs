@@ -83,13 +83,13 @@ fn effort_agrees_with_the_fleet() {
 }
 
 #[test]
-fn models_are_the_fleets() {
+fn the_playbook_names_the_models_the_fleet_pins() {
     let models = python("print(pipeline.CRITIC_MODEL, pipeline.DEFAULT_MODEL)", &[]);
     let (critic, other) = models.trim().split_once(' ').unwrap();
     assert!(
-        knightwatch::plan::PLAYBOOK.contains(&format!(
+        knightwatch::plan::playbook().contains(&format!(
             "`MODEL` is `{critic}` for critics and `{other}` for every other step."
         )),
-        "re-pin the playbook to {critic} and {other}"
+        "the playbook doesn't name {critic} and {other}"
     );
 }
