@@ -45,6 +45,7 @@ export STUB_COMMENT_LOG="$STATE_DIR/gh-pr-comment.log"
 export STUB_API_LOG="$STATE_DIR/gh-api.log"
 export STUB_APPROVE_LOG="$STATE_DIR/gh-approve.log"
 export APPROVES_SEEN_FILE="$STATE_DIR/approves-seen.json"
+export HEADS_SEEN_FILE="$STATE_DIR/pr-heads-seen.json"
 export MOCK_TIMELINE_FILE="$TMPDIR/timeline.json"
 echo "[]" > "$MOCK_TIMELINE_FILE"
 
@@ -94,8 +95,6 @@ elif [ "$1" = "api" ] && [ "$2" = "graphql" ]; then
     fixture_var="MOCK_GRAPHQL_${q//[^A-Za-z0-9]/_}"
     eval "fixture=\${$fixture_var:-}"
     if [ -n "$fixture" ]; then echo "$fixture"; else echo '{"data":{"search":{"nodes":[]}}}'; fi
-elif [ "$1" = "pr" ] && [ "$2" = "view" ]; then
-    echo "headsha1"
 elif [ "$1" = "api" ] && [[ "$2" == */pulls/*/reviews ]]; then
     echo "APPROVE $*" >> "${STUB_APPROVE_LOG:-/dev/null}"
     echo ok
@@ -276,6 +275,9 @@ export MOCK_GRAPHQL_user_test_org_is_pr_is_open_archived_false='{"data":{"search
    "timelineItems":{"nodes":[{"createdAt":"2026-04-29T12:00:00Z","requestedReviewer":{"login":"srosro"}}]}}
 ]}}}'
 echo '{}' > "$SEEN_FILE"
+# Head "h" was current before carol's 11:59 comment, so the approve applies —
+# which also proves the batched comment carries its created_at.
+echo '{"test-org/probe-repo#1":"h 2026-04-29T11:00:00Z"}' > "$HEADS_SEEN_FILE"
 echo "FAIL" > "$MOCK_TIMELINE_FILE"   # any REST timeline fetch would now error out loud
 : > "$STUB_API_LOG"
 run_poller

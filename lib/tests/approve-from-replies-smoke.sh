@@ -37,6 +37,7 @@ trap 'rm -rf "$TMPDIR"' EXIT
 # Sandbox state dir.
 export STATE_DIR="$TMPDIR/state"
 export APPROVES_SEEN_FILE="$STATE_DIR/approves-seen.json"
+export HEADS_SEEN_FILE="$STATE_DIR/pr-heads-seen.json"
 export LOG_FILE="$STATE_DIR/approve.log"
 mkdir -p "$STATE_DIR"
 export BOT_USER="srosro"
@@ -80,7 +81,7 @@ if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
     # run polls that repo and gets a PR; an override-clobbered run polls
     # the script's hardcoded default list (cncorp/plow, ...) and gets [].
     if [ "$repo" = "test-org/probe-repo" ]; then
-        echo '[{"number":1}]'
+        echo "[{\"number\":1,\"headRefOid\":\"${MOCK_HEAD:-headsha1}\"}]"
     else
         echo '[]'
     fi
@@ -105,7 +106,6 @@ elif [ "$1" = "api" ] && [[ "$2" == */pulls/*/reviews ]]; then
     done
     # Use a sentinel to keep the body single-line in the log.
     body_oneline=$(printf '%s' "$body" | tr '\n' '|')
-    echo "headsha2" > "$STUB_ACTIONS_LOG.head"   # a push landing while the approval is in flight
     echo "APPROVE repo=$repo pr=$pr_num sha=$sha body=$body_oneline" >> "$STUB_ACTIONS_LOG"
     # MOCK_SIBLING_STAMPS_PAUSE simulates another host timer stamping the SHARED
     # pause file in the window right after this approve succeeded. The pause file
@@ -115,9 +115,8 @@ elif [ "$1" = "api" ] && [[ "$2" == */pulls/*/reviews ]]; then
     fi
     exit 0   # explicit: a trailing `[ … ] && …` would exit 1 whenever the var is
              # unset, turning every ordinary successful approve into a failure
-elif [ "$1" = "pr" ] && [ "$2" = "view" ]; then
-    [ -z "${MOCK_PR_VIEW_FAIL:-}" ] || exit 1
-    cat "$STUB_ACTIONS_LOG.head" 2>/dev/null || echo "headsha1"   # the PR's current head (callers pass --jq '.headRefOid')
+elif [ "$1" = "pr" ] && [ "$2" = "comment" ]; then
+    echo "NOTE $*" >> "$STUB_ACTIONS_LOG"
 elif [ "$1" = "api" ] && [[ "$2" == */statuses/* ]]; then
     state=""; for a in "$@"; do case "$a" in state=*) state="${a#state=}" ;; esac; done
     echo "STATUS sha=${2##*/} state=$state" >> "$STUB_ACTIONS_LOG"
@@ -202,7 +201,9 @@ CONF
 
 run_approve() {
     : > "$STUB_ACTIONS_LOG"   # reset action log
-    rm -f "$STUB_ACTIONS_LOG.head"   # each run starts at headsha1
+    # headsha1 has been the head since long before any scenario's comment, so the
+    # pushed-after-the-comment gate passes unless a scenario moves MOCK_HEAD.
+    [ -s "$HEADS_SEEN_FILE" ] || echo '{"test-org/probe-repo#1":"headsha1 2000-01-01T00:00:00Z"}' > "$HEADS_SEEN_FILE"
     : > "$STUB_PR_LIST_LOG"   # reset pr-list log so override scenario can assert per-run
     : > "$LOG_FILE"           # reset script log
     # The author-trust verdict cache (#233) is stop-state: a warm entry answers
@@ -237,8 +238,8 @@ printf '[{"id":1001,"created_at":"%s","user":{"login":"someuser"},"body":"/srosr
 run_approve
 n=$(count_approves)
 [ "$n" -eq 1 ] || { echo "FAIL scenario 2: expected 1 approve, got $n"; cat "$STUB_ACTIONS_LOG"; cat "$LOG_FILE"; exit 1; }
-# The approval and the success both go on the head as approved, never on a push that lands during it.
-grep -qx 'STATUS sha=headsha1 state=success' "$STUB_ACTIONS_LOG" && ! grep -q 'sha=headsha2' "$STUB_ACTIONS_LOG" \
+# The approval and the success both bind to the head the tick enumerated.
+grep -qx 'STATUS sha=headsha1 state=success' "$STUB_ACTIONS_LOG" && grep -q '^APPROVE .* sha=headsha1 ' "$STUB_ACTIONS_LOG" \
     || { echo "FAIL scenario 2: knightwatch=success not pinned to the head read before the approval"; cat "$STUB_ACTIONS_LOG"; exit 1; }
 # Marker must LEAD the body, not merely appear in it. With no body-wide
 # containment filter left, first-line anchoring is the whole self-trigger
@@ -377,18 +378,27 @@ run_approve
 n=$(count_approves)
 [ "$n" -eq 0 ] || { echo "FAIL scenario 10: rerun retried after failure; expected 0 approves, got $n (mark-seen-on-failure regression)"; cat "$STUB_ACTIONS_LOG"; exit 1; }
 
-# Scenario 10b: the PR head can't be read → nothing to bind the approval to,
-# so no approve is sent and the request stays unseen; the next tick approves.
-echo "  scenario 10b: unreadable PR head — no approve, left unseen, approved on recovery..."
-echo '{}' > "$APPROVES_SEEN_FILE"
-printf '[{"id":1011,"created_at":"%s","user":{"login":"someuser"},"body":"/srosro-approve"}]\n' "$NOW_ISO" > "$MOCK_COMMENTS_FILE"
-MOCK_PR_VIEW_FAIL=1 run_approve
-n=$(count_approves)
-[ "$n" -eq 0 ] || { echo "FAIL scenario 10b: expected 0 approves with an unreadable head, got $n"; cat "$STUB_ACTIONS_LOG"; exit 1; }
-[ -z "$(jq -r '."test-org/probe-repo#1#1011" // empty' "$APPROVES_SEEN_FILE")" ] || { echo "FAIL scenario 10b: request marked seen though nothing was delivered (dropped)"; cat "$LOG_FILE"; exit 1; }
-run_approve
-n=$(count_approves)
-[ "$n" -eq 1 ] || { echo "FAIL scenario 10b: expected 1 approve on recovery tick, got $n"; cat "$STUB_ACTIONS_LOG"; cat "$LOG_FILE"; exit 1; }
+# Scenario 10d: a commit pushed after the /approve comment must get neither the
+# approval nor knightwatch=success — whether the tick runs right after the push
+# or after a rate-limited attempt deferred the request. The skipped request is
+# marked seen with a re-post note, so the human re-approves the new head.
+for row in plain rate-limited; do
+    echo "  scenario 10d: push after /approve ($row) — not approved, re-post note..."
+    echo '{}' > "$APPROVES_SEEN_FILE"; rm -f "$HEADS_SEEN_FILE" "$STATE_DIR/gh-rate-limited-until"
+    printf '[{"id":1012,"created_at":"%s","user":{"login":"someuser"},"body":"/srosro-approve"}]\n' "$NOW_ISO" > "$MOCK_COMMENTS_FILE"
+    if [ "$row" = rate-limited ]; then
+        MOCK_FAIL_PR_REVIEW=1 MOCK_PR_REVIEW_RATE_LIMITED=1 run_approve
+        rm -f "$STATE_DIR/gh-rate-limited-until"
+    fi
+    sleep 1   # the push lands strictly after the comment
+    MOCK_HEAD=headPUSHED run_approve
+    n=$(count_approves)
+    [ "$n" -eq 0 ] || { echo "FAIL scenario 10d ($row): the pushed head inherited the approval"; cat "$STUB_ACTIONS_LOG"; exit 1; }
+    ! grep -q 'STATUS sha=headPUSHED' "$STUB_ACTIONS_LOG" || { echo "FAIL scenario 10d ($row): the pushed head got knightwatch status"; cat "$STUB_ACTIONS_LOG"; exit 1; }
+    grep -q 'Re-post /srosro-approve' "$STUB_ACTIONS_LOG" || { echo "FAIL scenario 10d ($row): no re-post note"; cat "$STUB_ACTIONS_LOG"; cat "$LOG_FILE"; exit 1; }
+    [ -n "$(jq -r '."test-org/probe-repo#1#1012" // empty' "$APPROVES_SEEN_FILE")" ] || { echo "FAIL scenario 10d ($row): skipped request not marked seen (note repeats every tick)"; exit 1; }
+done
+rm -f "$HEADS_SEEN_FILE"
 
 # Scenario 11: REPOS override observability.
 # Asserts that the run actually polled config.env's REPOS=(test-org/probe-repo)
@@ -504,4 +514,4 @@ MOCK_TRUSTED_USERS="someuser" run_approve
 n=$(count_approves)
 [ "$n" -eq 1 ] || { echo "FAIL scenario 14: expected 1 approve on recovery tick, got $n (dropped after transient failure)"; cat "$STUB_ACTIONS_LOG"; cat "$LOG_FILE"; exit 1; }
 
-echo "  PASS (16 scenarios + ${#APPROVE_BODY_MATRIX[@]} body rows: empty, trusted-approve, already-seen, bot-self-marker, large-body-approve-fires, untrusted-skip, [bot]-skip, invocation-vs-mention matrix (first-non-blank-line), gh-failure-marked-seen, unreadable-head-left-unseen, rate-limited-approve-deferred, successful-approve-retained-across-sibling-pause, REPOS-override-observed, page-2-paginated, gh-api-failure-fail-loud, indeterminate-trust-deferred-then-retried)"
+echo "  PASS (16 scenarios + ${#APPROVE_BODY_MATRIX[@]} body rows: empty, trusted-approve, already-seen, bot-self-marker, large-body-approve-fires, untrusted-skip, [bot]-skip, invocation-vs-mention matrix (first-non-blank-line), gh-failure-marked-seen, push-after-approve-not-inherited[2 rows], rate-limited-approve-deferred, successful-approve-retained-across-sibling-pause, REPOS-override-observed, page-2-paginated, gh-api-failure-fail-loud, indeterminate-trust-deferred-then-retried)"

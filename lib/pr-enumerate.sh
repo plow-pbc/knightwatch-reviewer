@@ -206,7 +206,7 @@ _enumerate_open_prs() {
                     | if (.comments.pageInfo.hasPreviousPage // false)
                       then del(.comments)
                       else .comments = {nodes: [((.comments.nodes // [])[]
-                          | {id: .databaseId, body,
+                          | {id: .databaseId, body, created_at: .createdAt,
                              user: {login: (if .author.__typename == "Bot"
                                             then .author.login + "[bot]"
                                             else .author.login end)}})]}
