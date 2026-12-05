@@ -72,6 +72,8 @@ Every command prints one JSON object on stdout.
 | `1` | Not approved |
 | `2` | Anything else (with a one-line reason on stderr) |
 
+`review` also prints `size`: the files changed, lines `added` and `removed` in `code`, `tests`, `docs` (`.md`, `.txt`) and `other` (lockfiles, config, data, generated), and the complexity `budget` (`expected`, `actual` and `limit` net lines, and whether it is `over`).
+
 Illustrative `knightwatch check` output:
 
 ```json
@@ -116,7 +118,7 @@ All of these must hold on the PR's **latest commit**:
 
 ## What it doesn't do
 
-- **One PR comment, no approvals or labels.** Each `review` posts its verdict, reasons, the reviewed commit, any guidance result and the final editor's review as one comment on the PR, followed by each other review step's output in a collapsed section (the guided run's own report stays local; the comment shows only its PASSED or FAILED) (the last ones are left out if the comment would pass GitHub's size limit), with your `gh` login; later reviews edit that comment in place. The comment includes the `--guidance` text, so don't put secrets in it. `check` and `merge` post nothing. If posting fails, the verdict stands: `comment` is `null` and stderr says why.
+- **One PR comment, no approvals or labels.** Each `review` posts its verdict, the reviewed commit, the PR's size (files, and lines added and removed in code, tests, docs and other files) with its complexity budget, the reasons, any guidance result and the final editor's review as one comment on the PR, followed by each other review step's output in a collapsed section (the last ones are left out if the comment would pass GitHub's size limit), with your `gh` login; later reviews edit that comment in place. The guided run's own report stays local: the comment shows only its PASSED or FAILED. The comment includes the `--guidance` text, so don't put secrets in it. `check` and `merge` post nothing. If posting fails, the verdict stands: `comment` is `null` and stderr says why.
 - **Not the hosted bot.** It runs locally on demand, not as a polling service.
 - **No built-in sandbox.** It is meant for your own code on your own machine. Reviewers are instructed to stay read-only (like the hosted bot's), but if you need isolation, run it inside a container. The final review is posted to the PR, so review only PRs whose text you trust.
 
