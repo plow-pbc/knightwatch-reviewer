@@ -11,8 +11,8 @@ use std::sync::atomic::AtomicBool;
 const HELP: &str = "\
 knightwatch reviews a GitHub pull request on this machine with the hosted
 knightwatch reviewer's prompts, and answers APPROVED or NOT APPROVED for the
-PR's latest pushed commit. Each review posts its result as one PR comment
-with your gh login, edited in place by later reviews.
+PR's latest pushed commit. Each review posts its result as a new PR
+comment with your gh login: one comment per review.
 
 Commands (URL is https://github.com/OWNER/REPO/pull/N):
   knightwatch review URL [--guidance \"TEXT\"] [--force] [--no-post]
@@ -20,7 +20,8 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       post the verdict, the final editor's review and each review step's
       output to the PR; a guided run's report stays local. A commit whose
       latest review is complete and ran with the same guidance is answered
-      from it in seconds; --force reviews it again. --no-post writes
+      from it in seconds (CI is read again), and posted only if that
+      verdict isn't on the PR yet; --force reviews it again. --no-post writes
       nothing to GitHub: comment is null, comment.md is still saved.
       Use --guidance to run code during review. Its text appears in the
       PR comment:
@@ -46,7 +47,8 @@ Output: one JSON object on stdout.
   review  pr, head_sha, verdict, reasons, pending (leftovers on an
           approval), report (the HTML report's path), findings (the final
           editor's review, accepted/aggregator.md, or null), comment (the
-          PR comment's URL; null, with a stderr line, if posting failed)
+          URL of the comment posted; null if the verdict was already
+          posted, or, with a stderr line, if posting failed)
   check   pr, head_sha, verdict, reasons, findings, reviews (newest
           first: sha, verdict, at, report)
   merge   check's fields, plus merged
@@ -75,6 +77,7 @@ Results: ~/.knightwatch/repos/OWNER/REPO/pr-N/SHA/REVIEW-ID/
   accept.log              each output check: ok, retry (and why), gave up
   models.json             each step's model and effort, as its cook ran
   verdict.json            the saved verdict
+  posted.json             the verdict last posted to the PR, and its comment
   Don't edit anything there: later reviews build on it.
 
 Needs: gh signed in; kitchen release 23 or newer; Codex signed in (it runs
@@ -183,8 +186,15 @@ fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<
     };
     let (mut result, body) = review::finalize(&pr, &folder, &at, &ci)?;
     let _watch = Watch::new(&stop, None);
+    // Posted unless this verdict of the review is already on the PR.
+    let post = post && storage::posted_verdict(&folder).as_deref() != result["verdict"].as_str();
     result["comment"] = match post.then(|| github::post_review(&pr::gh, &pr.url, &body)) {
-        Some(Ok(url)) => url.into(),
+        Some(Ok(url)) => {
+            if let Err(e) = storage::record_post(&folder, &result["verdict"], &url) {
+                print_error(&e);
+            }
+            url.into()
+        }
         Some(Err(e)) => {
             print_error(&format!("could not post to the PR: {e}"));
             serde_json::Value::Null

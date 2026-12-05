@@ -139,7 +139,7 @@ const COMMENTS_UNAVAILABLE: &str = "(PR comments unavailable — gh fetch failed
 const AUTO_POST: &str = "<!-- knightwatch-reviewer:auto-post -->";
 const AUTO_TRIGGER: &str = "<!-- knightwatch-reviewer:auto-trigger -->";
 
-/// The first line of the knightwatch CLI's own comment on a PR.
+/// The first line of each knightwatch CLI comment on a PR.
 pub const CLI_MARKER: &str = "<!-- knightwatch-cli:review -->";
 
 /// Whether `body`'s first non-blank line starts with `marker`.
@@ -158,8 +158,6 @@ fn is_review(body: &str) -> bool {
 
 #[derive(Deserialize)]
 struct Comment {
-    #[serde(default)]
-    id: u64,
     user: User,
     #[serde(default)]
     body: String,
@@ -225,21 +223,14 @@ fn comments(gh: Gh, pr: &PrUrl) -> Result<Vec<Vec<Comment>>, String> {
         .map_err(|e| format!("gh's answer wasn't what knightwatch expected: {e}"))
 }
 
-/// Sets the gh user's comment on `pr` that starts with `CLI_MARKER` to
-/// `body`, creating it if there is none; returns the comment's URL.
+/// Posts `body` as a new comment on `pr`; returns the comment's URL.
 pub fn post_review(gh: Gh, pr: &PrUrl, body: &str) -> Result<String, String> {
-    let login = gh(&["api", "user", "--jq", ".login"])?;
-    let ours = comments(gh, pr)?
-        .into_iter()
-        .flatten()
-        .find(|c| c.user.login == login.trim() && starts_with(&c.body, CLI_MARKER));
-    let issues = format!("repos/{}/{}/issues", pr.owner, pr.repo);
-    let (method, path) = match ours {
-        Some(c) => ("PATCH", format!("{issues}/comments/{}", c.id)),
-        None => ("POST", format!("{issues}/{}/comments", pr.number)),
-    };
+    let path = format!(
+        "repos/{}/{}/issues/{}/comments",
+        pr.owner, pr.repo, pr.number
+    );
     let body = format!("body={body}");
-    let url = gh(&["api", "-X", method, &path, "-f", &body, "--jq", ".html_url"])?;
+    let url = gh(&["api", "-X", "POST", &path, "-f", &body, "--jq", ".html_url"])?;
     Ok(url.trim().into())
 }
 

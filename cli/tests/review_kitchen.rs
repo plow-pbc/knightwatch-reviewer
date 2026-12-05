@@ -196,10 +196,10 @@ case "$1 $2" in
                # own failing status, which is not CI.
                else echo '[{{"name":"build","state":"SUCCESS","bucket":"pass"}},{{"name":"knightwatch","state":"FAILURE","bucket":"fail"}}]'; fi ;;
   "api --paginate") cat "{k}/comments" 2>/dev/null || echo '[[]]' ;;
-  "api user") echo me ;;
   "api -X")
     if [ -f "{k}/post-fails" ]; then echo 'HTTP 403: Resource not accessible' >&2; exit 1; fi
     printf '%s\n' "$*" > "{k}/posted"
+    echo "$3 $4" >> "{k}/posts"
     echo https://github.com/acme/widgets/pull/7#issuecomment-5 ;;
   *) exit 1 ;;
 esac
@@ -387,15 +387,19 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     );
     assert!(html.contains("<tr><td>copy</td><td>unknown</td><td>unknown</td></tr>"));
     assert!(html.contains("<tr><td>critic-shape</td><td>—</td><td>—</td></tr>"));
-    // The same head again is answered from the saved review: no kitchen.
+    // The same head again is answered from the saved review: no kitchen,
+    // and no second comment for the same verdict.
     let opens = |fx: &Fx| fx.calls().iter().filter(|c| *c == "open --detach").count();
+    let posts = |fx: &Fx| fs::read_to_string(fx.kh.join("posts")).unwrap_or_default();
     fs::remove_file(fx.kh.join("posted")).unwrap();
-    assert_eq!(fx.answer(&["review", &url], "Adds b."), first);
+    let reused = fx.answer(&["review", &url], "Adds b.");
+    assert_eq!(reused["comment"], Value::Null);
+    assert_eq!(reused["report"], first["report"]);
     assert_eq!(opens(&fx), 1);
-    assert_eq!(fs::read_to_string(fx.kh.join("posted")).unwrap(), posted);
-    // CI is read again: a failure since turns the saved verdict, and back.
-    // The comment posted is the new one even when comment.md can't be
-    // replaced.
+    assert!(!fx.kh.join("posted").exists());
+    // CI is read again: a failure since turns the saved verdict, and back,
+    // each posted as a new comment. The comment posted is the new one even
+    // when comment.md can't be replaced.
     let comment_md = Path::new(first["report"].as_str().unwrap()).with_file_name("comment.md");
     fs::remove_file(&comment_md).unwrap();
     fs::create_dir(&comment_md).unwrap();
@@ -431,13 +435,39 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
             .unwrap()
             .contains("## knightwatch: APPROVED")
     );
-    // Later reviews edit that comment: the gh user's, with the marker.
-    fs::write(
-        fx.kh.join("comments"),
-        r#"[[{"id":4,"user":{"login":"other","type":"User"},"body":"<!-- knightwatch-cli:review -->","created_at":"x"},
-            {"id":5,"user":{"login":"me","type":"User"},"body":"<!-- knightwatch-cli:review -->\nold","created_at":"y"}]]"#,
-    )
-    .unwrap();
+    assert_eq!(
+        posts(&fx),
+        "POST repos/acme/widgets/issues/7/comments\n".repeat(3)
+    );
+    // A verdict that never reached the PR is posted by the next run: the
+    // --no-post review's, then a failed post's. Once posted, it isn't again.
+    let count = |fx: &Fx| posts(fx).lines().count();
+    let unposted = fx.answer(&["review", &url], "Adds b.");
+    assert_eq!(
+        (unposted["report"].clone(), count(&fx)),
+        (forced["report"].clone(), 4)
+    );
+    assert_eq!(
+        fx.answer(&["review", &url], "Adds b.")["comment"],
+        Value::Null
+    );
+    fs::write(fx.kh.join("ci-red"), "").unwrap();
+    fs::write(fx.kh.join("post-fails"), "").unwrap();
+    fx.command().args(["review", &url]).output().unwrap();
+    fs::remove_file(fx.kh.join("post-fails")).unwrap();
+    fx.command().args(["review", &url]).output().unwrap();
+    assert_eq!(count(&fx), 5);
+    assert!(
+        fs::read_to_string(fx.kh.join("posted"))
+            .unwrap()
+            .contains("## knightwatch: NOT APPROVED")
+    );
+    fs::remove_file(fx.kh.join("ci-red")).unwrap();
+    assert_eq!(
+        fx.answer(&["review", &url], "Adds b.")["verdict"],
+        "APPROVED"
+    );
+    assert_eq!(count(&fx), 6);
     let folder = Path::new(first["report"].as_str().unwrap())
         .parent()
         .unwrap();
@@ -504,14 +534,20 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let html = fs::read_to_string(folder.join("report.html")).unwrap();
     assert!(html.contains("Guidance: PASSED") && html.contains(guidance));
     let posted = fs::read_to_string(fx.kh.join("posted")).unwrap();
-    assert!(posted.starts_with(
-        "api -X PATCH repos/acme/widgets/issues/comments/5 -f body=<!-- knightwatch-cli:review -->"
-    ));
+    // A review of a new head is a new comment too.
+    assert!(posted.starts_with(&format!(
+        "api -X POST repos/acme/widgets/issues/7/comments -f body=<!-- knightwatch-cli:review -->\n## knightwatch: APPROVED\n\nReviewed commit {}.",
+        fx.head
+    )));
+    // Two reviews of the first head since, then this one.
+    assert_eq!(
+        posts(&fx),
+        "POST repos/acme/widgets/issues/7/comments\n".repeat(9)
+    );
     assert!(posted.contains(&format!("**Guidance: PASSED**\n\n> {guidance}")));
     // The guided run's own report stays local, with the other steps' shown.
     assert!(!posted.contains("<summary>guidance</summary>") && !posted.contains("Tests passed."));
     assert!(posted.contains("<summary>intent</summary>"));
-    assert_eq!(second["comment"], first["comment"]);
     let log = fs::read_to_string(folder.join("accept.log")).unwrap();
     assert!(log.contains("guidance a1 retry: "));
     assert!(log.contains("guidance a2 ok"));
