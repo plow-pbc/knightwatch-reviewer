@@ -1,5 +1,5 @@
-//! `accept`'s critic check and each step's reasoning effort against the
-//! fleet's own `lib/pipeline.py`, run with python3 on the same inputs.
+//! `accept`'s critic check, each step's reasoning effort and the playbook's
+//! models against the fleet's own `lib/pipeline.py`, run with python3.
 
 use knightwatch::formats::check_critic;
 use knightwatch::plan::effort;
@@ -80,4 +80,16 @@ fn effort_agrees_with_the_fleet() {
     assert_eq!(effort("critic-security", 120), "medium");
     assert_eq!(effort("dead-code-search", 5000), "medium");
     assert_eq!(effort("aggregator", 120), "xhigh");
+}
+
+#[test]
+fn the_playbook_names_the_models_the_fleet_pins() {
+    let models = python("print(pipeline.CRITIC_MODEL, pipeline.DEFAULT_MODEL)", &[]);
+    let (critic, other) = models.trim().split_once(' ').unwrap();
+    assert!(
+        knightwatch::plan::playbook().contains(&format!(
+            "`MODEL` is `{critic}` for critics and `{other}` for every other step."
+        )),
+        "the playbook doesn't name {critic} and {other}"
+    );
 }

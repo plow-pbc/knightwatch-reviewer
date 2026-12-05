@@ -594,7 +594,7 @@ fn a_finished_review_keeps_its_planned_folder() {
     assert_eq!(efforts["aggregator"], "xhigh");
     assert_eq!(
         fs::read_to_string(folder.join("playbook.md")).unwrap(),
-        knightwatch::plan::PLAYBOOK
+        knightwatch::plan::playbook()
     );
     // Cooks are told to write into out/, so it is there before any is hired.
     assert!(folder.join("out").is_dir());
