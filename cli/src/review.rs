@@ -106,6 +106,7 @@ pub fn run(
         guidance: options.guidance.map(str::to_owned),
         pr_body: pr.body.clone(),
         net_lines: plan::net_lines(&wt.dir, &format!("{}...{}", wt.base_sha, wt.head_sha))?,
+        changed_lines: staged.changed_lines,
     };
     plan.write(&Facts {
         pr_id: url.id(),
@@ -196,7 +197,7 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
         )),
         None => missing.push("aggregator".to_string()),
     }
-    if plan.frozen_intent.is_none() && accepted("intent")?.is_none() {
+    if accepted("intent")?.is_none() {
         missing.push("intent".into());
     }
     for step in &plan.specialists {

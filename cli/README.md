@@ -30,10 +30,10 @@ GitHub PR ──▶ git worktree ──▶ private review kitchen ──▶ verd
 
 1. Looks up the PR with `gh` and creates a git worktree of your local clone at the PR's head commit.
 2. Gathers the review material: diff, author's intent, earlier reviews, PR comments, CI status, and file history.
-3. Opens a private `kitchen` just for that review. Its lead agent follows a short written playbook to run:
+3. Opens a private `kitchen` just for that review. Its lead agent (Claude Code) follows a short written playbook to run these steps, each on Codex as in the hosted reviewer:
    - an intent reader and a dead-code search,
    - eight specialist reviewers,
-   - a critic for each specialist's questions (on the other AI backend, Claude vs. Codex, when signed in),
+   - a critic for each specialist's questions,
    - a progress check on re-reviews, and
    - a final editor who writes the review.
 4. Validates each reviewer's output against knightwatch's own format rules.
@@ -109,7 +109,7 @@ All of these must hold on the PR's **latest commit**:
 
 - `gh` signed in
 - `kitchen` (release 15 or newer)
-- Claude Code signed in (plus Codex optionally, so critics run on the other AI backend)
+- Claude Code signed in (it runs each review's coordinator) and Codex signed in (it runs every review step, as in the hosted reviewer)
 - Claude Code trusting `~/.knightwatch`, once: `mkdir -p ~/.knightwatch && cd ~/.knightwatch && claude`, then answer yes (each review's kitchen starts there)
 - A local clone at `~/plow-pbc/<repo>` (otherwise `knightwatch` makes its own clone under `~/.knightwatch/work/`, which Claude asks you to trust once)
 
