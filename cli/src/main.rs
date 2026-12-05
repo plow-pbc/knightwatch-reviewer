@@ -11,8 +11,8 @@ use std::sync::atomic::AtomicBool;
 const HELP: &str = "\
 knightwatch reviews a GitHub pull request on this machine with the hosted
 knightwatch reviewer's prompts, and answers APPROVED or NOT APPROVED for the
-PR's latest pushed commit. Each review posts its result as one PR comment
-with your gh login, edited in place by later reviews.
+PR's latest pushed commit. Each review posts its result as a new PR
+comment with your gh login: one comment per review.
 
 Commands (URL is https://github.com/OWNER/REPO/pull/N):
   knightwatch review URL [--guidance \"TEXT\"] [--force] [--no-post]
@@ -20,7 +20,8 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       post the verdict, the final editor's review and each review step's
       output to the PR; a guided run's report stays local. A commit whose
       latest review is complete and ran with the same guidance is answered
-      from it in seconds; --force reviews it again. --no-post writes
+      from it in seconds, posting only if its verdict changed (CI is read
+      again); --force reviews it again. --no-post writes
       nothing to GitHub: comment is null, comment.md is still saved.
       Use --guidance to run code during review. Its text appears in the
       PR comment:
@@ -46,7 +47,8 @@ Output: one JSON object on stdout.
   review  pr, head_sha, verdict, reasons, pending (leftovers on an
           approval), report (the HTML report's path), findings (the final
           editor's review, accepted/aggregator.md, or null), comment (the
-          PR comment's URL; null, with a stderr line, if posting failed)
+          URL of the comment posted; null if a reused review's verdict is
+          unchanged, or, with a stderr line, if posting failed)
   check   pr, head_sha, verdict, reasons, findings, reviews (newest
           first: sha, verdict, at, report)
   merge   check's fields, plus merged
@@ -159,11 +161,17 @@ fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<
             .reusable(&pr.head_sha, guidance)
             .map(|(at, folder)| (at, folder.to_path_buf())),
     };
-    let (folder, at, ci) = match saved {
+    let (folder, at, ci, before) = match saved {
         // From its accepted outputs, with CI as it is now.
         Some((at, folder)) => {
             let _watch = Watch::new(&stop, None);
-            (folder, at, github::read_ci(&pr::gh, &pr.url, &pr.head_sha)?)
+            let ci = github::read_ci(&pr::gh, &pr.url, &pr.head_sha)?;
+            let path = folder.join("verdict.json");
+            let saved: serde_json::Value = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .ok_or_else(|| format!("couldn't read {}", path.display()))?;
+            (folder, at, ci, Some(saved["verdict"].clone()))
         }
         None => {
             let f = review::run(
@@ -178,11 +186,13 @@ fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<
                 },
                 &stop,
             )?;
-            (f.folder, f.at, f.final_ci)
+            (f.folder, f.at, f.final_ci, None)
         }
     };
     let (mut result, body) = review::finalize(&pr, &folder, &at, &ci)?;
     let _watch = Watch::new(&stop, None);
+    // A reused review is posted again only when CI has turned its verdict.
+    let post = post && before.is_none_or(|v| v != result["verdict"]);
     result["comment"] = match post.then(|| github::post_review(&pr::gh, &pr.url, &body)) {
         Some(Ok(url)) => url.into(),
         Some(Err(e)) => {
