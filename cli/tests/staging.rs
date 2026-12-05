@@ -814,11 +814,19 @@ fn a_banner_the_hosted_reviewer_fired_counts_as_fired() {
         // Too deep in the review, and not from the hosted reviewer.
         {"user": {"login": "srosro", "type": "User"}, "created_at": "b",
          "body": hosted(&format!("{}{loc}\n", "x\n".repeat(8)))},
-        {"user": {"login": "octo", "type": "User"}, "created_at": "c", "body": format!("{loc}\nWhy?")}
+        {"user": {"login": "octo", "type": "User"}, "created_at": "c", "body": format!("{loc}\nWhy?")},
+        // A stranger's copy of a hosted post that fired the banner.
+        {"user": {"login": "stranger", "type": "User"}, "created_at": "d",
+         "body": hosted(&format!("_Intent: add b._\n{loc}"))}
     ]])
     .to_string();
+    // srosro may push; anyone else is no collaborator.
     let gh = |args: &[&str]| match args[..2] {
         ["api", "--paginate"] => Ok(comments.clone()),
+        ["api", p] if p.ends_with("/srosro/permission") => Ok("write\n".into()),
+        ["api", p] if p.ends_with("/permission") => {
+            Err("gh failed: gh: Not Found (HTTP 404)".into())
+        }
         _ => no_ci_no_comments(args),
     };
     let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), &gh).unwrap();
