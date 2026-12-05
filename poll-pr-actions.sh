@@ -118,7 +118,7 @@ approve_check() {
         if ! [[ "$HEAD_SEEN" < "$(echo "$COMMENT" | jq -r '.created_at // ""')" ]]; then
             log "$APPROVE_KEY: head ${HEAD:0:7} first seen after the /${BOT_CMD_PREFIX}-approve — not approving it"
             gh pr comment "$PR_NUM" --repo "$REPO" --body "$BOT_AUTO_POST_MARKER
-@${USER}: new commits landed after your /${BOT_CMD_PREFIX}-approve, so it was not applied to \`${HEAD:0:7}\`. Re-post /${BOT_CMD_PREFIX}-approve to approve the current head." >/dev/null \
+@${USER}: approval skipped because I couldn't confirm \`${HEAD:0:7}\` was current before your request. Re-post /${BOT_CMD_PREFIX}-approve to approve the current head." >/dev/null \
                 || log "$APPROVE_KEY: re-post note failed to post"
             seen_set "$APPROVES_SEEN_FILE" "$APPROVE_KEY"; continue
         fi
