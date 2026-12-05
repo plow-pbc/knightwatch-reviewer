@@ -2,7 +2,7 @@ use knightwatch::child::Watch;
 use knightwatch::kitchen::Kitchen;
 use knightwatch::pr::{self, PrUrl};
 use knightwatch::prompts::{self, Facts};
-use knightwatch::{merge, print_error, print_result, review, storage};
+use knightwatch::{github, merge, print_error, print_result, review, storage};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,16 +11,19 @@ use std::sync::atomic::AtomicBool;
 const HELP: &str = "\
 knightwatch reviews a GitHub pull request on this machine with the hosted
 knightwatch reviewer's prompts, and answers APPROVED or NOT APPROVED for the
-PR's latest pushed commit. It never posts to GitHub; merge is its only action.
+PR's latest pushed commit. Each review posts its result as one PR comment
+with your gh login, edited in place by later reviews.
 
 Commands (URL is https://github.com/OWNER/REPO/pull/N):
   knightwatch review URL [--guidance \"TEXT\"]
-      Review the latest pushed commit (unpushed work is not seen).
+      Review the latest pushed commit (unpushed work is not seen), then
+      post the verdict and the final editor's review to the PR.
       --guidance is free text and the only way the review runs code:
         knightwatch review https://github.com/acme/app/pull/7 \\
           --guidance \"run just test\"
   knightwatch check URL
       Answer from saved reviews in about a second; starts nothing.
+      Neither check nor merge posts anything.
   knightwatch merge URL [-- gh pr merge options]
       Merge with your gh login, pinned to the latest commit, only if it is
       APPROVED: knightwatch merge URL -- --squash (--auto is refused).
@@ -36,7 +39,8 @@ Running it as an agent:
 
 Output: one JSON object on stdout.
   review  pr, head_sha, verdict, reasons, pending (leftovers on an
-          approval), report (the HTML report's path)
+          approval), report (the HTML report's path), comment (the PR
+          comment's URL; null, with a stderr line, if posting failed)
   check   pr, head_sha, verdict, reasons, reviews (newest first: sha,
           verdict, at, report)
   merge   check's fields, plus merged
@@ -131,12 +135,18 @@ fn review(url: &str, guidance: Option<&str>) -> Result<i32, String> {
         },
         &stop,
     )?;
-    Ok(print_result(&review::finalize(
-        &pr,
-        &finished.folder,
-        &finished.at,
-        &finished.final_ci,
-    )?))
+    let mut result = review::finalize(&pr, &finished.folder, &finished.at, &finished.final_ci)?;
+    let _watch = Watch::new(&stop, None);
+    let body =
+        std::fs::read_to_string(finished.folder.join("comment.md")).map_err(|e| e.to_string());
+    result["comment"] = match body.and_then(|body| github::post_review(&pr::gh, &pr.url, &body)) {
+        Ok(url) => url.into(),
+        Err(e) => {
+            print_error(&format!("could not post to the PR: {e}"));
+            serde_json::Value::Null
+        }
+    };
+    Ok(print_result(&result))
 }
 
 fn merge(url: &str, options: &[&str]) -> Result<i32, String> {

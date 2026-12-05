@@ -1,4 +1,5 @@
-//! Render a finished review as a standalone HTML page.
+//! Render a finished review as a standalone HTML page, and as the PR
+//! comment that carries it.
 
 use crate::guidance::Outcome;
 use crate::pr::Pr;
@@ -80,6 +81,35 @@ pub(crate) fn render(
     }
     html.push_str("</main></body></html>\n");
     html
+}
+
+/// The PR comment: `render`'s inputs as Markdown, led by the CLI's marker.
+pub(crate) fn markdown(
+    pr: &Pr,
+    verdict: &str,
+    reasons: &[Reason],
+    guidance: Option<(&str, Option<Outcome>)>,
+    review: Option<&str>,
+) -> String {
+    let mut md = format!(
+        "{}\n## knightwatch: {verdict}\n\nReviewed commit {}.\n",
+        crate::github::CLI_MARKER,
+        pr.head_sha
+    );
+    for reason in reasons {
+        md += &format!("\n- {}", reason.message);
+    }
+    if let Some((text, outcome)) = guidance {
+        let status = outcome.map_or("Incomplete", Outcome::label);
+        md += &format!("\n\n**Guidance: {status}**\n");
+        for line in text.lines() {
+            md += &format!("\n> {line}");
+        }
+    }
+    if let Some(review) = review {
+        md += &format!("\n\n---\n\n{}", review.trim());
+    }
+    md + "\n\n---\n<sub>A local review by the knightwatch CLI, run with this account's gh login.</sub>\n"
 }
 
 fn list<'a>(html: &mut String, title: &str, items: impl Iterator<Item = &'a str>) {

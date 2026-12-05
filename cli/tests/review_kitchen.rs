@@ -190,7 +190,12 @@ case "$1 $2" in
                    echo '[{{"name":"test","state":"PENDING","bucket":"pending"}}]'
                  fi
                else echo '[]'; fi ;;
-  "api --paginate") echo '[[]]' ;;
+  "api --paginate") cat "{k}/comments" 2>/dev/null || echo '[[]]' ;;
+  "api user") echo me ;;
+  "api -X")
+    if [ -f "{k}/post-fails" ]; then echo 'HTTP 403: Resource not accessible' >&2; exit 1; fi
+    printf '%s\n' "$*" > "{k}/posted"
+    echo https://github.com/acme/widgets/pull/7#issuecomment-5 ;;
   *) exit 1 ;;
 esac
 "#,
@@ -299,6 +304,25 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let checked = fx.answer(&["check", &url], "Adds b.");
     assert_eq!(first["verdict"], "APPROVED");
     assert_eq!(checked["verdict"], first["verdict"]);
+    assert!(checked.get("comment").is_none());
+    // The first review creates the PR's comment.
+    let posted = fs::read_to_string(fx.kh.join("posted")).unwrap();
+    assert_eq!(
+        first["comment"],
+        "https://github.com/acme/widgets/pull/7#issuecomment-5"
+    );
+    assert!(posted.starts_with(&format!(
+        "api -X POST repos/acme/widgets/issues/7/comments -f body=<!-- knightwatch-cli:review -->\n## knightwatch: APPROVED\n\nReviewed commit {}.",
+        fx.head
+    )));
+    assert!(posted.contains("The change is ready.\n\nVERDICT: APPROVE\n\n---\n<sub>A local review by the knightwatch CLI"));
+    // Later reviews edit that comment: the gh user's, with the marker.
+    fs::write(
+        fx.kh.join("comments"),
+        r#"[[{"id":4,"user":{"login":"other","type":"User"},"body":"<!-- knightwatch-cli:review -->","created_at":"x"},
+            {"id":5,"user":{"login":"me","type":"User"},"body":"<!-- knightwatch-cli:review -->\nold","created_at":"y"}]]"#,
+    )
+    .unwrap();
     let folder = Path::new(first["report"].as_str().unwrap())
         .parent()
         .unwrap();
@@ -347,6 +371,12 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     );
     let html = fs::read_to_string(folder.join("report.html")).unwrap();
     assert!(html.contains("Guidance: PASSED") && html.contains(guidance));
+    let posted = fs::read_to_string(fx.kh.join("posted")).unwrap();
+    assert!(posted.starts_with(
+        "api -X PATCH repos/acme/widgets/issues/comments/5 -f body=<!-- knightwatch-cli:review -->"
+    ));
+    assert!(posted.contains(&format!("**Guidance: PASSED**\n\n> {guidance}")));
+    assert_eq!(second["comment"], first["comment"]);
     let log = fs::read_to_string(folder.join("accept.log")).unwrap();
     assert!(log.contains("guidance a1 retry: "));
     assert!(log.contains("guidance a2 ok"));
@@ -378,14 +408,16 @@ fn review_refuses_approval_when_pending_ci_fails_before_the_kitchen_finishes() {
     fx.install_approving_sous();
     let url = fx.pr().url.url();
     fs::write(fx.kh.join("ci-transition"), "").unwrap();
+    // Failing to post changes neither the verdict nor the exit code.
+    fs::write(fx.kh.join("post-fails"), "").unwrap();
     let out = fx.command().args(["review", &url]).output().unwrap();
-    assert!(
-        out.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "knightwatch: could not post to the PR: gh failed: HTTP 403: Resource not accessible\n"
     );
     let verdict: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(1), "{verdict}");
+    assert_eq!(verdict["comment"], Value::Null);
     assert_eq!(verdict["verdict"], "NOT APPROVED");
     assert_eq!(verdict["reasons"][0]["code"], "ci_failed");
     println!(
