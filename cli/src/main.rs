@@ -72,7 +72,7 @@ Results: ~/.knightwatch/repos/OWNER/REPO/pr-N/SHA/REVIEW-ID/
   verdict.json            the saved verdict
   Don't edit anything there: later reviews build on it.
 
-Needs: gh signed in; kitchen release 15 or newer; Codex signed in (it runs
+Needs: gh signed in; kitchen release 23 or newer; Codex signed in (it runs
 every review step); Claude Code signed in (it runs the review kitchen) and
 trusting ~/.knightwatch, once: run
   mkdir -p ~/.knightwatch && cd ~/.knightwatch && claude

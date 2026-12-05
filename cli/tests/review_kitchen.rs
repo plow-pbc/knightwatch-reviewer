@@ -97,7 +97,7 @@ impl Fx {
                 r#"#!/bin/sh
 echo "$(pwd -P)|$KITCHEN_INSTANCE|$*" >> "{k}/calls"
 case "$1" in
-  --version) echo "kitchen 0.1.0 (15)" ;;
+  --version) echo "kitchen 0.1.0 (23)" ;;
   open) pwd -P > "{k}/cwd"; mkdir -p "{k}/wiki/rev" "{k}/locks"; : > "{k}/locks/rev.lock"
         if [ "$(cat "{k}/stall" 2>/dev/null)" = open ]; then exec sleep 30; fi
         if [ -f "{k}/open-fails" ]; then echo "ERR_KITCHEN sous can't take tickets" >&2; exit 1; fi
@@ -621,10 +621,10 @@ fn an_old_kitchen_stops_the_review_before_anything_is_made() {
     let fx = Fx::new();
     script(
         &fx.root.join("kitchen-bin"),
-        "#!/bin/sh\necho 'kitchen 0.1.0 (14)'\n",
+        "#!/bin/sh\necho 'kitchen 0.1.0 (22)'\n",
     );
     let err = fx.run(review::DEADLINE, &Arc::default()).unwrap_err();
-    assert!(err.contains("release 15 or newer"), "{err}");
+    assert!(err.contains("release 23 or newer"), "{err}");
     assert!(!fx.home.join(".knightwatch").exists());
 }
 
