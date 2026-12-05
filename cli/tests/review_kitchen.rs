@@ -6,7 +6,7 @@ use knightwatch::kitchen::Kitchen;
 use knightwatch::plan::Plan;
 use knightwatch::pr::{Pr, PrUrl};
 use knightwatch::review;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -97,7 +97,7 @@ impl Fx {
                 r#"#!/bin/sh
 echo "$(pwd -P)|$KITCHEN_INSTANCE|$*" >> "{k}/calls"
 case "$1" in
-  --version) echo "kitchen 0.1.0 (15)" ;;
+  --version) echo "kitchen 0.1.0 (23)" ;;
   open) pwd -P > "{k}/cwd"; mkdir -p "{k}/wiki/rev" "{k}/locks"; : > "{k}/locks/rev.lock"
         if [ "$(cat "{k}/stall" 2>/dev/null)" = open ]; then exec sleep 30; fi
         if [ -f "{k}/open-fails" ]; then echo "ERR_KITCHEN sous can't take tickets" >&2; exit 1; fi
@@ -183,7 +183,9 @@ case "$1 $2" in
                printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"{head}","baseRefName":"main"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}"
              fi ;;
   "repo view") echo '{{"visibility":"PRIVATE"}}' ;;
-  "pr checks") if [ -f "{k}/ci-transition" ]; then
+  "pr checks") if [ -f "{k}/ci-red" ]; then
+                 echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]'
+               elif [ -f "{k}/ci-transition" ]; then
                  if [ -s "{k}/cwd" ] && [ -f "$(cat "{k}/cwd")/result.json" ]; then
                    echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]'
                  else
@@ -315,7 +317,45 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
         "api -X POST repos/acme/widgets/issues/7/comments -f body=<!-- knightwatch-cli:review -->\n## knightwatch: APPROVED\n\nReviewed commit {}.",
         fx.head
     )));
-    assert!(posted.contains("The change is ready.\n\nVERDICT: APPROVE\n\n---\n<sub>A local review by the knightwatch CLI"));
+    // The final review, then each other step's output, collapsed.
+    assert!(posted.contains(
+        "The change is ready.\n\nVERDICT: APPROVE\n\n<details><summary>intent</summary>\n\nInferred intent: Add b."
+    ));
+    assert!(posted.contains("<details><summary>shape</summary>\n\nNo probes.\n\n</details>"));
+    assert!(posted.ends_with(
+        "</details>\n\n---\n<sub>A local review by the knightwatch CLI, run with this account's gh login.</sub>\n --jq .html_url\n"
+    ));
+    assert!(
+        first["findings"]
+            .as_str()
+            .unwrap()
+            .ends_with("accepted/aggregator.md")
+    );
+    assert_eq!(checked["findings"], first["findings"]);
+    // The same head again is answered from the saved review: no kitchen.
+    let opens = |fx: &Fx| fx.calls().iter().filter(|c| *c == "open --detach").count();
+    fs::remove_file(fx.kh.join("posted")).unwrap();
+    assert_eq!(fx.answer(&["review", &url], "Adds b."), first);
+    assert_eq!(opens(&fx), 1);
+    assert_eq!(fs::read_to_string(fx.kh.join("posted")).unwrap(), posted);
+    // CI is read again: a failure since turns the saved verdict, and back.
+    fs::write(fx.kh.join("ci-red"), "").unwrap();
+    let out = fx.command().args(["review", &url]).output().unwrap();
+    let red: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        (
+            out.status.code(),
+            &red["verdict"],
+            &red["reasons"][0]["code"]
+        ),
+        (Some(1), &json!("NOT APPROVED"), &json!("ci_failed"))
+    );
+    fs::remove_file(fx.kh.join("ci-red")).unwrap();
+    assert_eq!(fx.answer(&["review", &url], "Adds b."), first);
+    assert_eq!(opens(&fx), 1);
+    let forced = fx.answer(&["review", &url, "--force"], "Adds b.");
+    assert_eq!((opens(&fx), &forced["verdict"]), (2, &first["verdict"]));
+    assert_ne!(forced["report"], first["report"]);
     // Later reviews edit that comment: the gh user's, with the marker.
     fs::write(
         fx.kh.join("comments"),
@@ -334,6 +374,23 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
             .all(|step| step != "guidance")
     );
     assert!(!folder.join("prompts/guidance.md").exists());
+    // Only the newest review of a head is reused: a guided one since means
+    // a new review, so review and check answer from the same record.
+    // History orders reviews by the second each started in.
+    let next_second = || std::thread::sleep(Duration::from_millis(1100));
+    next_second();
+    fx.answer(&["review", &url, "--guidance", "run the tests"], "Adds b.");
+    next_second();
+    fs::write(fx.kh.join("ci-red"), "").unwrap();
+    let out = fx.command().args(["review", &url]).output().unwrap();
+    let red: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let out = fx.command().args(["check", &url]).output().unwrap();
+    let checked: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        (&red["verdict"], &checked["verdict"], opens(&fx)),
+        (&json!("NOT APPROVED"), &json!("NOT APPROVED"), 4)
+    );
+    fs::remove_file(fx.kh.join("ci-red")).unwrap();
     let first_head = fx.head.clone();
     println!(
         "review and check exit 0 with {} for {first_head}",
@@ -376,6 +433,9 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
         "api -X PATCH repos/acme/widgets/issues/comments/5 -f body=<!-- knightwatch-cli:review -->"
     ));
     assert!(posted.contains(&format!("**Guidance: PASSED**\n\n> {guidance}")));
+    // The guided run's own report stays local, with the other steps' shown.
+    assert!(!posted.contains("<summary>guidance</summary>") && !posted.contains("Tests passed."));
+    assert!(posted.contains("<summary>intent</summary>"));
     assert_eq!(second["comment"], first["comment"]);
     let log = fs::read_to_string(folder.join("accept.log")).unwrap();
     assert!(log.contains("guidance a1 retry: "));
@@ -412,9 +472,18 @@ fn review_refuses_approval_when_pending_ci_fails_before_the_kitchen_finishes() {
     // Failing to post changes neither the verdict nor the exit code.
     fs::write(fx.kh.join("post-fails"), "").unwrap();
     let out = fx.command().args(["review", &url]).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    // Progress while the kitchen ran, then the failed post.
+    assert!(
+        lines[0].starts_with("knightwatch: ")
+            && lines[0].contains(" steps done (")
+            && lines[0].ends_with("s)"),
+        "{stderr}"
+    );
     assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
-        "knightwatch: could not post to the PR: gh failed: HTTP 403: Resource not accessible\n"
+        lines.last().unwrap(),
+        &"knightwatch: could not post to the PR: gh failed: HTTP 403: Resource not accessible"
     );
     let verdict: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(1), "{verdict}");
@@ -555,10 +624,10 @@ fn an_old_kitchen_stops_the_review_before_anything_is_made() {
     let fx = Fx::new();
     script(
         &fx.root.join("kitchen-bin"),
-        "#!/bin/sh\necho 'kitchen 0.1.0 (14)'\n",
+        "#!/bin/sh\necho 'kitchen 0.1.0 (22)'\n",
     );
     let err = fx.run(review::DEADLINE, &Arc::default()).unwrap_err();
-    assert!(err.contains("release 15 or newer"), "{err}");
+    assert!(err.contains("release 23 or newer"), "{err}");
     assert!(!fx.home.join(".knightwatch").exists());
 }
 

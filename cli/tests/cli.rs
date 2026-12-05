@@ -414,6 +414,7 @@ fn check_reports_saved_verdicts_for_the_exact_head_and_lists_history() {
         same_head,
         json!({
             "pr": URL, "head_sha": HEAD, "verdict": review["verdict"], "reasons": [],
+            "findings": review["findings"],
             "reviews": [{"sha": HEAD, "verdict": "APPROVED", "at": AT, "report": review["report"]}],
         })
     );
@@ -435,6 +436,9 @@ fn check_reports_saved_verdicts_for_the_exact_head_and_lists_history() {
     let (code, checked) = check(HEAD);
     assert_eq!(code, review_code);
     assert_eq!(checked["reasons"], later_review["reasons"]);
+    assert_eq!(checked["findings"], later_review["findings"]);
+    assert!(Path::new(checked["findings"].as_str().unwrap()).ends_with("accepted/aggregator.md"));
+    assert_eq!(next_head["findings"], Value::Null);
     assert_eq!(checked["reviews"][0]["report"], later_review["report"]);
     assert_eq!(checked["reviews"][1]["report"], review["report"]);
 }
@@ -559,7 +563,7 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
             "",
             None,
             &Ci::Unreadable("gh pr checks <failed>".into()),
-            "review_incomplete",
+            "ci_unreadable",
             "CI could not be read: gh pr checks <failed>",
         ),
         ("guidance", None, &clear, "review_incomplete", "guidance"),
@@ -635,6 +639,7 @@ fn help_and_version_are_plain_text() {
         "needs_changes",
         "ci_failed",
         "guidance_failed",
+        "ci_unreadable",
         "review_incomplete",
         "no_review",
     ] {
