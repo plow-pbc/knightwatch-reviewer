@@ -10,6 +10,7 @@ pub mod github;
 pub mod guidance;
 pub mod kitchen;
 pub mod merge;
+pub mod models;
 pub mod plan;
 pub mod pr;
 pub mod prompts;

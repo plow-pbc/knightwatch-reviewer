@@ -2,6 +2,7 @@
 //! comment that carries it.
 
 use crate::guidance::Outcome;
+use crate::models::StepModel;
 use crate::pr::Pr;
 use crate::review::Reason;
 use std::fmt::Write;
@@ -29,6 +30,7 @@ const PAGE_START: &str = r#"<!doctype html>
 <body><main>
 "#;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render(
     pr: &Pr,
     verdict: &str,
@@ -37,6 +39,7 @@ pub(crate) fn render(
     about: &[String],
     guidance: Option<(&str, Option<Outcome>)>,
     review: Option<&str>,
+    models: &[(String, Option<StepModel>)],
 ) -> String {
     let mut html = String::from(PAGE_START);
     let class = if reasons.is_empty() {
@@ -84,6 +87,25 @@ pub(crate) fn render(
         html.push_str(&comrak::markdown_to_html(review, &options));
         html.push_str("</section>\n");
     }
+    // A step that never ran shows a dash; one whose model wasn't found, unknown.
+    html.push_str(
+        "<section><h2>Steps</h2><table>\n<tr><th>Step</th><th>Model</th><th>Effort</th></tr>\n",
+    );
+    for (step, record) in models {
+        let cell = |value: Option<&Option<String>>| match value {
+            None => "—".to_string(),
+            Some(v) => escaped(v.as_deref().unwrap_or("unknown")),
+        };
+        writeln!(
+            html,
+            "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
+            escaped(step),
+            cell(record.as_ref().map(|r| &r.model)),
+            cell(record.as_ref().map(|r| &r.effort)),
+        )
+        .unwrap();
+    }
+    html.push_str("</table></section>\n");
     html.push_str("</main></body></html>\n");
     html
 }

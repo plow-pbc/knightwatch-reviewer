@@ -109,6 +109,7 @@ case "$1" in
           if [ -f "{k}/finish" ]; then echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"; fi
           echo '{{}}' ;;
   close) echo '{{"closed":true}}' ;;
+  status) cat "{k}/status" 2>/dev/null || echo '{{"agents":[]}}' ;;
   *) echo "unexpected kitchen $*" >&2; exit 1 ;;
 esac
 "#
@@ -256,6 +257,26 @@ if [ -f "$folder/prompts/guidance.md" ]; then
   printf 'Tests passed.\nRESULT: PASSED\n' > "$folder/out/guidance-a2.md"
   "$kw" accept "$folder" guidance
 fi
+# Codex sessions as the cooks left them: by the worktree they ran in and
+# the output file their ticket named.
+worktree=$(sed -n 's/^  "worktree": "\([^"]*\)".*/\1/p' "$folder/plan.json")
+sessions="$HOME/.codex/sessions/2026/12/04"
+mkdir -p "$sessions"
+session() {{
+  {{ printf '{{"type":"session_meta","payload":{{"cwd":"%s"}}}}\n' "$1"
+    printf '{{"type":"turn_context","payload":{{"model":"gpt-6.2-sol","effort":"low"}}}}\n'
+    printf '{{"type":"response_item","payload":{{"role":"user","content":[{{"text":"write %s"}}]}}}}\n' "$folder/out/$2.md"
+    printf '{{"type":"turn_context","payload":{{"model":"%s","effort":"%s"}}}}\n' "$3" "$4"
+  }} > "$sessions/rollout-$2-$(basename "$1").jsonl"
+}}
+session "$worktree" intent-a1 gpt-6.1-sol medium
+session "$worktree" aggregator-a1 gpt-6.1-sol xhigh
+# Another review's cook, and a session older than this review.
+session /elsewhere shape-a1 gpt-6-luna high
+session "$worktree" copy-a1 gpt-6-luna high
+touch -t 202001010000 "$sessions/rollout-copy-a1-$(basename "$worktree").jsonl"
+# Kitchen knows what shape's cook was hired with.
+echo '{{"agents":[{{"name":"shape-a2","model":null,"effort":null}},{{"name":"shape-a1","model":"gpt-6.1-sol","effort":"medium"}}]}}' > "{k}/status"
 if [ -f "$folder/prompts/intent.md" ]; then
   printf 'Inferred intent: Add b.\nMinimal fix estimate: 3 net LOC\nSmaller fix sketch: Add the file.\n' > "$folder/out/intent-a1.md"
   "$kw" accept "$folder" intent
@@ -270,7 +291,8 @@ printf 'The change is ready.\n\nVERDICT: APPROVE\n' > "$folder/out/aggregator-a1
 "$kw" accept "$folder" aggregator
 echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"
 "#,
-                env!("CARGO_BIN_EXE_knightwatch")
+                env!("CARGO_BIN_EXE_knightwatch"),
+                k = self.kh.display(),
             ),
         );
     }
@@ -342,6 +364,29 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert_eq!(first["size"], size);
     let html = fs::read_to_string(first["report"].as_str().unwrap()).unwrap();
     assert!(html.contains("<p>Size: 1 file · code +0 −0"), "{html}");
+    // Each step's model as its cook ran it: from its Codex session, else as
+    // kitchen hired it.
+    let folder = Path::new(first["report"].as_str().unwrap())
+        .parent()
+        .unwrap();
+    let models: Value =
+        serde_json::from_slice(&fs::read(folder.join("models.json")).unwrap()).unwrap();
+    let ran = |model: &str, effort: &str, source: &str| json!({"attempt": 1, "model": model, "effort": effort, "source": source});
+    assert_eq!(models["intent"], ran("gpt-6.1-sol", "medium", "codex"));
+    assert_eq!(models["aggregator"], ran("gpt-6.1-sol", "xhigh", "codex"));
+    assert_eq!(models["shape"], ran("gpt-6.1-sol", "medium", "kitchen"));
+    assert_eq!(
+        models["copy"],
+        json!({"attempt": 1, "model": null, "effort": null, "source": null})
+    );
+    // Steps that never ran have no entry.
+    assert!(models.get("critic-shape").is_none(), "{models}");
+    assert!(
+        html.contains("<tr><td>intent</td><td>gpt-6.1-sol</td><td>medium</td></tr>"),
+        "{html}"
+    );
+    assert!(html.contains("<tr><td>copy</td><td>unknown</td><td>unknown</td></tr>"));
+    assert!(html.contains("<tr><td>critic-shape</td><td>—</td><td>—</td></tr>"));
     // The same head again is answered from the saved review: no kitchen.
     let opens = |fx: &Fx| fx.calls().iter().filter(|c| *c == "open --detach").count();
     fs::remove_file(fx.kh.join("posted")).unwrap();

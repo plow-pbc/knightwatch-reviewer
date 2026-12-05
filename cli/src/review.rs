@@ -283,6 +283,7 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<(Value, Str
         .map(|s| format!("**Size:** {}", s.line()))
         .chain(budget.iter().map(|b| b.note.clone()))
         .collect();
+    let models = crate::models::gather(&folder, &plan)?;
     let report = folder.join("report.html");
     let html = report::render(
         pr,
@@ -292,6 +293,7 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<(Value, Str
         &about,
         guided,
         aggregator.as_deref(),
+        &models,
     );
     fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
     let mut steps = Vec::new();
