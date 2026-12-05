@@ -74,6 +74,18 @@ impl Kitchen {
         }
     }
 
+    /// The model and effort cook `name` of the kitchen in `dir` was hired
+    /// with, as `kitchen status` shows them.
+    pub fn hired_with(&self, dir: &Path, name: &str) -> Option<(Option<String>, Option<String>)> {
+        let status: Value = serde_json::from_str(&self.run(Some(dir), &["status"]).ok()?).ok()?;
+        let agent = status["agents"]
+            .as_array()?
+            .iter()
+            .find(|a| a["name"] == name)?;
+        let field = |k: &str| agent[k].as_str().map(String::from);
+        Some((field("model"), field("effort")))
+    }
+
     /// Opens a detached kitchen in `folder` and finds its ID.
     pub fn open(&self, folder: &Path) -> Result<Session<'_>, String> {
         let opened = self.run(Some(folder), &["open", "--detach"]);
