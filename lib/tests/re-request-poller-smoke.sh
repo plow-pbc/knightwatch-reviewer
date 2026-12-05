@@ -94,6 +94,8 @@ elif [ "$1" = "api" ] && [ "$2" = "graphql" ]; then
     fixture_var="MOCK_GRAPHQL_${q//[^A-Za-z0-9]/_}"
     eval "fixture=\${$fixture_var:-}"
     if [ -n "$fixture" ]; then echo "$fixture"; else echo '{"data":{"search":{"nodes":[]}}}'; fi
+elif [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+    echo "headsha1"
 elif [ "$1" = "api" ] && [[ "$2" == */pulls/*/reviews ]]; then
     echo "APPROVE $*" >> "${STUB_APPROVE_LOG:-/dev/null}"
     echo ok
