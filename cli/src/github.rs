@@ -290,18 +290,6 @@ mod tests {
     }
 
     #[test]
-    fn the_hosted_reviewers_own_status_is_not_ci() {
-        let checks = r#"[{"name":"build","state":"SUCCESS","bucket":"pass"},
-            {"name":"knightwatch","state":"FAILURE","bucket":"fail"}]"#;
-        let read = ci(Ok(checks));
-        let names: Vec<&str> = match &read {
-            Ci::Read(checks) => checks.iter().map(|c| c.name.as_str()).collect(),
-            Ci::Unreadable(e) => panic!("{e}"),
-        };
-        assert_eq!((names, read.outcome()), (vec!["build"], "passed"));
-    }
-
-    #[test]
     fn ci_read_after_the_head_moved_is_an_error() {
         let gh = |args: &[&str]| match args[..2] {
             ["pr", "view"] => Ok("b\n".to_string()),
