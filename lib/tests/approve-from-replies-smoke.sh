@@ -116,6 +116,7 @@ elif [ "$1" = "api" ] && [[ "$2" == */pulls/*/reviews ]]; then
     exit 0   # explicit: a trailing `[ … ] && …` would exit 1 whenever the var is
              # unset, turning every ordinary successful approve into a failure
 elif [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+    [ -z "${MOCK_PR_VIEW_FAIL:-}" ] || exit 1
     cat "$STUB_ACTIONS_LOG.head" 2>/dev/null || echo "headsha1"   # the PR's current head (callers pass --jq '.headRefOid')
 elif [ "$1" = "api" ] && [[ "$2" == */statuses/* ]]; then
     state=""; for a in "$@"; do case "$a" in state=*) state="${a#state=}" ;; esac; done
@@ -376,6 +377,19 @@ run_approve
 n=$(count_approves)
 [ "$n" -eq 0 ] || { echo "FAIL scenario 10: rerun retried after failure; expected 0 approves, got $n (mark-seen-on-failure regression)"; cat "$STUB_ACTIONS_LOG"; exit 1; }
 
+# Scenario 10b: the PR head can't be read → nothing to bind the approval to,
+# so no approve is sent and the request stays unseen; the next tick approves.
+echo "  scenario 10b: unreadable PR head — no approve, left unseen, approved on recovery..."
+echo '{}' > "$APPROVES_SEEN_FILE"
+printf '[{"id":1011,"created_at":"%s","user":{"login":"someuser"},"body":"/srosro-approve"}]\n' "$NOW_ISO" > "$MOCK_COMMENTS_FILE"
+MOCK_PR_VIEW_FAIL=1 run_approve
+n=$(count_approves)
+[ "$n" -eq 0 ] || { echo "FAIL scenario 10b: expected 0 approves with an unreadable head, got $n"; cat "$STUB_ACTIONS_LOG"; exit 1; }
+[ -z "$(jq -r '."test-org/probe-repo#1#1011" // empty' "$APPROVES_SEEN_FILE")" ] || { echo "FAIL scenario 10b: request marked seen though nothing was delivered (dropped)"; cat "$LOG_FILE"; exit 1; }
+run_approve
+n=$(count_approves)
+[ "$n" -eq 1 ] || { echo "FAIL scenario 10b: expected 1 approve on recovery tick, got $n"; cat "$STUB_ACTIONS_LOG"; cat "$LOG_FILE"; exit 1; }
+
 # Scenario 11: REPOS override observability.
 # Asserts that the run actually polled config.env's REPOS=(test-org/probe-repo)
 # and NOT the script's hardcoded default list. This is the explicit
@@ -490,4 +504,4 @@ MOCK_TRUSTED_USERS="someuser" run_approve
 n=$(count_approves)
 [ "$n" -eq 1 ] || { echo "FAIL scenario 14: expected 1 approve on recovery tick, got $n (dropped after transient failure)"; cat "$STUB_ACTIONS_LOG"; cat "$LOG_FILE"; exit 1; }
 
-echo "  PASS (15 scenarios + ${#APPROVE_BODY_MATRIX[@]} body rows: empty, trusted-approve, already-seen, bot-self-marker, large-body-approve-fires, untrusted-skip, [bot]-skip, invocation-vs-mention matrix (first-non-blank-line), gh-failure-marked-seen, rate-limited-approve-deferred, successful-approve-retained-across-sibling-pause, REPOS-override-observed, page-2-paginated, gh-api-failure-fail-loud, indeterminate-trust-deferred-then-retried)"
+echo "  PASS (16 scenarios + ${#APPROVE_BODY_MATRIX[@]} body rows: empty, trusted-approve, already-seen, bot-self-marker, large-body-approve-fires, untrusted-skip, [bot]-skip, invocation-vs-mention matrix (first-non-blank-line), gh-failure-marked-seen, unreadable-head-left-unseen, rate-limited-approve-deferred, successful-approve-retained-across-sibling-pause, REPOS-override-observed, page-2-paginated, gh-api-failure-fail-loud, indeterminate-trust-deferred-then-retried)"
