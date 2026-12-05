@@ -106,6 +106,7 @@ pub fn run(
         guidance: options.guidance.map(str::to_owned),
         pr_body: pr.body.clone(),
         net_lines: plan::net_lines(&wt.dir, &format!("{}...{}", wt.base_sha, wt.head_sha))?,
+        changed_lines: staged.changed_lines,
     };
     plan.write(&Facts {
         pr_id: url.id(),

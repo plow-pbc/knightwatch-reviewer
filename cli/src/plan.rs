@@ -4,6 +4,7 @@
 use crate::prompts::{self, Facts};
 use crate::{git, guidance};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -26,6 +27,24 @@ pub struct Plan {
     pub pr_body: String,
     /// Additions minus deletions of the whole PR.
     pub net_lines: i64,
+    /// Changed lines of the reviewed diff, which set the reasoning effort.
+    pub changed_lines: u64,
+}
+
+/// The fleet's `SMALL_PR_LOC`: a diff under this many changed lines is
+/// reviewed at medium effort.
+const SMALL_PR_LOC: u64 = 500;
+
+/// `step`'s reasoning effort, as `lib/pipeline.py` sets it: the final editor
+/// at xhigh, the dead-code search at medium, and every other step at medium
+/// under `SMALL_PR_LOC` changed lines, else high.
+pub fn effort(step: &str, changed_lines: u64) -> &'static str {
+    match step {
+        "aggregator" => "xhigh",
+        "dead-code-search" => "medium",
+        _ if changed_lines < SMALL_PR_LOC => "medium",
+        _ => "high",
+    }
 }
 
 impl Plan {
@@ -62,7 +81,18 @@ impl Plan {
     /// folder, and the plan's own review material into `.codex-scratch/`.
     pub fn write(&self, facts: &Facts) -> Result<(), String> {
         let dir = &self.review_folder;
-        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        // `efforts` is for the sous, which passes each step's to its hire.
+        let mut json = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        json["efforts"] = self
+            .steps()
+            .into_iter()
+            .map(|step| {
+                let effort = effort(&step, self.changed_lines);
+                (step, Value::from(effort))
+            })
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+        let json = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
         put(&dir.join("plan.json"), &json)?;
         put(&dir.join("playbook.md"), PLAYBOOK)?;
         for step in self.steps() {
@@ -117,6 +147,34 @@ pub fn put(path: &Path, text: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::effort;
+
+    #[test]
+    fn effort_is_the_fleets() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let script = "import sys; sys.path.insert(0, sys.argv[1] + '/lib'); import pipeline; \
+                      print(' '.join(pipeline._reasoning_effort(int(n)) for n in sys.argv[2:]))";
+        let sizes = [0, 120, 499, 500, 5000];
+        let out = std::process::Command::new("python3")
+            .args(["-I", "-c", script, root])
+            .args(sizes.map(|n| n.to_string()))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let ours: Vec<&str> = sizes.iter().map(|&n| effort("security", n)).collect();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim(),
+            ours.join(" ")
+        );
+        assert_eq!(effort("critic-security", 120), "medium");
+        assert_eq!(effort("dead-code-search", 5000), "medium");
+        assert_eq!(effort("aggregator", 120), "xhigh");
+    }
+
     #[test]
     fn review_ids_sort_by_time() {
         let id = super::review_id("2026-12-04T17:40:11Z");

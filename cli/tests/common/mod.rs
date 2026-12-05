@@ -46,6 +46,7 @@ pub fn finished_review_with_guidance(
         guidance: guidance.map(str::to_owned),
         pr_body: pr.body.clone(),
         net_lines: 3,
+        changed_lines: 3,
     };
     fs::create_dir_all(dir.join("accepted")).unwrap();
     fs::write(dir.join("plan.json"), serde_json::to_vec(&plan).unwrap()).unwrap();
