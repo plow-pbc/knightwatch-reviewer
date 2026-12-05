@@ -28,12 +28,17 @@ impl Kitchen {
 
     /// stdout of `kitchen <args>` run in `dir`. The caller's own kitchen
     /// variables are dropped, so a review started inside a kitchen opens,
-    /// tickets and closes a kitchen of its own, never the caller's.
+    /// tickets and closes a kitchen of its own, never the caller's; and so
+    /// are Rex's, so kitchen doesn't show the review kitchen in the Rex app.
     fn run(&self, dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
         let mut cmd = Command::new(&self.program);
         cmd.args(args).stdin(Stdio::null());
         for (key, _) in std::env::vars_os() {
-            if key.to_string_lossy().starts_with("KITCHEN_") && key != "KITCHEN_HOME" {
+            let name = key.to_string_lossy();
+            if (name.starts_with("KITCHEN_") && key != "KITCHEN_HOME")
+                || name.starts_with("REX_")
+                || name.starts_with("OSC7577_")
+            {
                 cmd.env_remove(key);
             }
         }

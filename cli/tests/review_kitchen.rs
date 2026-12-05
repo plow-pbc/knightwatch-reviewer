@@ -96,6 +96,7 @@ impl Fx {
             &format!(
                 r#"#!/bin/sh
 echo "$(pwd -P)|$KITCHEN_INSTANCE|$*" >> "{k}/calls"
+env | grep -E '^(REX_|OSC7577_)' >> "{k}/rex-env"
 case "$1" in
   --version) echo "kitchen 0.1.0 (23)" ;;
   open) pwd -P > "{k}/cwd"; mkdir -p "{k}/wiki/rev" "{k}/locks"; : > "{k}/locks/rev.lock"
@@ -216,6 +217,10 @@ esac
             .env("HOME", &self.home)
             .env("KITCHEN_HOME", &self.kh)
             .env("KITCHEN_INSTANCE", "/the/callers/kitchen")
+            // As in a Rex pane, where kitchen would register with Rex.
+            .env("REX_SERVER", "unix:///rex.sock")
+            .env("REX_BLOCK", "block:1")
+            .env("OSC7577_TOKEN", "t")
             .env("GIT_CONFIG_COUNT", "1")
             .env(
                 "GIT_CONFIG_KEY_0",
@@ -284,6 +289,10 @@ echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"
     fn assert_closed_and_clean(&self) {
         let calls = self.calls();
         assert_eq!(calls.last().unwrap(), "close --kitchen-id rev", "{calls:?}");
+        // No kitchen call saw the caller's Rex: the review kitchen stays
+        // out of the Rex app.
+        let rex = fs::read_to_string(self.kh.join("rex-env")).unwrap_or_default();
+        assert_eq!(rex, "", "{calls:?}");
         assert!(!self.kh.join("locks/rev.lock").exists());
         assert!(!self.kh.join("wiki/rev").exists());
         let clone = self.home.join(".knightwatch/work/acme/widgets/clone");
