@@ -258,12 +258,25 @@ pub fn pr_comments(gh: Gh, pr: &PrUrl) -> String {
     out.trim_end_matches('\n').to_string()
 }
 
-/// The hosted reviewer's own posts on `pr`, whose first line is its
-/// auto-post marker; none if the comments can't be read.
+/// The hosted reviewer's own posts on `pr`: those whose first line is its
+/// auto-post marker, by an author with push access, so no one else can
+/// pose as it; none if the comments can't be read.
 pub fn hosted_posts(gh: Gh, pr: &PrUrl) -> Vec<String> {
+    let mut trusted = std::collections::HashMap::new();
     let pages = comments(gh, pr).unwrap_or_default();
-    let bodies = pages.into_iter().flatten().map(|c| c.body);
-    bodies.filter(|b| starts_with(b, AUTO_POST)).collect()
+    pages
+        .into_iter()
+        .flatten()
+        .filter(|c| starts_with(&c.body, AUTO_POST))
+        .filter(|c| {
+            let login = c.user.login.clone();
+            *trusted
+                .entry(login)
+                .or_insert_with_key(|l| can_push(gh, pr, l))
+                == Some(true)
+        })
+        .map(|c| c.body)
+        .collect()
 }
 
 fn comments(gh: Gh, pr: &PrUrl) -> Result<Vec<Vec<Comment>>, String> {
