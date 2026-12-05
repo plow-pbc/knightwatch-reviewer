@@ -139,15 +139,14 @@ fn review(url: &str, guidance: Option<&str>, force: bool) -> Result<i32, String>
             .reusable(&pr.head_sha, guidance)
             .map(|(at, folder)| (at, folder.to_path_buf())),
     };
-    let (mut result, folder) = match saved {
+    let (folder, at, ci) = match saved {
         // From its accepted outputs, with CI as it is now.
         Some((at, folder)) => {
             let _watch = Watch::new(&stop, None);
-            let ci = github::read_ci(&pr::gh, &pr.url, &pr.head_sha)?;
-            (review::finalize(&pr, &folder, &at, &ci)?, folder)
+            (folder, at, github::read_ci(&pr::gh, &pr.url, &pr.head_sha)?)
         }
         None => {
-            let finished = review::run(
+            let f = review::run(
                 &pr,
                 &home,
                 &pr.url.git_url(),
@@ -159,13 +158,10 @@ fn review(url: &str, guidance: Option<&str>, force: bool) -> Result<i32, String>
                 },
                 &stop,
             )?;
-            let f = &finished;
-            (
-                review::finalize(&pr, &f.folder, &f.at, &f.final_ci)?,
-                f.folder.clone(),
-            )
+            (f.folder, f.at, f.final_ci)
         }
     };
+    let mut result = review::finalize(&pr, &folder, &at, &ci)?;
     let _watch = Watch::new(&stop, None);
     let body = std::fs::read_to_string(folder.join("comment.md")).map_err(|e| e.to_string());
     result["comment"] = match body.and_then(|body| github::post_review(&pr::gh, &pr.url, &body)) {
