@@ -24,7 +24,7 @@ For attempt 2, end the ticket with: `Your previous attempt was rejected: <reason
 
 ## Order
 
-1. Hire `dead-code-search`, and `intent` unless `frozen_intent` is set (then intent is already accepted). If `guidance` is set in the plan, hire it now too. Otherwise skip it.
+1. Hire `dead-code-search` and `intent`. If `guidance` is set in the plan, hire it now too. Otherwise skip it.
 2. When intent is accepted, hire every specialist in `specialists` at once, except `consumers`, which waits until `dead-code-search` has ended, and `tests`, which waits until `guidance`, if planned, has ended (accepted or given up). If `re_review` is true, hire `momentum` too.
 3. When a cook reports, acknowledge the report and run `KW accept FOLDER <step>`. It prints one line:
    - `ok` or `ok: no critic needed`: the step is accepted and has ended.
