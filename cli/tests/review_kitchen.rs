@@ -332,6 +332,15 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
             .ends_with("accepted/aggregator.md")
     );
     assert_eq!(checked["findings"], first["findings"]);
+    // What the PR changed, near the top: the comment, the report and the JSON.
+    let about = "**Size:** 1 file · code +0 −0 · tests +0 −0 · docs +30 −0 · other +0 −0\n\n📐 Complexity budget: expected +3 net LOC · actual +30 · budget ≤ +54 — within budget\n";
+    assert!(posted.contains(&format!(".\n\n{about}")), "{posted}");
+    let size = json!({"files": 1, "code": {"added": 0, "removed": 0}, "tests": {"added": 0, "removed": 0},
+        "docs": {"added": 30, "removed": 0}, "other": {"added": 0, "removed": 0},
+        "budget": {"expected": 3, "actual": 30, "limit": 54, "over": false}});
+    assert_eq!(first["size"], size);
+    let html = fs::read_to_string(first["report"].as_str().unwrap()).unwrap();
+    assert!(html.contains("<p>Size: 1 file · code +0 −0"), "{html}");
     // The same head again is answered from the saved review: no kitchen.
     let opens = |fx: &Fx| fx.calls().iter().filter(|c| *c == "open --detach").count();
     fs::remove_file(fx.kh.join("posted")).unwrap();

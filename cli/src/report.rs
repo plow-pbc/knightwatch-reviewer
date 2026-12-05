@@ -34,6 +34,7 @@ pub(crate) fn render(
     verdict: &str,
     reasons: &[Reason],
     pending: &[String],
+    about: &[String],
     guidance: Option<(&str, Option<Outcome>)>,
     review: Option<&str>,
 ) -> String {
@@ -57,10 +58,14 @@ pub(crate) fn render(
     let url = escaped(&pr.url.url());
     writeln!(
         html,
-        r#"<p><a href="{url}">{url}</a><br><code>{}</code></p></header>"#,
+        r#"<p><a href="{url}">{url}</a><br><code>{}</code></p>"#,
         escaped(&pr.head_sha),
     )
     .unwrap();
+    for line in about {
+        writeln!(html, "<p>{}</p>", escaped(&line.replace("**", ""))).unwrap();
+    }
+    html.push_str("</header>\n");
     if let Some((text, outcome)) = guidance {
         let status = outcome.map_or("Incomplete", Outcome::label);
         writeln!(
@@ -94,6 +99,7 @@ pub(crate) fn markdown(
     pr: &Pr,
     verdict: &str,
     reasons: &[Reason],
+    about: &[String],
     guidance: Option<(&str, Option<Outcome>)>,
     review: Option<&str>,
     steps: &[(String, String)],
@@ -103,6 +109,9 @@ pub(crate) fn markdown(
         crate::github::CLI_MARKER,
         pr.head_sha
     );
+    for line in about {
+        head += &format!("\n{line}\n");
+    }
     for reason in reasons {
         head += &format!("\n- {}", reason.message);
     }
@@ -178,7 +187,7 @@ mod tests {
                 .iter()
                 .map(|s| (s.to_string(), "x".repeat(size)))
                 .collect();
-            markdown(&pr, "APPROVED", &[], None, Some(review), &steps)
+            markdown(&pr, "APPROVED", &[], &[], None, Some(review), &steps)
         };
         let note = "\n\nThe rest didn't fit here; each step's output is in the review's accepted/ folder on the machine that ran it.\n\n---\n<sub>";
         let small = comment(10, "Ready.");
