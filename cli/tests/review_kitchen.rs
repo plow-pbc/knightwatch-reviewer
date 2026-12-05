@@ -485,6 +485,13 @@ fn a_finished_review_keeps_its_planned_folder() {
         );
     }
     assert_eq!(plan.steps().len(), 2 + 6 * 2 + 1);
+    let json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(folder.join("plan.json")).unwrap()).unwrap();
+    let efforts = json["efforts"].as_object().unwrap();
+    assert_eq!(efforts.len(), plan.steps().len());
+    assert_eq!(efforts["security"], "medium");
+    assert_eq!(efforts["critic-security"], "medium");
+    assert_eq!(efforts["aggregator"], "xhigh");
     assert_eq!(
         fs::read_to_string(folder.join("playbook.md")).unwrap(),
         knightwatch::plan::PLAYBOOK

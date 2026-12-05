@@ -37,6 +37,7 @@ impl Review {
             guidance: None,
             pr_body: BODY.into(),
             net_lines: 200,
+            changed_lines: 200,
         };
         fs::write(
             folder.join("plan.json"),

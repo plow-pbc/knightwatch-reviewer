@@ -8,7 +8,7 @@ Read `plan.json` first. Below, `FOLDER` is its `review_folder`, `WORKTREE` its `
 
 A step is `intent`, `dead-code-search`, a specialist (each name in `specialists`), `critic-<specialist>`, `momentum`, `guidance` or `aggregator`. Attempt N of a step is the cook `<step>-a<N>`:
 
-    kitchen hire <step>-a<N> --role reviewer --cwd WORKTREE --backend codex
+    kitchen hire <step>-a<N> --role reviewer --cwd WORKTREE --backend codex --effort EFFORT
 
 Then ticket it with exactly this text, paths filled in:
 
@@ -18,7 +18,7 @@ Every step runs on Codex. For `guidance` only, hire with `--role eng` instead of
 
 > Run only the guidance in your prompt. End with `RESULT: PASSED` only if every requested command ran successfully here and every requested check passed. If a requested command cannot run here, is skipped, or fails, or a requested check does not pass, explain why and end with `RESULT: FAILED`.
 
-Critics add `--model gpt-6-luna` and the aggregator `--effort xhigh` to the hire (see Order); every other step uses Codex's default model and effort. `gpt-6-luna` is an interim full ID: switch it to the shorthand `luna` once `kitchen hire --model` accepts it.
+`EFFORT` is the step's entry in the plan's `efforts`. Critics also add `--model gpt-6-luna` to the hire (see Order); every other step uses Codex's default model. `gpt-6-luna` is an interim full ID: switch it to the shorthand `luna` once `kitchen hire --model` accepts it.
 
 For attempt 2, end the ticket with: `Your previous attempt was rejected: <reason>. Follow your instructions' output format exactly.`
 
@@ -32,7 +32,7 @@ For attempt 2, end the ticket with: `Your previous attempt was rejected: <reason
    A cook whose ticket ends without its report (interrupted, failed, or it is gone) counts as reported: run accept the same way.
 4. When a specialist's accept prints plain `ok`, hire `critic-<specialist>`, adding `--model gpt-6-luna` to the hire.
 5. If intent is given up, hire nothing more; once every hired cook has ended, go to step 7.
-6. When every other step has ended, hire `aggregator`, adding `--effort xhigh` to the hire, and accept it the same way.
+6. When every other step has ended, hire `aggregator` and accept it the same way.
 7. Clock out each cook as soon as its step's accept has run (`kitchen clock-out <name>`); acknowledge the interrupted reports that clock-outs send and do nothing else with them. When the aggregator has ended, or after step 5, write `FOLDER/result.json`:
 
        {"done": true, "gave_up": ["<every step given up>"]}
