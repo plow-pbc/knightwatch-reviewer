@@ -55,6 +55,8 @@ if [ "$1" = "api" ]; then
     else
         echo "{}"
     fi
+elif [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+    echo "${MOCK_PR_HEAD:-}"
 elif [ "$1" = "pr" ] && [ "$2" = "review" ]; then
     echo "REVIEW $*" >> "$GH_REVIEW_LOG"
     if [ -n "${MOCK_GH_REVIEW_FAILS:-}" ]; then
@@ -159,6 +161,19 @@ reset_state
 MOCK_GH_REVIEW_FAILS=1 submit_approval "cncorp/plow" "100" "srosro" "delattre1" "Approving per automated review above." && { echo "FAIL scenario 6: expected return 1 on gh failure"; exit 1; } || true
 [ "$(grep -c '^REVIEW' "$GH_REVIEW_LOG")" = "1" ] || { echo "FAIL scenario 6: expected exactly 1 gh pr review call (the failed attempt)"; cat "$GH_REVIEW_LOG"; exit 1; }
 grep -q "gh pr review --approve FAILED" "$LOG_FILE" || { echo "FAIL scenario 6: expected 'FAILED' log line"; cat "$LOG_FILE"; exit 1; }
+
+# approve_reviewed_head: GitHub binds an approval to whatever the head is at
+# submission, so a push landing mid-review must not inherit the approval.
+# Rows: <live head> <expected gh pr review calls>.
+for row in "reviewed-sha 1" "moved-sha 0"; do
+    set -- $row
+    reset_gh_pause; reset_trust_cache
+    echo "  scenario 6b: approve_reviewed_head with live head $1 → $2 approve call(s)..."
+    reset_state
+    MOCK_PR_HEAD="$1" approve_reviewed_head "cncorp/plow" "100" "srosro" "delattre1" "Approving per automated review above." "reviewed-sha" || true
+    [ "$(grep -c '^REVIEW' "$GH_REVIEW_LOG")" = "$2" ] \
+        || { echo "FAIL scenario 6b: live head $1 — expected $2 gh pr review call(s), got $(grep -c '^REVIEW' "$GH_REVIEW_LOG")"; cat "$GH_REVIEW_LOG"; exit 1; }
+done
 
 # --- just_test_skip_reason ---
 # `just test` executes PR-controlled code; untrusted authors (no push access)
@@ -375,4 +390,4 @@ set -e
 [ "$got" = 1 ] \
     || { echo "FAIL scenario 17: expected rc=1 with no manifest loaded, got rc=$got (a crash here takes down every review on a manifest-less consumer)"; exit 1; }
 
-echo "  PASS (18 scenarios: trust-tristate-matrix[10 rows: 3×trusted/2×untrusted/404/403-transient/403-structural-permanent/5xx/empty], indeterminate-defers-not-trusted, trust-empty, approval-self-skipped, approval-success, approval-failure-fail-loud, just-test run/untrusted-skip/no-justfile/denial-reason-matrix[3 rows]+no-flatten-on-the-PR-visible-path, trust-cache hit/non-trusted-never-cached[403+untrusted]/live-bypasses-cache/expired-re-probes/keyed-per-repo-user, allowlist-matrix[11 rows: owner/repo keys, case, prefix+suffix near-miss, empty]+no-API, allowlist-grants-reading-only, allowlist-absent-manifest)"
+echo "  PASS (18 scenarios: trust-tristate-matrix[10 rows: 3×trusted/2×untrusted/404/403-transient/403-structural-permanent/5xx/empty], indeterminate-defers-not-trusted, trust-empty, approval-self-skipped, approval-success, approval-failure-fail-loud, approval-only-on-reviewed-head[2 rows], just-test run/untrusted-skip/no-justfile/denial-reason-matrix[3 rows]+no-flatten-on-the-PR-visible-path, trust-cache hit/non-trusted-never-cached[403+untrusted]/live-bypasses-cache/expired-re-probes/keyed-per-repo-user, allowlist-matrix[11 rows: owner/repo keys, case, prefix+suffix near-miss, empty]+no-API, allowlist-grants-reading-only, allowlist-absent-manifest)"

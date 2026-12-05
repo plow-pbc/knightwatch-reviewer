@@ -984,10 +984,10 @@ latest_author_visible_review_sha() {
 # (single source of truth). A partial-coverage round whose aggregator line
 # said APPROVE reads "false" here, the same way the worker withheld the GitHub
 # approval — the two can't drift. NOT a signal of the GitHub PR's current
-# approval state: `submit_approval` (lib/auth.sh) can still decline a
-# self-authored PR even on a true approval, but that divergence is irrelevant
-# (the only reader is REVIEW_TASK in lib/review-one-pr.sh, reporting what the
-# prior review concluded).
+# approval state: `approve_reviewed_head` (lib/auth.sh) can still decline a
+# self-authored PR or a head that moved mid-review even on a true approval, but
+# that divergence is irrelevant (the only reader is REVIEW_TASK in
+# lib/review-one-pr.sh, reporting what the prior review concluded).
 #
 # Parsed from output.md rather than state.json so the body, sha, and
 # approved values all anchor to the same round — same BCR fence as the
