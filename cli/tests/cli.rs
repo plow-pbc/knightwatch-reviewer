@@ -563,7 +563,7 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
             "",
             None,
             &Ci::Unreadable("gh pr checks <failed>".into()),
-            "review_incomplete",
+            "ci_unreadable",
             "CI could not be read: gh pr checks <failed>",
         ),
         ("guidance", None, &clear, "review_incomplete", "guidance"),
@@ -639,6 +639,7 @@ fn help_and_version_are_plain_text() {
         "needs_changes",
         "ci_failed",
         "guidance_failed",
+        "ci_unreadable",
         "review_incomplete",
         "no_review",
     ] {

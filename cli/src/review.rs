@@ -244,7 +244,7 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
             "CI failed on the reviewed commit.",
         )),
         Ci::Unreadable(error) => reasons.push(Reason::new(
-            "review_incomplete",
+            "ci_unreadable",
             format!("CI could not be read: {error}"),
         )),
         Ci::Read(_) => {}
@@ -294,7 +294,13 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<Value, Stri
     );
     fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
     let mut steps = Vec::new();
-    for step in plan.steps().into_iter().filter(|s| s != "aggregator") {
+    // The final review is already shown, and the guided run's report, which
+    // may print anything the commands did, stays local.
+    for step in plan
+        .steps()
+        .into_iter()
+        .filter(|s| s != "aggregator" && s != "guidance")
+    {
         if let Some(text) = accepted(&step)? {
             steps.push((step, text));
         }
