@@ -258,6 +258,14 @@ pub fn pr_comments(gh: Gh, pr: &PrUrl) -> String {
     out.trim_end_matches('\n').to_string()
 }
 
+/// The hosted reviewer's own posts on `pr`, whose first line is its
+/// auto-post marker; none if the comments can't be read.
+pub fn hosted_posts(gh: Gh, pr: &PrUrl) -> Vec<String> {
+    let pages = comments(gh, pr).unwrap_or_default();
+    let bodies = pages.into_iter().flatten().map(|c| c.body);
+    bodies.filter(|b| starts_with(b, AUTO_POST)).collect()
+}
+
 fn comments(gh: Gh, pr: &PrUrl) -> Result<Vec<Vec<Comment>>, String> {
     let path = format!(
         "repos/{}/{}/issues/{}/comments?per_page=100",
