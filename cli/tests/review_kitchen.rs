@@ -433,6 +433,9 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
         "api -X PATCH repos/acme/widgets/issues/comments/5 -f body=<!-- knightwatch-cli:review -->"
     ));
     assert!(posted.contains(&format!("**Guidance: PASSED**\n\n> {guidance}")));
+    // The guided run's own report stays local, with the other steps' shown.
+    assert!(!posted.contains("<summary>guidance</summary>") && !posted.contains("Tests passed."));
+    assert!(posted.contains("<summary>intent</summary>"));
     assert_eq!(second["comment"], first["comment"]);
     let log = fs::read_to_string(folder.join("accept.log")).unwrap();
     assert!(log.contains("guidance a1 retry: "));
