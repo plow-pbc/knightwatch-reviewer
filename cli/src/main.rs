@@ -18,7 +18,8 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
   knightwatch review URL [--guidance \"TEXT\"]
       Review the latest pushed commit (unpushed work is not seen), then
       post the verdict and the final editor's review to the PR.
-      --guidance is free text and the only way the review runs code:
+      Use --guidance to run code during review. Its text appears in the
+      PR comment:
         knightwatch review https://github.com/acme/app/pull/7 \\
           --guidance \"run just test\"
   knightwatch check URL

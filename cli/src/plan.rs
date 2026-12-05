@@ -94,6 +94,9 @@ impl Plan {
         let json = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
         put(&dir.join("plan.json"), &json)?;
         put(&dir.join("playbook.md"), PLAYBOOK)?;
+        // Each cook writes its output here, and none creates it.
+        let out = dir.join("out");
+        fs::create_dir_all(&out).map_err(|e| format!("couldn't create {}: {e}", out.display()))?;
         for step in self.steps() {
             let prompt = if step == "guidance" {
                 guidance::prompt(self.guidance.as_deref().unwrap())
