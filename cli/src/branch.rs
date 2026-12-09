@@ -1,15 +1,14 @@
 //! A branch review's target: one commit of the caller's branch, against a
-//! base, with no PR. Its verdict is advice only.
+//! base, with no PR.
 
 use crate::git;
 use crate::github::Gh;
-use crate::pr::{Pr, PrUrl};
+use crate::target::{Kind, Target};
 use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// What a branch review has besides the PR-shaped facts the pipeline runs on.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Branch {
     /// The caller's checkout: the review's worktree is added from it.
     pub checkout: PathBuf,
@@ -24,15 +23,7 @@ pub struct Branch {
     pub uncommitted: bool,
 }
 
-impl Branch {
-    /// `owner/repo@branch`: never parseable as a PR reference.
-    pub fn id(&self, pr: &Pr) -> String {
-        format!("{}/{}@{}", pr.url.owner, pr.url.repo, self.name)
-    }
-}
-
 /// `review branch`'s options; file paths are relative to the caller's folder.
-#[derive(Default)]
 pub struct Args<'a> {
     pub head: Option<&'a str>,
     pub base: Option<&'a str>,
@@ -41,9 +32,8 @@ pub struct Args<'a> {
 }
 
 /// Pins the head and base of the branch checked out in `dir`, and asks
-/// GitHub only for origin's repository and the gh login. The returned PR
-/// has number 0: there is no PR, and the branch names the review.
-pub fn look_up(dir: &Path, args: &Args, gh: Gh) -> Result<(Pr, Branch), String> {
+/// GitHub only for origin's repository and the gh login.
+pub fn look_up(dir: &Path, args: &Args, gh: Gh) -> Result<Target, String> {
     let read = |path: Option<&str>| {
         path.map(|p| fs::read_to_string(dir.join(p)).map_err(|e| format!("couldn't read {p}: {e}")))
             .transpose()
@@ -51,12 +41,15 @@ pub fn look_up(dir: &Path, args: &Args, gh: Gh) -> Result<(Pr, Branch), String> 
     let body = read(args.description)?.unwrap_or_default();
     let rulings = read(args.rulings)?;
     let checkout = PathBuf::from(git::run(dir, &["rev-parse", "--show-toplevel"])?.trim());
-    let name = git::run(&checkout, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .map_err(|_| {
-            "HEAD is detached, and branch reviews are kept by branch: create one first, e.g. git switch -c <name>"
-                .to_string()
-        })?
+    let detached = || {
+        "HEAD is detached, and branch reviews are kept by branch: create one first, e.g. git switch -c <name>"
+            .to_string()
+    };
+    let name = git::run(&checkout, &["symbolic-ref", "--quiet", "HEAD"]).map_err(|_| detached())?;
+    let name = name
         .trim()
+        .strip_prefix("refs/heads/")
+        .ok_or_else(detached)?
         .to_string();
     let tip = commit(&checkout, "HEAD")?;
     let head_sha = match args.head {
@@ -71,10 +64,15 @@ pub fn look_up(dir: &Path, args: &Args, gh: Gh) -> Result<(Pr, Branch), String> 
             sha
         }
     };
-    let origin = git::run(&checkout, &["remote", "get-url", "origin"])
-        .map_err(|_| "there is no origin remote; a branch review needs origin to be the repository on GitHub")?
-        .trim()
-        .to_string();
+    let uncommitted = !git::run(
+        &checkout,
+        &["status", "--porcelain", "--untracked-files=no"],
+    )?
+    .trim()
+    .is_empty();
+    // As configured: a rewritten URL could name another host.
+    let origin = git::run(&checkout, &["config", "--get", "remote.origin.url"])
+        .map_err(|_| "there is no origin remote; a branch review needs origin to be the repository on GitHub")?;
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -87,20 +85,21 @@ pub fn look_up(dir: &Path, args: &Args, gh: Gh) -> Result<(Pr, Branch), String> 
     struct Name {
         name: String,
     }
-    let not_github =
-        |e: String| format!("origin ({origin}) isn't a GitHub repository gh can see: {e}");
+    // Fixed, since the URL or gh's error could carry credentials.
+    let not_github = || "origin isn't a GitHub repository gh can see".to_string();
     let repo = gh(&[
         "repo",
         "view",
-        &origin,
+        origin.trim(),
         "--json",
         "nameWithOwner,visibility,defaultBranchRef",
     ])
-    .map_err(not_github)?;
-    let repo: Repo = serde_json::from_str(&repo).map_err(|e| not_github(e.to_string()))?;
-    let Some((owner, name_of_repo)) = repo.name_with_owner.split_once('/') else {
-        return Err(not_github(repo.name_with_owner));
-    };
+    .map_err(|_| not_github())?;
+    let repo: Repo = serde_json::from_str(&repo).map_err(|_| not_github())?;
+    let (owner, repo_name) = repo
+        .name_with_owner
+        .split_once('/')
+        .ok_or_else(not_github)?;
     let base = match (args.base, repo.default_branch_ref) {
         (Some(base), _) => base.to_string(),
         (None, Some(default)) if !default.name.is_empty() => format!("origin/{}", default.name),
@@ -110,35 +109,23 @@ pub fn look_up(dir: &Path, args: &Args, gh: Gh) -> Result<(Pr, Branch), String> 
         format!("the base {base} doesn't exist in this repository; run git fetch, or pass another --base")
     })?;
     let author = gh(&["api", "user", "--jq", ".login"])?.trim().to_string();
-    let uncommitted = !git::run(
-        &checkout,
-        &["status", "--porcelain", "--untracked-files=no"],
-    )?
-    .trim()
-    .is_empty();
-    let pr = Pr {
-        url: PrUrl {
-            owner: owner.into(),
-            repo: name_of_repo.into(),
-            number: 0,
-        },
+    Ok(Target {
+        owner: owner.into(),
+        repo: repo_name.into(),
         title: name.clone(),
         body,
         author,
         head_sha,
-        base_branch: base.clone(),
         visibility: repo.visibility.to_lowercase(),
-        linked_issues: vec![],
-    };
-    let branch = Branch {
-        checkout,
-        name,
-        base,
-        base_sha,
-        rulings,
-        uncommitted,
-    };
-    Ok((pr, branch))
+        kind: Kind::Branch(Branch {
+            checkout,
+            name,
+            base,
+            base_sha,
+            rulings,
+            uncommitted,
+        }),
+    })
 }
 
 fn commit(dir: &Path, rev: &str) -> Result<String, String> {

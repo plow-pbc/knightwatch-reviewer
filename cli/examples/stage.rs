@@ -13,9 +13,9 @@ fn main() -> Result<(), String> {
     let url = PrUrl::parse(&std::env::args().nth(1).unwrap_or_default())?;
     let pr = pr::look_up(&url)?;
     let home = PathBuf::from(std::env::var("HOME").unwrap());
-    let history = History::load(&home, &url)?;
+    let history = History::load(&pr.dir(&home))?;
     let review_id = format!("example-{}", std::process::id());
-    let wt = Worktree::create(&pr, &home, &url.git_url(), &review_id)?;
+    let wt = Worktree::create(&pr, &home, &review_id)?;
     let staged = stage(&pr, &wt, &history.earlier()?, &home, &pr::gh)?;
     println!("clone     {}", wt.clone.display());
     println!("worktree  {}", wt.dir.display());

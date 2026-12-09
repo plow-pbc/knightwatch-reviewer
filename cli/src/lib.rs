@@ -22,6 +22,7 @@ pub mod siblings;
 pub mod size;
 pub mod stage;
 pub mod storage;
+pub mod target;
 pub mod worktree;
 
 /// Exit codes: approved or merged; not approved; anything else.

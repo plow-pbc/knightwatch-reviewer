@@ -3,10 +3,11 @@
 mod common;
 
 use common::{AT, finished_review, finished_review_with_guidance};
-use knightwatch::pr::{Pr, PrUrl};
+use knightwatch::pr::PrUrl;
 use knightwatch::prompts::{Facts, assemble};
 use knightwatch::review::finalize;
 use knightwatch::storage::History;
+use knightwatch::target::{Kind, Target};
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -19,16 +20,21 @@ const URL: &str = "https://github.com/acme/widgets/pull/7";
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NEXT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-fn pr() -> Pr {
-    Pr {
-        url: PrUrl::parse(URL).unwrap(),
+fn pr() -> Target {
+    Target {
+        owner: "acme".into(),
+        repo: "widgets".into(),
         title: "Add widget totals".into(),
         body: "Totals.".into(),
         author: "octo".into(),
         head_sha: HEAD.into(),
-        base_branch: "main".into(),
         visibility: "public".into(),
-        linked_issues: vec![],
+        kind: Kind::Pr {
+            url: PrUrl::parse("https://github.com/acme/widgets/pull/7").unwrap(),
+            remote: "https://github.com/acme/widgets.git".into(),
+            base_branch: "main".into(),
+            linked_issues: vec![],
+        },
     }
 }
 
@@ -449,7 +455,7 @@ fn incomplete_review_is_listed_but_cannot_be_an_incremental_baseline() {
     assert_eq!(shown["reviews"][0]["sha"], NEXT);
     assert_eq!(shown["reviews"][0]["verdict"], "NOT APPROVED");
 
-    let history = History::load(dir.path(), &pr.url).unwrap();
+    let history = History::load(&pr.dir(dir.path())).unwrap();
     let earlier = history.earlier().unwrap();
     assert_eq!(earlier.len(), 1, "{earlier:?}");
     assert_eq!(earlier[0].sha, HEAD);

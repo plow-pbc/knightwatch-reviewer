@@ -1,7 +1,8 @@
 use knightwatch::child::Watch;
 use knightwatch::kitchen::Kitchen;
 use knightwatch::pr::{self, PrUrl};
-use knightwatch::prompts::{self, Facts};
+use knightwatch::prompts;
+use knightwatch::target::{Kind, Target};
 use knightwatch::{branch, github, merge, print_error, print_result, review, storage};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use std::collections::HashMap;
@@ -109,7 +110,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             let flags = parse_flags(flags, &["--guidance"], &["--force", "--no-post"])
                 .ok_or_else(|| unrecognized(&args))?;
             review(
-                url,
+                &pr::look_up(&PrUrl::parse(url)?)?,
                 flags.get("--guidance").copied().flatten(),
                 flags.contains_key("--force"),
                 !flags.contains_key("--no-post"),
@@ -126,13 +127,21 @@ fn run(args: &[String]) -> Result<i32, String> {
             let flags =
                 parse_flags(flags, &valued, &["--force"]).ok_or_else(|| unrecognized(&args))?;
             let value = |name| flags.get(name).copied().flatten();
-            let target = branch::Args {
+            let args = branch::Args {
                 head: value("--head"),
                 base: value("--base"),
                 description: value("--description"),
                 rulings: value("--rulings"),
             };
-            review_branch(&target, value("--guidance"), flags.contains_key("--force"))
+            let here = std::env::current_dir()
+                .map_err(|e| format!("couldn't read the current folder: {e}"))?;
+            let target = branch::look_up(&here, &args, &pr::gh)?;
+            review(
+                &target,
+                value("--guidance"),
+                flags.contains_key("--force"),
+                false,
+            )
         }
         ["review", ..] => Err(format!(
             "say which kind of review: knightwatch review pr <PR URL> [--guidance TEXT] [--force] [--no-post], \
@@ -145,15 +154,8 @@ fn run(args: &[String]) -> Result<i32, String> {
         ["accept", folder, step, "--gave-up"] => accept(folder, step, true),
         // Prints a step's assembled prompt for a PR; for development.
         ["prompt", step, url] => {
-            let pr = pr::look_up(&PrUrl::parse(url)?)?;
-            let facts = Facts {
-                pr_id: pr.url.id(),
-                pr_title: pr.title,
-                pr_url: pr.url.url(),
-                pr_author: pr.author,
-                repo_visibility: pr.visibility,
-            };
-            print!("{}", prompts::assemble(step, &facts)?);
+            let target = pr::look_up(&PrUrl::parse(url)?)?;
+            print!("{}", prompts::assemble(step, &target.facts())?);
             Ok(0)
         }
         _ => Err(unrecognized(&args)),
@@ -185,28 +187,31 @@ fn parse_flags<'a>(
     Some(flags)
 }
 
-fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<i32, String> {
-    let pr = pr::look_up(&PrUrl::parse(url)?)?;
+/// A branch review posts nothing: `post` is false for one.
+fn review(target: &Target, guidance: Option<&str>, force: bool, post: bool) -> Result<i32, String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
     let stop = stop_on_signal()?;
-    // A complete review of this head with this guidance is answered again.
+    // A complete review of this head (and a branch's base) with this
+    // guidance is answered again.
+    let base_sha = target.branch().map(|b| b.base_sha.as_str());
     let saved = match force {
         true => None,
-        false => storage::History::load(&home, &pr.url)?
-            .reusable(&pr.head_sha, guidance)
+        false => storage::History::load(&target.dir(&home))?
+            .reusable(&target.head_sha, base_sha, guidance)
             .map(|(at, folder)| (at, folder.to_path_buf())),
     };
     let (folder, at) = match saved {
         Some((at, folder)) => {
-            let _watch = Watch::new(&stop, None);
-            github::confirm_head(&pr::gh, &pr.url, &pr.head_sha)?;
+            if let Kind::Pr { url, .. } = &target.kind {
+                let _watch = Watch::new(&stop, None);
+                github::confirm_head(&pr::gh, url, &target.head_sha)?;
+            }
             (folder, at)
         }
         None => {
             let f = review::run(
-                &pr,
+                target,
                 &home,
-                &pr.url.git_url(),
                 &pr::gh,
                 &Kitchen::from_env(&home),
                 review::Options {
@@ -218,11 +223,15 @@ fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<
             (f.folder, f.at)
         }
     };
-    let (mut result, body) = review::finalize(&pr, &folder, &at)?;
+    let (mut result, body) = review::finalize(target, &folder, &at)?;
     let _watch = Watch::new(&stop, None);
     // Posted unless this verdict of the review is already on the PR.
     let post = post && storage::posted_verdict(&folder).as_deref() != result["verdict"].as_str();
-    result["comment"] = match post.then(|| github::post_review(&pr::gh, &pr.url, &body)) {
+    let to = match &target.kind {
+        Kind::Pr { url, .. } if post => Some(url),
+        _ => None,
+    };
+    result["comment"] = match to.map(|url| github::post_review(&pr::gh, url, &body)) {
         Some(Ok(url)) => {
             if let Err(e) = storage::record_post(&folder, &result["verdict"], &url) {
                 print_error(&e);
@@ -235,44 +244,6 @@ fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<
         }
         None => serde_json::Value::Null,
     };
-    Ok(print_result(&result))
-}
-
-fn review_branch(
-    target: &branch::Args,
-    guidance: Option<&str>,
-    force: bool,
-) -> Result<i32, String> {
-    let here =
-        std::env::current_dir().map_err(|e| format!("couldn't read the current folder: {e}"))?;
-    let (pr, branch) = branch::look_up(&here, target, &pr::gh)?;
-    let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
-    let stop = stop_on_signal()?;
-    let saved = match force {
-        true => None,
-        false => storage::History::load_dir(&storage::branch_dir(&home, &pr.url, &branch.name))?
-            .reusable(&pr.head_sha, guidance)
-            .map(|(at, folder)| (at, folder.to_path_buf())),
-    };
-    let (folder, at) = match saved {
-        Some((at, folder)) => (folder, at),
-        None => {
-            let f = review::run_branch(
-                &pr,
-                &branch,
-                &home,
-                &pr::gh,
-                &Kitchen::from_env(&home),
-                review::Options {
-                    guidance,
-                    deadline: review::DEADLINE,
-                },
-                &stop,
-            )?;
-            (f.folder, f.at)
-        }
-    };
-    let (result, _) = review::finalize_branch(&pr, &branch, &folder, &at)?;
     Ok(print_result(&result))
 }
 

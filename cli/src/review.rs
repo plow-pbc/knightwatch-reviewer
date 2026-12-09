@@ -1,15 +1,14 @@
 //! Run a review, then judge its accepted outputs and save the verdict.
 
-use crate::branch::Branch;
 use crate::child::{self, Watch};
 use crate::formats::{self, AggregatorVerdict};
 use crate::github::{self, Gh};
 use crate::kitchen::Kitchen;
 use crate::plan::{self, Plan};
-use crate::pr::Pr;
-use crate::prompts::{self, Facts};
+use crate::prompts;
 use crate::stage;
-use crate::storage::{History, branch_dir, pr_dir, read_optional};
+use crate::storage::{History, read_optional};
+use crate::target::{Kind, Target};
 use crate::worktree::Worktree;
 use crate::{complexity, guidance, report, rounds, size};
 use serde::Serialize;
@@ -56,45 +55,11 @@ pub struct Options<'a> {
     pub deadline: Duration,
 }
 
-/// Where the reviewed head comes from.
-enum Source<'a> {
-    /// The PR, fetched from this remote.
-    Remote(&'a str),
-    Branch(&'a Branch),
-}
-
-/// Runs the review of `pr` to a finished folder. On any failure,
+/// Runs the review of `target` to a finished folder. On any failure,
 /// the deadline, or `stop` (Ctrl-C, SIGTERM), the kitchen is closed and the
 /// worktree, refs and review folder are removed before returning `Err`.
 pub fn run(
-    pr: &Pr,
-    home: &Path,
-    remote: &str,
-    gh: Gh,
-    kitchen: &Kitchen,
-    options: Options<'_>,
-    stop: &Arc<AtomicBool>,
-) -> Result<Finished, String> {
-    run_from(pr, Source::Remote(remote), home, gh, kitchen, options, stop)
-}
-
-/// `run`, for a branch review: from the caller's checkout, reading nothing
-/// from GitHub.
-pub fn run_branch(
-    pr: &Pr,
-    branch: &Branch,
-    home: &Path,
-    gh: Gh,
-    kitchen: &Kitchen,
-    options: Options<'_>,
-    stop: &Arc<AtomicBool>,
-) -> Result<Finished, String> {
-    run_from(pr, Source::Branch(branch), home, gh, kitchen, options, stop)
-}
-
-fn run_from(
-    pr: &Pr,
-    source: Source<'_>,
+    target: &Target,
     home: &Path,
     gh: Gh,
     kitchen: &Kitchen,
@@ -105,17 +70,9 @@ fn run_from(
     let started = std::time::Instant::now();
     let at = rounds::utc_now();
     kitchen.check_version()?;
-    let url = &pr.url;
-    let branch = match source {
-        Source::Branch(b) => Some(b),
-        Source::Remote(_) => None,
-    };
     let review_id = plan::review_id(&at);
-    let saved = match branch {
-        Some(b) => branch_dir(home, url, &b.name),
-        None => pr_dir(home, url),
-    };
-    let history = History::load_dir(&saved)?;
+    let saved = target.dir(home);
+    let history = History::load(&saved)?;
     let earlier = history.earlier()?;
     let frozen = history.frozen_intent()?;
     let frozen_intent = frozen
@@ -124,16 +81,13 @@ fn run_from(
         .transpose()?;
     // Dropped last: the kitchen closes, then the worktree goes, then this.
     let mut folder = Folder {
-        path: saved.join(&pr.head_sha).join(&review_id),
+        path: saved.join(&target.head_sha).join(&review_id),
         keep: false,
     };
     fs::create_dir_all(&folder.path)
         .map_err(|e| format!("couldn't create {}: {e}", folder.path.display()))?;
-    let wt = match source {
-        Source::Remote(remote) => Worktree::create(pr, home, remote, &review_id)?,
-        Source::Branch(b) => Worktree::for_branch(pr, b, home, &review_id)?,
-    };
-    let staged = stage::stage_for(pr, branch, &wt, &earlier, home, gh)?;
+    let wt = Worktree::create(target, home, &review_id)?;
+    let staged = stage::stage(target, &wt, &earlier, home, gh)?;
     let specialists = prompts::specialists()
         .iter()
         .map(|(s, _)| s.clone())
@@ -149,24 +103,11 @@ fn run_from(
         re_review: !earlier.is_empty(),
         frozen_intent,
         guidance: options.guidance.map(str::to_owned),
-        pr_body: pr.body.clone(),
+        pr_body: target.body.clone(),
         net_lines: size.net(),
         changed_lines: staged.changed_lines,
     };
-    let (pr_id, pr_url) = match branch {
-        Some(b) => (
-            b.id(pr),
-            format!("https://github.com/{}/{}", url.owner, url.repo),
-        ),
-        None => (url.id(), url.url()),
-    };
-    plan.write(&Facts {
-        pr_id,
-        pr_title: pr.title.clone(),
-        pr_url,
-        pr_author: pr.author.clone(),
-        repo_visibility: pr.visibility.clone(),
-    })?;
+    plan.write(&target.facts())?;
     if let Some(frozen) = frozen {
         let budget = complexity::reassess(&plan.pr_body, plan.net_lines, &frozen.complexity);
         complexity::stage(&folder.path, &plan.scratch(), &budget)?;
@@ -221,9 +162,9 @@ fn run_from(
         drop(wt);
     });
     child::check()?;
-    if branch.is_none() {
+    if let Kind::Pr { url, .. } = &target.kind {
         // A push since staging would make this verdict about a superseded head.
-        github::confirm_head(gh, url, &pr.head_sha)?;
+        github::confirm_head(gh, url, &target.head_sha)?;
         // A stop can land while that lookup's output is already in.
         child::check()?;
     }
@@ -251,26 +192,7 @@ impl Reason {
 
 /// Publish the verdict last so readers only see complete records. Returns
 /// the result and the PR comment's body.
-pub fn finalize(pr: &Pr, folder: &Path, at: &str) -> Result<(Value, String), String> {
-    finalize_for(pr, None, folder, at)
-}
-
-/// `finalize` for a branch review: an advisory result, with `pr` null.
-pub fn finalize_branch(
-    pr: &Pr,
-    branch: &Branch,
-    folder: &Path,
-    at: &str,
-) -> Result<(Value, String), String> {
-    finalize_for(pr, Some(branch), folder, at)
-}
-
-fn finalize_for(
-    pr: &Pr,
-    branch: Option<&Branch>,
-    folder: &Path,
-    at: &str,
-) -> Result<(Value, String), String> {
+pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, String), String> {
     let folder = folder
         .canonicalize()
         .map_err(|e| format!("couldn't open {}: {e}", folder.display()))?;
@@ -342,10 +264,10 @@ fn finalize_for(
         .map(|s| format!("**Size:** {}", s.line()))
         .chain(budget.iter().map(|b| b.note.clone()))
         .collect();
-    if let Some(b) = branch {
+    if let Some(b) = target.branch() {
         let mut advisory = vec![format!(
             "**Advisory branch review** of {}: head {} against {} at {}. It approves no PR.",
-            b.name, pr.head_sha, b.base, b.base_sha
+            b.name, target.head_sha, b.base, b.base_sha
         )];
         if b.uncommitted {
             advisory.push("Uncommitted changes to tracked files were not included.".into());
@@ -354,10 +276,13 @@ fn finalize_for(
     }
     let models = crate::models::gather(&folder, &plan)?;
     let report = folder.join("report.html");
-    let link = branch.is_none().then(|| pr.url.url());
+    let link = match &target.kind {
+        Kind::Pr { url, .. } => Some(url.url()),
+        Kind::Branch(_) => None,
+    };
     let html = report::render(
         link.as_deref(),
-        &pr.head_sha,
+        &target.head_sha,
         verdict,
         &reasons,
         &pending,
@@ -380,7 +305,7 @@ fn finalize_for(
         }
     }
     let md = report::markdown(
-        pr,
+        &target.head_sha,
         verdict,
         &reasons,
         &about,
@@ -397,15 +322,14 @@ fn finalize_for(
         );
     }
     let mut result = json!({
-        "pr": link, "head_sha": pr.head_sha, "verdict": verdict,
+        "pr": link, "head_sha": target.head_sha, "verdict": verdict,
         "reasons": reasons, "pending": pending, "report": report,
         "findings": crate::storage::findings(&folder), "size": size
     });
-    if let Some(b) = branch {
+    if let Some(b) = target.branch() {
         result["branch"] = json!(b.name);
         result["base_sha"] = json!(b.base_sha);
         result["uncommitted_changes"] = json!(b.uncommitted);
-        result["comment"] = Value::Null;
     }
     let mut saved = result.clone();
     saved["at"] = json!(at);
