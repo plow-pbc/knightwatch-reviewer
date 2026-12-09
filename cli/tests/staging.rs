@@ -151,7 +151,7 @@ impl Fx {
         let wt = self.worktree(head)?;
         // The PR's head is still `head` when staging confirms it.
         let gh = |args: &[&str]| match args[..2] {
-            ["pr", "view"] => Ok(format!("{head}\n")),
+            ["pr", "view"] => Ok(format!(r#"{{"headRefOid":"{head}"}}"#)),
             _ => gh(args),
         };
         let staged = stage(&self.pr(head), &wt, earlier, &self.home, &gh)?;
@@ -247,7 +247,7 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
             aggregator: aggregator.clone(),
         }]
     );
-    let (wt, staged) = fx.stage_gh(&c2, &earlier, &no_comments).unwrap();
+    let (wt, staged) = fx.stage(&c2, &earlier).unwrap();
     assert_eq!(staged.scope, Scope::Incremental { known: c1.clone() });
     assert_eq!(staged.changed_lines, 2);
     assert!(

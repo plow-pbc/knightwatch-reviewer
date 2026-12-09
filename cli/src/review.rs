@@ -7,7 +7,7 @@ use crate::kitchen::Kitchen;
 use crate::plan::{self, Plan};
 use crate::pr::Pr;
 use crate::prompts::{self, Facts};
-use crate::stage::{self, Staged};
+use crate::stage;
 use crate::storage::{History, pr_dir, read_optional};
 use crate::worktree::Worktree;
 use crate::{complexity, guidance, report, rounds, size};
@@ -43,12 +43,11 @@ impl Drop for Folder {
     }
 }
 
-/// A review the kitchen finished: its folder, and what was staged for it.
+/// A review the kitchen finished: its folder.
 #[derive(Debug)]
 pub struct Finished {
     pub folder: PathBuf,
     pub at: String,
-    pub staged: Staged,
 }
 
 pub struct Options<'a> {
@@ -172,11 +171,12 @@ pub fn run(
     child::check()?;
     // A push since staging would make this verdict about a superseded head.
     github::confirm_head(gh, url, &pr.head_sha)?;
+    // A stop can land while that lookup's output is already in.
+    child::check()?;
     folder.keep = true;
     Ok(Finished {
         folder: folder.path.clone(),
         at,
-        staged,
     })
 }
 
