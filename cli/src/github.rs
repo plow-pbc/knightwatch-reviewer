@@ -11,19 +11,10 @@ pub type Gh<'a> = &'a dyn Fn(&[&str]) -> Result<String, String>;
 
 /// Fails if the PR's head is no longer `head`.
 pub fn confirm_head(gh: Gh, pr: &PrUrl, head: &str) -> Result<(), String> {
-    let now = gh(&[
-        "pr",
-        "view",
-        &pr.url(),
-        "--json",
-        "headRefOid",
-        "--jq",
-        ".headRefOid",
-    ])?;
-    if now.trim() != head {
+    let now = crate::pr::head(gh, pr)?;
+    if now != head {
         return Err(format!(
-            "the PR's head moved from {head} to {} during the review; review it again",
-            now.trim()
+            "the PR's head moved from {head} to {now} during the review; review it again"
         ));
     }
     Ok(())
@@ -208,14 +199,6 @@ mod tests {
 
     fn url() -> PrUrl {
         PrUrl::parse("https://github.com/acme/widgets/pull/7").unwrap()
-    }
-
-    #[test]
-    fn a_head_that_moved_is_an_error() {
-        let gh = |_: &[&str]| Ok("b\n".to_string());
-        assert_eq!(confirm_head(&gh, &url(), "b"), Ok(()));
-        let e = confirm_head(&gh, &url(), "a").unwrap_err();
-        assert!(e.contains("the PR's head moved from a to b"), "{e}");
     }
 
     #[test]

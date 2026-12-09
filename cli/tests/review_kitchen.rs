@@ -35,7 +35,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// A `gh` that knows only the PR's head: CI reads as unreadable.
 fn head_only_gh(head: &str) -> impl Fn(&[&str]) -> Result<String, String> + '_ {
     move |args| match args[..2] {
-        ["pr", "view"] => Ok(format!("{head}\n")),
+        ["pr", "view"] => Ok(format!(r#"{{"headRefOid":"{head}"}}"#)),
         _ => Err("no gh in this test".into()),
     }
 }
@@ -178,15 +178,13 @@ esac
             &format!(
                 r#"#!/bin/sh
 case "$1 $2" in
-  "pr view") if [ "$6" = --jq ] && [ "$7" = .headRefOid ]; then
-               if [ -f "{k}/push-after-kitchen" ] && [ -s "{k}/cwd" ] &&
-                  [ -f "$(cat "{k}/cwd")/result.json" ]; then
-                 cat "{k}/push-after-kitchen"
-               else
-                 printf '%s\n' '{head}'
-               fi
-             else
+  "pr view") if [ "$5" != headRefOid ]; then
                printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"{head}","baseRefName":"main"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}"
+             elif [ -f "{k}/push-after-kitchen" ] && [ -s "{k}/cwd" ] &&
+                  [ -f "$(cat "{k}/cwd")/result.json" ]; then
+               printf '{{"headRefOid":"%s"}}\n' "$(cat "{k}/push-after-kitchen")"
+             else
+               printf '{{"headRefOid":"{head}"}}\n'
              fi ;;
   "repo view") echo '{{"visibility":"PRIVATE"}}' ;;
   # A red check, which knightwatch must never read.
@@ -622,7 +620,6 @@ fn a_finished_review_keeps_its_planned_folder() {
     fs::write(fx.kh.join("finish"), "").unwrap();
     let finished = fx.run(review::DEADLINE, &Arc::default()).unwrap();
     let folder = finished.folder;
-    assert_eq!(finished.staged.changed_lines, 30);
     fx.assert_closed_and_clean();
 
     assert_eq!(folder.parent().unwrap(), fx.pr_folder().join(&fx.head));
@@ -654,7 +651,7 @@ fn a_finished_review_keeps_its_planned_folder() {
 
     let plan = Plan::read(&folder).unwrap();
     assert_eq!(plan.review_folder, folder);
-    assert_eq!(plan.net_lines, 30);
+    assert_eq!((plan.net_lines, plan.changed_lines), (30, 30));
     // Under 50 changed lines, architecture-refined and consumers don't run.
     assert_eq!(
         plan.specialists,

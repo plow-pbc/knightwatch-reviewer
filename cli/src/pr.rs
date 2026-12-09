@@ -1,5 +1,6 @@
 //! The PR argument, and the PR as `gh` describes it.
 
+use crate::github::Gh;
 use serde::Deserialize;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -131,7 +132,7 @@ pub fn look_up(url: &PrUrl) -> Result<Pr, String> {
     })
 }
 
-pub fn head(url: &PrUrl) -> Result<String, String> {
+pub fn head(gh: Gh, url: &PrUrl) -> Result<String, String> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Head {
