@@ -337,8 +337,10 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
         saved["base"] = json!(b.base);
     }
     save(&folder.join("verdict.json"), &format!("{saved}\n"))?;
-    // A copy for the reader; the post uses `md` itself.
-    let _ = save(&folder.join("comment.md"), &md);
+    // A copy of a PR's comment for the reader; the post uses `md` itself.
+    if target.branch().is_none() {
+        let _ = save(&folder.join("comment.md"), &md);
+    }
     Ok((result, md))
 }
 
