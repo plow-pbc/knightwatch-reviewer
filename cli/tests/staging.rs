@@ -4,11 +4,10 @@ mod common;
 
 use common::{AT, INTENT, finished_review};
 use knightwatch::github::Gh;
-use knightwatch::pr::PrUrl;
 use knightwatch::review::finalize;
 use knightwatch::stage::{DEFAULT_REVIEW_MD, EarlierReview, Scope, Staged, stage};
 use knightwatch::storage::History;
-use knightwatch::target::{Kind, Target};
+use knightwatch::target::Target;
 use knightwatch::worktree::Worktree;
 use serde_json::{Value, json};
 use std::fs;
@@ -122,25 +121,7 @@ impl Fx {
     }
 
     fn pr(&self, head: &str) -> Target {
-        self.pr_from(head, format!("file://{}", self.bare.display()))
-    }
-
-    fn pr_from(&self, head: &str, remote: String) -> Target {
-        Target {
-            owner: "acme".into(),
-            repo: "widgets".into(),
-            title: "Add widgets".into(),
-            body: "Adds widgets.".into(),
-            author: "octo".into(),
-            head_sha: head.into(),
-            visibility: "private".into(),
-            kind: Kind::Pr {
-                url: PrUrl::parse("https://github.com/acme/widgets/pull/7").unwrap(),
-                remote,
-                base_branch: "main".into(),
-                linked_issues: vec![],
-            },
-        }
+        common::pr(head, &format!("file://{}", self.bare.display()))
     }
 
     fn worktree(&self, head: &str) -> Result<Worktree, String> {
@@ -681,7 +662,7 @@ fn a_failed_clone_leaves_no_work_folder() {
     let fx = Fx::new();
     let (_, _, head) = three_commits(&fx);
     let missing = format!("file://{}", fx.root.path().join("nowhere.git").display());
-    let e = Worktree::create(&fx.pr_from(&head, missing), &fx.home, "r1").unwrap_err();
+    let e = Worktree::create(&common::pr(&head, &missing), &fx.home, "r1").unwrap_err();
     assert!(e.contains("git clone"), "{e}");
     assert!(!fx.home.join(".knightwatch/work/acme").exists());
 }

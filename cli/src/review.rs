@@ -263,7 +263,10 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
     let budget = read_optional(&folder.join("complexity.json"))?
         .and_then(|text| serde_json::from_str::<complexity::Budget>(&text).ok());
     let branch = target.branch();
-    let advisory = branch.map(|b| format!("**Advisory branch review** against {}.", b.base_sha));
+    let advisory = branch.map(|b| {
+        let (name, base) = (&target.title, &b.base_sha);
+        format!("**Advisory branch review** of {name} against {base}.")
+    });
     let about: Vec<String> = advisory
         .into_iter()
         .chain(size.iter().map(|s| format!("**Size:** {}", s.line())))

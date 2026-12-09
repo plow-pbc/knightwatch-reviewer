@@ -3,11 +3,10 @@
 mod common;
 
 use common::{AT, finished_review, finished_review_with_guidance};
-use knightwatch::pr::PrUrl;
 use knightwatch::prompts::{Facts, assemble};
 use knightwatch::review::finalize;
 use knightwatch::storage::History;
-use knightwatch::target::{Kind, Target};
+use knightwatch::target::Target;
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -21,21 +20,7 @@ const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NEXT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 fn pr() -> Target {
-    Target {
-        owner: "acme".into(),
-        repo: "widgets".into(),
-        title: "Add widget totals".into(),
-        body: "Totals.".into(),
-        author: "octo".into(),
-        head_sha: HEAD.into(),
-        visibility: "public".into(),
-        kind: Kind::Pr {
-            url: PrUrl::parse(URL).unwrap(),
-            remote: "https://github.com/acme/widgets.git".into(),
-            base_branch: "main".into(),
-            linked_issues: vec![],
-        },
-    }
+    common::pr(HEAD, "https://github.com/acme/widgets.git")
 }
 
 /// A fake `gh` answering `pr view` and `repo view` for acme/widgets#7, or
@@ -597,7 +582,6 @@ fn help_and_version_are_plain_text() {
     }
     assert!(help.contains("knightwatch review pr URL"));
     assert!(help.contains("knightwatch review branch [--head COMMIT]"));
-    assert!(help.contains("6-14 steps"));
     assert!(!help.contains("knightwatch accept") && !help.contains("knightwatch prompt"));
     for code in [
         "needs_changes",
@@ -628,6 +612,7 @@ fn a_copied_binary_assembles_prompts_with_no_source_checkout() {
         pr_url: URL.into(),
         pr_author: "octo".into(),
         repo_visibility: "public".into(),
+        has_pr: true,
     };
     assert_eq!(r.stdout, assemble("aggregator", &facts).unwrap());
 }

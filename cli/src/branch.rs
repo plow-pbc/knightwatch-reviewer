@@ -3,6 +3,7 @@
 
 use crate::git;
 use crate::github::Gh;
+use crate::pr;
 use crate::target::{Kind, Target};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,8 @@ pub struct Branch {
     /// `origin/<default branch>`'s tip, whatever the base: its REVIEW.md
     /// and sibling list apply.
     pub policy_sha: Option<String>,
-    /// Tracked files had uncommitted changes, which aren't reviewed.
+    /// The checkout had uncommitted changes or new untracked files, which
+    /// aren't reviewed.
     pub uncommitted: bool,
 }
 
@@ -35,11 +37,11 @@ pub fn look_up(
     let detached = "HEAD is detached; create a branch first, e.g. git switch -c <name>";
     let name = git::run(&checkout, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
     let name = name.map_err(|_| detached)?.trim().to_string();
-    let tip = commit(&checkout, "HEAD")?;
+    let tip = git::commit(&checkout, "HEAD")?;
     let head_sha = match head {
         None => tip,
         Some(head) => {
-            let sha = commit(&checkout, head)?;
+            let sha = git::commit(&checkout, head)?;
             if !git::ok(&checkout, &["merge-base", "--is-ancestor", &sha, &tip]) {
                 return Err(format!(
                     "--head {head} is not on the current branch {name}; review a commit of it"
@@ -50,7 +52,7 @@ pub fn look_up(
     };
     let status = git::run(
         &checkout,
-        &["status", "--porcelain", "--untracked-files=no"],
+        &["status", "--porcelain", "--untracked-files=normal"],
     )?;
 
     // Fixed, since the URL or gh's error could carry credentials.
@@ -59,11 +61,10 @@ pub fn look_up(
     let origin = git::run(&checkout, &["config", "--get", "remote.origin.url"])
         .map_err(|_| "there is no origin remote; a branch review needs origin on GitHub")?;
     let slug = github_slug(origin.trim()).ok_or_else(not_github)?;
-    let jq = r#".visibility + " " + (.defaultBranchRef.name // "")"#;
     let fields = "visibility,defaultBranchRef";
-    let repo =
-        gh(&["repo", "view", &slug, "--json", fields, "--jq", jq]).map_err(|_| not_github())?;
-    let (visibility, default) = repo.trim().split_once(' ').ok_or_else(not_github)?;
+    let repo = gh(&["repo", "view", &slug, "--json", fields]).map_err(|_| not_github())?;
+    let repo: pr::Repo = pr::json(&repo).map_err(|_| not_github())?;
+    let default = repo.default_branch_ref.map(|d| d.name).unwrap_or_default();
     // The remote-tracking ref exactly: a same-named tag or branch can't
     // supply the base or the policy.
     let tracking = format!("refs/remotes/origin/{default}");
@@ -71,7 +72,7 @@ pub fn look_up(
         .ok()
         .map(|s| s.trim().to_string());
     let (base, base_sha) = match base {
-        Some(base) => (base.to_string(), commit(&checkout, base).ok()),
+        Some(base) => (base.to_string(), git::commit(&checkout, base).ok()),
         None if default.is_empty() => {
             return Err("origin's default branch is unknown; pass --base".into());
         }
@@ -89,7 +90,7 @@ pub fn look_up(
         body,
         author,
         head_sha,
-        visibility: visibility.to_lowercase(),
+        visibility: repo.visibility.to_lowercase(),
         kind: Kind::Branch(Branch {
             checkout,
             base_sha,
@@ -112,11 +113,4 @@ fn github_slug(url: &str) -> Option<String> {
     let (owner, repo) = path.strip_suffix(".git").unwrap_or(path).split_once('/')?;
     let ok = |s: &str| !s.is_empty() && !s.contains(['/', '@', ':']);
     (ok(owner) && ok(repo)).then(|| format!("{owner}/{repo}"))
-}
-
-fn commit(dir: &Path, rev: &str) -> Result<String, String> {
-    let spec = format!("{rev}^{{commit}}");
-    git::run(dir, &["rev-parse", "--verify", "--quiet", &spec])
-        .map(|s| s.trim().to_string())
-        .map_err(|_| format!("{rev} is not a commit in this repository"))
 }

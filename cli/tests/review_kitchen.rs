@@ -2,11 +2,12 @@
 //! folder it plans, the kitchen it opens, and what it leaves behind when it
 //! finishes, passes its deadline or is interrupted.
 
+mod common;
+
 use knightwatch::kitchen::Kitchen;
 use knightwatch::plan::Plan;
-use knightwatch::pr::PrUrl;
 use knightwatch::review;
-use knightwatch::target::{Kind, Target};
+use knightwatch::target::Target;
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -126,21 +127,7 @@ esac
     }
 
     fn pr(&self) -> Target {
-        Target {
-            owner: "acme".into(),
-            repo: "widgets".into(),
-            title: "Add b".into(),
-            body: "Adds b.".into(),
-            author: "octo".into(),
-            head_sha: self.head.clone(),
-            visibility: "private".into(),
-            kind: Kind::Pr {
-                url: PrUrl::parse(URL).unwrap(),
-                remote: format!("file://{}", self.origin.display()),
-                base_branch: "main".into(),
-                linked_issues: vec![],
-            },
-        }
+        common::pr(&self.head, &format!("file://{}", self.origin.display()))
     }
 
     fn kitchen(&self) -> Kitchen {
@@ -190,7 +177,7 @@ case "$1 $2" in
              else
                printf '{{"headRefOid":"{head}"}}\n'
              fi ;;
-  "repo view") if [ "$6" = --jq ]; then echo 'PRIVATE main'; else echo '{{"visibility":"PRIVATE"}}'; fi ;;
+  "repo view") printf '{{"visibility":"PRIVATE","defaultBranchRef":{{"name":"%s"}}}}\n' "$(cat "{k}/default" 2>/dev/null || echo main)" ;;
   # A red check, which knightwatch must never read.
   "pr checks") touch "{k}/checks-read"
                echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]' ;;
@@ -855,7 +842,7 @@ fn a_branch_review_is_pinned_advisory_and_asks_github_only_twice() {
     // and a branch name with shell metacharacters stays out of the path.
     git(&checkout, &["tag", "origin/main", "based"]);
     git(&checkout, &["branch", "-m", "kw/a;b"]);
-    fs::write(checkout.join("a.txt"), "edited, not committed\n").unwrap();
+    fs::write(checkout.join("new.txt"), "untracked\n").unwrap();
     let commit = "git -c user.name=F -c user.email=f@example.com commit --quiet -m late";
     let during = format!(
         "#!/bin/sh\ncd '{}' && echo late > c.txt && git add c.txt && {commit}\n",
@@ -885,16 +872,21 @@ fn a_branch_review_is_pinned_advisory_and_asks_github_only_twice() {
     let folder = Path::new(result["report"].as_str().unwrap())
         .parent()
         .unwrap();
-    assert!(folder.to_str().unwrap().contains("/branch-kw%2Fa%3Bb/"));
+    assert!(folder.to_str().unwrap().contains("/acme/widgets/branch/"));
+    let html = fs::read_to_string(folder.join("report.html")).unwrap();
+    assert!(html.contains("Advisory branch review of kw/a;b against"));
     let diff = fs::read_to_string(folder.join("staged/diff.patch")).unwrap();
-    assert!(diff.contains("+++ b/b.txt") && !diff.contains("c.txt") && !diff.contains("a.txt"));
+    assert!(diff.contains("+++ b/b.txt") && !diff.contains("c.txt") && !diff.contains("new.txt"));
     let policy = fs::read_to_string(folder.join("staged/review.md")).unwrap();
     assert_eq!(policy, knightwatch::stage::DEFAULT_REVIEW_MD.trim_end());
     let security = fs::read_to_string(folder.join("prompts/security.md")).unwrap();
     assert!(security.contains("acme/widgets@kw/a;b") && !security.contains("gh pr diff N"));
+    let intent = fs::read_to_string(folder.join("prompts/intent.md")).unwrap();
+    assert!(intent.contains("**Rules:**") && !intent.contains("**Privacy.**"));
     let calls = fs::read_to_string(fx.kh.join("gh-calls")).unwrap();
-    let repo = r#"repo view acme/widgets --json visibility,defaultBranchRef --jq .visibility + " " + (.defaultBranchRef.name // "")"#;
-    assert_eq!(calls, format!("{repo}\napi user --jq .login\n"));
+    let lookups =
+        "repo view acme/widgets --json visibility,defaultBranchRef\napi user --jq .login\n";
+    assert_eq!(calls, lookups);
     assert!(!stderr.contains("SECRET"));
     // check and merge answer for the PR alone, even at the reviewed head.
     for args in [vec!["check", URL], vec!["merge", URL, "--", "--squash"]] {
@@ -931,6 +923,9 @@ fn wrong_review_forms_and_branch_refusals_exit_2_with_one_line() {
     );
     let e = refused(&["review", "branch", "--head", &elsewhere]);
     assert!(e.contains("is not on the current branch feature"), "{e}");
+    // GitHub names no default branch, as for an empty repository.
+    fs::write(fx.kh.join("default"), "").unwrap();
+    assert!(refused(&["review", "branch"]).contains("default branch is unknown; pass --base"));
     let origin = "https://x-access-token:SECRET@example.com/acme/widgets.git";
     git(&checkout, &["remote", "set-url", "origin", origin]);
     let e = refused(&["review", "branch"]);

@@ -39,7 +39,7 @@ GitHub PR ──▶ git worktree ──▶ private review kitchen ──▶ verd
 4. Validates each reviewer's output against knightwatch's own format rules.
 5. Closes the kitchen, removes the worktree, posts the result as a new PR comment, and prints the verdict.
 
-A full review runs 6–14 steps: about 4 minutes under 500 changed lines, about 7 above.
+A full review takes about 4 minutes under 500 changed lines, about 7 above.
 
 ## Commands
 

@@ -45,8 +45,8 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       APPROVED: knightwatch merge URL -- --squash (--auto is refused).
 
 Running it as an agent:
-  A review runs 6-14 steps in a private kitchen of its own (yours gets no
-  tickets or reports): about 4 minutes under 500 changed lines, about 7
+  A review runs in a private kitchen of its own (yours gets no tickets or
+  reports): about 4 minutes under 500 changed lines, about 7
   above; it stops at 60 minutes. Run it in the background, or with a
   10-minute tool timeout. While it runs, stderr gets a line as each step
   is done. Each review spends model tokens: don't --force a commit that
@@ -71,8 +71,10 @@ Output: one JSON object on stdout.
 
 Reasons, each {\"code\", \"message\"}, and what to do:
   needs_changes      The final editor requested changes. Read its review,
-                     fix, push, and review the new commit.
-  guidance_failed    The --guidance tests failed. Fix, push, review.
+                     fix, push, and review the new commit (for review
+                     branch: commit a fix, and review again).
+  guidance_failed    The --guidance tests failed. Fix, push (branch:
+                     commit), review.
   review_incomplete  A reviewer's output never passed its format checks.
                      Run review again.
   no_review          (check, merge) The latest commit has no saved review.
@@ -80,7 +82,7 @@ Reasons, each {\"code\", \"message\"}, and what to do:
   Exit 2 asking to trust the review folder: ask the human to trust
   ~/.knightwatch once (see Needs).
 
-Results: ~/.knightwatch/repos/OWNER/REPO/pr-N (or branch-NAME)/SHA/REVIEW-ID/
+Results: ~/.knightwatch/repos/OWNER/REPO/pr-N (or branch)/SHA/REVIEW-ID/
   report.html             the report; give its path to the human
   accepted/aggregator.md  the final editor's review: what to act on
   accepted/STEP.md        each other reviewer's accepted output
