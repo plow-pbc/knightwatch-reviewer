@@ -125,9 +125,12 @@ is_allowlisted_author() {
 # behind the dispatcher that warmed the cache (reviews serialize on a per-repo
 # test lock), so a collaborator revoked inside that window would otherwise still
 # clear the gate that runs their code. One owner for the tri-state contract.
+# Also sets TRUST_PERMISSION to the role on a clean 200 (empty on any other
+# outcome), so a caller can tell admin from write without a second lookup.
 is_trusted_repo_author_live() {
     local repo="$1" user="$2"
     local perm err rc errfile
+    TRUST_PERMISSION=""
     # Capture stdout (role), stderr (gh's error text), and the real exit code
     # separately — no 2>/dev/null, so a 403/5xx is a non-zero rc we can read,
     # not an empty body masquerading as untrusted. gh_api_retry routes gh's
@@ -153,6 +156,7 @@ is_trusted_repo_author_live() {
         return 2
     fi
     # Clean 200. A push role is trusted; any other role is definitively not.
+    TRUST_PERMISSION="$perm"
     case "$perm" in
         admin|write|maintain) return 0 ;;
         *) return 1 ;;
