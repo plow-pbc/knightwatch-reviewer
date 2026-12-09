@@ -3,7 +3,6 @@
 mod common;
 
 use common::{AT, finished_review, finished_review_with_guidance};
-use knightwatch::github::{Check, CheckState, Ci};
 use knightwatch::pr::{Pr, PrUrl};
 use knightwatch::prompts::{Facts, assemble};
 use knightwatch::review::finalize;
@@ -30,14 +29,6 @@ fn pr() -> Pr {
         visibility: "public".into(),
         linked_issues: vec![],
     }
-}
-
-fn failed_ci() -> Ci {
-    Ci::Read(vec![Check {
-        name: "test".into(),
-        state: CheckState::Failed,
-        detail: "failure".into(),
-    }])
 }
 
 /// A fake `gh` answering `pr view` and `repo view` for acme/widgets#7, or
@@ -193,10 +184,7 @@ fn merge_fixture(mode: &str) -> tempfile::TempDir {
     fake_gh(dir.path(), mode);
     let pr = pr();
     let folder = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
-    assert_eq!(
-        finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap().0["verdict"],
-        "APPROVED"
-    );
+    assert_eq!(finalize(&pr, &folder, AT).unwrap().0["verdict"], "APPROVED");
     dir
 }
 
@@ -205,8 +193,13 @@ fn merge_skips_gh_merge_when_the_latest_head_has_no_approval() {
     let dir = merge_fixture("ok");
     let pr = pr();
     let rejected = finished_review(dir.path(), &pr, "20261204T093500Z-bbbb", None);
-    finalize(&pr, &rejected, AT, &failed_ci()).unwrap();
-    for (head, reason) in [(NEXT, "no_review"), (HEAD, "ci_failed")] {
+    fs::write(
+        rejected.join("accepted/aggregator.md"),
+        "Change requested.\nVERDICT: COMMENT\n",
+    )
+    .unwrap();
+    finalize(&pr, &rejected, AT).unwrap();
+    for (head, reason) in [(NEXT, "no_review"), (HEAD, "needs_changes")] {
         let run = invoke(&bin(), dir.path(), head, &["merge", URL, "--", "--squash"]);
         assert_eq!(run.code, 1, "{}", run.stderr);
         assert!(run.stderr.is_empty());
@@ -382,8 +375,7 @@ fn check_reports_saved_verdicts_for_the_exact_head_and_lists_history() {
     fake_gh(dir.path(), "ok");
     let pr = pr();
     let first = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
-    let ci = Ci::Read(vec![]);
-    let review = finalize(&pr, &first, AT, &ci).unwrap().0;
+    let review = finalize(&pr, &first, AT).unwrap().0;
     let review_code = knightwatch::print_result(&review);
     assert_eq!(review_code, 0);
     assert_eq!(review["pending"], json!(["tidy imports", "rename field"]));
@@ -430,9 +422,7 @@ fn check_reports_saved_verdicts_for_the_exact_head_and_lists_history() {
         "Change requested.\nVERDICT: COMMENT\n",
     )
     .unwrap();
-    let later_review = finalize(&pr, &later, "2026-12-04T09:40:00Z", &ci)
-        .unwrap()
-        .0;
+    let later_review = finalize(&pr, &later, "2026-12-04T09:40:00Z").unwrap().0;
     let review_code = knightwatch::print_result(&later_review);
     assert_eq!(review_code, 1);
     let (code, checked) = check(HEAD);
@@ -451,13 +441,11 @@ fn incomplete_review_is_listed_but_cannot_be_an_incremental_baseline() {
     fake_gh(dir.path(), "ok");
     let mut pr = pr();
     let first = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
-    finalize(&pr, &first, AT, &Ci::Read(vec![])).unwrap();
+    finalize(&pr, &first, AT).unwrap();
     pr.head_sha = NEXT.into();
     let next = finished_review(dir.path(), &pr, "20261204T093500Z-bbbb", None);
     fs::remove_file(next.join("accepted/critic-shape.md")).unwrap();
-    let incomplete = finalize(&pr, &next, "2026-12-04T09:35:00Z", &Ci::Read(vec![]))
-        .unwrap()
-        .0;
+    let incomplete = finalize(&pr, &next, "2026-12-04T09:35:00Z").unwrap().0;
     assert_eq!(incomplete["reasons"][0]["code"], "review_incomplete");
     assert!(next.join("accepted/aggregator.md").exists());
 
@@ -481,7 +469,7 @@ fn a_comment_that_cant_be_written_leaves_the_verdict_saved() {
     let pr = pr();
     let folder = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
     fs::create_dir(folder.join("comment.md")).unwrap();
-    let result = finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap().0;
+    let result = finalize(&pr, &folder, AT).unwrap().0;
     assert_eq!(result["verdict"], "APPROVED");
     assert!(folder.join("verdict.json").is_file());
     let left: Vec<_> = fs::read_dir(&folder)
@@ -508,7 +496,7 @@ fn report_renders_markdown_and_escapes_raw_html_and_guidance() {
         folder.join("accepted/aggregator.md"),
         "## Widget checks\n\n- Tested the **constructor**.\n\n<script>alert('block')</script>\n\nInline <script>alert('inline')</script>.\n\nVERDICT: APPROVE — pending: tidy <imports>\n",
     ).unwrap();
-    let result = finalize(&pr, &folder, AT, &Ci::Read(vec![])).unwrap().0;
+    let result = finalize(&pr, &folder, AT).unwrap().0;
     assert_eq!(result["verdict"], "APPROVED");
     let html = fs::read_to_string(folder.join("report.html")).unwrap();
     for snippet in [
@@ -537,44 +525,21 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
     let dir = tempfile::tempdir().unwrap();
     let pr = pr();
     let guidance = Some("run cargo test");
-    let clear = Ci::Read(vec![]);
-    for (index, (step, output, ci, expected, detail)) in [
+    for (index, (step, output, expected, detail)) in [
         (
             "aggregator",
             Some("Change requested.\nVERDICT: COMMENT\n"),
-            &clear,
             "needs_changes",
             "final editor",
         ),
-        (
-            "aggregator",
-            None,
-            &clear,
-            "review_incomplete",
-            "aggregator",
-        ),
-        ("intent", None, &clear, "review_incomplete", "intent"),
-        ("shape", None, &clear, "review_incomplete", "shape"),
-        (
-            "critic-shape",
-            None,
-            &clear,
-            "review_incomplete",
-            "critic-shape",
-        ),
-        ("", None, &failed_ci(), "ci_failed", "CI failed"),
-        (
-            "",
-            None,
-            &Ci::Unreadable("gh pr checks <failed>".into()),
-            "ci_unreadable",
-            "CI could not be read: gh pr checks <failed>",
-        ),
-        ("guidance", None, &clear, "review_incomplete", "guidance"),
+        ("aggregator", None, "review_incomplete", "aggregator"),
+        ("intent", None, "review_incomplete", "intent"),
+        ("shape", None, "review_incomplete", "shape"),
+        ("critic-shape", None, "review_incomplete", "critic-shape"),
+        ("guidance", None, "review_incomplete", "guidance"),
         (
             "guidance",
             Some("Tests failed.\nRESULT: FAILED\n"),
-            &clear,
             "guidance_failed",
             "guided tests",
         ),
@@ -590,14 +555,12 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
             guidance,
         );
         fs::write(folder.join("result.json"), r#"{"done":true,"gave_up":[]}"#).unwrap();
-        if !step.is_empty() {
-            let accepted = folder.join(format!("accepted/{step}.md"));
-            match output {
-                Some(text) => fs::write(accepted, text).unwrap(),
-                None => fs::remove_file(accepted).unwrap(),
-            }
+        let accepted = folder.join(format!("accepted/{step}.md"));
+        match output {
+            Some(text) => fs::write(accepted, text).unwrap(),
+            None => fs::remove_file(accepted).unwrap(),
         }
-        let result = finalize(&pr, &folder, AT, ci).unwrap().0;
+        let result = finalize(&pr, &folder, AT).unwrap().0;
         assert_eq!(result["verdict"], "NOT APPROVED", "{result}");
         let reasons = result["reasons"].as_array().unwrap();
         assert_eq!(reasons.len(), 1, "{result}");
@@ -607,11 +570,7 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
             "{result}"
         );
         let html = fs::read_to_string(folder.join("report.html")).unwrap();
-        let html_detail = match ci {
-            Ci::Unreadable(_) => "CI could not be read: gh pr checks &lt;failed&gt;",
-            _ => detail,
-        };
-        for snippet in [">NOT APPROVED</h1>", "<h2>Reasons</h2>", html_detail] {
+        for snippet in [">NOT APPROVED</h1>", "<h2>Reasons</h2>", detail] {
             assert!(html.contains(snippet), "missing {snippet:?} in {html}");
         }
         if expected == "guidance_failed" {
@@ -641,9 +600,7 @@ fn help_and_version_are_plain_text() {
     assert!(!help.contains("knightwatch accept") && !help.contains("knightwatch prompt"));
     for code in [
         "needs_changes",
-        "ci_failed",
         "guidance_failed",
-        "ci_unreadable",
         "review_incomplete",
         "no_review",
     ] {
