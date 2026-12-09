@@ -71,8 +71,7 @@ pub fn run(
     let at = rounds::utc_now();
     kitchen.check_version()?;
     let review_id = plan::review_id(&at);
-    let saved = target.dir(home);
-    let history = History::load(&saved)?;
+    let history = History::of(home, target)?;
     let earlier = history.earlier()?;
     let frozen = history.frozen_intent()?;
     let frozen_intent = frozen
@@ -81,7 +80,7 @@ pub fn run(
         .transpose()?;
     // Dropped last: the kitchen closes, then the worktree goes, then this.
     let mut folder = Folder {
-        path: saved.join(&target.head_sha).join(&review_id),
+        path: target.dir(home).join(&target.head_sha).join(&review_id),
         keep: false,
     };
     fs::create_dir_all(&folder.path)
@@ -334,6 +333,9 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
     let mut saved = result.clone();
     saved["at"] = json!(at);
     saved["guidance"] = json!(plan.guidance);
+    if let Some(b) = target.branch() {
+        saved["base"] = json!(b.base);
+    }
     save(&folder.join("verdict.json"), &format!("{saved}\n"))?;
     // A copy for the reader; the post uses `md` itself.
     let _ = save(&folder.join("comment.md"), &md);

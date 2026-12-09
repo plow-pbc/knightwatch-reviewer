@@ -11,46 +11,62 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 const HELP: &str = "\
-knightwatch reviews a GitHub pull request on this machine with the hosted
-knightwatch reviewer's prompts, and answers APPROVED or NOT APPROVED for the
-PR's latest pushed commit. Each review posts its result as a new PR
-comment with your gh login: one comment per review.
+knightwatch reviews code on this machine with the hosted knightwatch
+reviewer's prompts, and answers APPROVED or NOT APPROVED: a GitHub pull
+request's latest pushed commit, or a commit of your branch before any PR.
 
 Commands (URL is https://github.com/OWNER/REPO/pull/N):
-  knightwatch review URL [--guidance \"TEXT\"] [--force] [--no-post]
-      Review the latest pushed commit (unpushed work is not seen), then
-      post the verdict, the final editor's review and each review step's
-      output to the PR; a guided run's report stays local. A commit whose
-      latest review is complete and ran with the same guidance is answered
-      from it in seconds, and posted only if that verdict isn't on the PR
-      yet; --force reviews it again. --no-post writes nothing to GitHub:
+  knightwatch review pr URL [--guidance \"TEXT\"] [--force] [--no-post]
+      Review the PR's latest pushed commit (unpushed work is not seen),
+      then post the verdict, the final editor's review and each review
+      step's output to the PR as a new comment with your gh login; a
+      guided run's report stays local. A commit whose latest review is
+      complete and ran with the same guidance is answered from it in
+      seconds, and posted only if that verdict isn't on the PR yet;
+      --force reviews it again. --no-post writes nothing to GitHub:
       comment is null, comment.md is still saved. GitHub checks are not
       read: --guidance is the only way to run tests during review. Its
       text appears in the PR comment:
-        knightwatch review https://github.com/acme/app/pull/7 \\
+        knightwatch review pr https://github.com/acme/app/pull/7 \\
           --guidance \"run just test\"
+  knightwatch review branch [--head COMMIT] [--base REF]
+                            [--description FILE] [--rulings FILE]
+                            [--guidance \"TEXT\"] [--force]
+      Advice only, with no PR: review a commit of the branch checked out
+      here (--head, default HEAD, on that branch) against --base (default
+      origin/<default branch>; any local ref; never fetched), in a
+      worktree of its own, so you can keep working. Uncommitted changes
+      are not reviewed. --description is the PR description to be: the
+      whole branch's intent and size. --rulings is your rulings on
+      earlier findings (deferred, accepted risk), read as your reply on a
+      PR thread. Rounds on a branch build on each other as a PR's do; a
+      different --base or description starts afresh. It posts nothing,
+      and check and merge never count it. Needs origin on GitHub.
   knightwatch check URL
-      Answer from saved reviews in about a second; starts nothing.
+      Answer from saved PR reviews in about a second; starts nothing.
       Neither check nor merge posts anything.
   knightwatch merge URL [-- gh pr merge options]
       Merge with your gh login, pinned to the latest commit, only if it is
       APPROVED: knightwatch merge URL -- --squash (--auto is refused).
 
 Running it as an agent:
-  A review runs 15-20 agents in a private kitchen of its own (yours gets no
-  tickets or reports) and takes several minutes, about 5 for a 100-line PR;
-  it stops at 60 minutes. Run it in the background, or with a 10-minute tool
-  timeout. While it runs, stderr gets a line as each step is done. Each
-  review spends model tokens: don't --force a commit that has a complete
-  review. One review at a time per PR. Never run merge without the human's
-  explicit OK for that PR; APPROVED is not permission to merge.
+  A review runs 6-14 steps in a private kitchen of its own (yours gets no
+  tickets or reports): about 4 minutes under 500 changed lines, about 7
+  above; it stops at 60 minutes. Run it in the background, or with a
+  10-minute tool timeout. While it runs, stderr gets a line as each step
+  is done. Each review spends model tokens: don't --force a commit that
+  has a complete review. One review at a time per PR or branch. Never run
+  merge without the human's explicit OK for that PR; APPROVED is not
+  permission to merge.
 
 Output: one JSON object on stdout.
   review  pr, head_sha, verdict, reasons, pending (leftovers on an
           approval), report (the HTML report's path), findings (the final
-          editor's review, accepted/aggregator.md, or null), comment (the
-          URL of the comment posted; null if the verdict was already
-          posted, or, with a stderr line, if posting failed)
+          editor's review, accepted/aggregator.md, or null), size, comment
+          (the URL of the comment posted; null if the verdict was already
+          posted, or, with a stderr line, if posting failed). A branch
+          review has pr and comment null, plus branch, base_sha and
+          uncommitted_changes (true if uncommitted changes went unseen).
   check   pr, head_sha, verdict, reasons, findings, reviews (newest
           first: sha, verdict, at, report)
   merge   check's fields, plus merged
@@ -69,7 +85,8 @@ Reasons, each {\"code\", \"message\"}, and what to do:
   Exit 2 asking to trust the review folder: ask the human to trust
   ~/.knightwatch once (see Needs).
 
-Results: ~/.knightwatch/repos/OWNER/REPO/pr-N/SHA/REVIEW-ID/
+Results: ~/.knightwatch/repos/OWNER/REPO/pr-N/SHA/REVIEW-ID/, or
+branch-NAME/ for a branch (a / in NAME written %2F)
   report.html             the report; give its path to the human
   accepted/aggregator.md  the final editor's review: what to act on
   accepted/STEP.md        each other reviewer's accepted output
@@ -83,8 +100,8 @@ Needs: gh signed in; kitchen release 23 or newer; Codex signed in (it runs
 every review step); Claude Code signed in (it runs the review kitchen) and
 trusting ~/.knightwatch, once: run
   mkdir -p ~/.knightwatch && cd ~/.knightwatch && claude
-and answer yes; a clone at ~/plow-pbc/REPO (else one is made under
-~/.knightwatch/work/, also trusted once).
+and answer yes; for a PR, a clone at ~/plow-pbc/REPO (else one is made
+under ~/.knightwatch/work/, also trusted once).
 ";
 
 fn main() {
@@ -196,7 +213,7 @@ fn review(target: &Target, guidance: Option<&str>, force: bool, post: bool) -> R
     let base_sha = target.branch().map(|b| b.base_sha.as_str());
     let saved = match force {
         true => None,
-        false => storage::History::load(&target.dir(&home))?
+        false => storage::History::of(&home, target)?
             .reusable(&target.head_sha, base_sha, guidance)
             .map(|(at, folder)| (at, folder.to_path_buf())),
     };
