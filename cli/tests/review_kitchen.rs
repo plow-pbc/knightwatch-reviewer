@@ -938,6 +938,7 @@ fn a_branch_review_is_advisory_pinned_and_reads_only_the_repo_and_login() {
         fx.head
     )));
     assert!(html.contains("Uncommitted changes to tracked files were not included."));
+    assert!(!folder.join("comment.md").exists());
     assert_eq!(git(&checkout, &["worktree", "list"]).lines().count(), 1);
     assert!(
         !fx.home

@@ -75,13 +75,10 @@ Output: one JSON object on stdout.
   line saying why.
 
 Reasons, each {\"code\", \"message\"}, and what to do:
-  needs_changes      The final editor requested changes. Read its review,
-                     fix, push, and review the new commit.
-  guidance_failed    The --guidance tests failed. Fix, push, review.
-  review_incomplete  A reviewer's output never passed its format checks.
-                     Run review again.
-  no_review          (check, merge) The latest commit has no saved review.
-                     Run review.
+  needs_changes      Act on the final editor's review, then review again.
+  guidance_failed    Fix what the --guidance tests found, then review again.
+  review_incomplete  An output never passed its format checks: run it again.
+  no_review          (check, merge) No saved review of that commit: review pr.
   Exit 2 asking to trust the review folder: ask the human to trust
   ~/.knightwatch once (see Needs).
 
