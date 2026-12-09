@@ -29,7 +29,7 @@ GitHub PR ──▶ git worktree ──▶ private review kitchen ──▶ verd
 ```
 
 1. Looks up the PR with `gh` and creates a git worktree of your local clone at the PR's head commit.
-2. Gathers the review material: diff, author's intent, earlier reviews, PR comments (yours and those from people who can push to the repo), CI status, and file history.
+2. Gathers the review material: diff, author's intent, earlier reviews, PR comments (yours and those from people who can push to the repo), and file history. Like the hosted reviewer, it doesn't read the PR's GitHub checks: the only test results the reviewers see are those of a `--guidance` run.
 3. Opens a private `kitchen` just for that review. Its lead agent (Claude Code) follows a short written playbook to run these steps, each on Codex as in the hosted reviewer, with the models its `lib/pipeline.py` pins (`CRITIC_MODEL` for critics, `DEFAULT_MODEL` for every other step), read from that file when the CLI is built:
    - an intent reader and a dead-code search,
    - eight specialist reviewers,
@@ -46,7 +46,7 @@ A full review runs roughly 15–20 AI agents and takes several minutes (about 5 
 `knightwatch --help` is the complete guide for people and AI agents: commands, how long a review takes and how to run one, the JSON output, every reason a commit isn't approved and what to do about it, and where results are kept.
 
 - **`knightwatch review <PR URL> [--guidance "TEXT"] [--force] [--no-post]`**
-  Runs a full review of the PR's latest commit, posts the result to the PR, and prints the verdict. While it runs, it prints a progress line on stderr as each step is done (`knightwatch: 6/18 steps done (2m10s)`). If that commit's latest review is complete and ran with the same guidance, it answers from that review in seconds, with CI read again, without starting a kitchen, and posts it only if that verdict isn't on the PR yet (it never posted, or CI has changed it); `--force` runs a new review anyway. `--no-post` makes no GitHub write at all: `comment` is `null`, and `report.html` and `comment.md` are still saved. `--guidance` is free text—for example:
+  Runs a full review of the PR's latest commit, posts the result to the PR, and prints the verdict. While it runs, it prints a progress line on stderr as each step is done (`knightwatch: 6/18 steps done (2m10s)`). If that commit's latest review is complete and ran with the same guidance, it answers from that review in seconds, without starting a kitchen, and posts it only if that verdict isn't on the PR yet (it never posted); `--force` runs a new review anyway. `--no-post` makes no GitHub write at all: `comment` is `null`, and `report.html` and `comment.md` are still saved. `--guidance` is free text—for example:
   ```bash
   knightwatch review https://github.com/owner/repo/pull/42 \
     --guidance "run just test"
@@ -100,7 +100,6 @@ All of these must hold on the PR's **latest commit**:
 
 - The review ran to completion (every reviewer's output passed knightwatch's format checks).
 - The final editor approved (`APPROVE — pending` with small leftover items counts).
-- CI is not failing.
 - Any tests requested via `--guidance` passed.
 
 ## Where it keeps things

@@ -20,11 +20,11 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       post the verdict, the final editor's review and each review step's
       output to the PR; a guided run's report stays local. A commit whose
       latest review is complete and ran with the same guidance is answered
-      from it in seconds (CI is read again), and posted only if that
-      verdict isn't on the PR yet; --force reviews it again. --no-post writes
-      nothing to GitHub: comment is null, comment.md is still saved.
-      Use --guidance to run code during review. Its text appears in the
-      PR comment:
+      from it in seconds, and posted only if that verdict isn't on the PR
+      yet; --force reviews it again. --no-post writes nothing to GitHub:
+      comment is null, comment.md is still saved. GitHub checks are not
+      read: --guidance is the only way to run tests during review. Its
+      text appears in the PR comment:
         knightwatch review https://github.com/acme/app/pull/7 \\
           --guidance \"run just test\"
   knightwatch check URL
@@ -59,10 +59,7 @@ Output: one JSON object on stdout.
 Reasons, each {\"code\", \"message\"}, and what to do:
   needs_changes      The final editor requested changes. Read its review,
                      fix, push, and review the new commit.
-  ci_failed          CI failed on the reviewed commit. Fix it, push, review.
   guidance_failed    The --guidance tests failed. Fix, push, review.
-  ci_unreadable      CI couldn't be read. Run review again: it reuses the
-                     review and reads CI again.
   review_incomplete  A reviewer's output never passed its format checks.
                      Run review again.
   no_review          (check, merge) The latest commit has no saved review.
@@ -162,11 +159,11 @@ fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<
             .reusable(&pr.head_sha, guidance)
             .map(|(at, folder)| (at, folder.to_path_buf())),
     };
-    let (folder, at, ci) = match saved {
-        // From its accepted outputs, with CI as it is now.
+    let (folder, at) = match saved {
         Some((at, folder)) => {
             let _watch = Watch::new(&stop, None);
-            (folder, at, github::read_ci(&pr::gh, &pr.url, &pr.head_sha)?)
+            github::confirm_head(&pr::gh, &pr.url, &pr.head_sha)?;
+            (folder, at)
         }
         None => {
             let f = review::run(
@@ -181,10 +178,10 @@ fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<
                 },
                 &stop,
             )?;
-            (f.folder, f.at, f.final_ci)
+            (f.folder, f.at)
         }
     };
-    let (mut result, body) = review::finalize(&pr, &folder, &at, &ci)?;
+    let (mut result, body) = review::finalize(&pr, &folder, &at)?;
     let _watch = Watch::new(&stop, None);
     // Posted unless this verdict of the review is already on the PR.
     let post = post && storage::posted_verdict(&folder).as_deref() != result["verdict"].as_str();

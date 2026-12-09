@@ -1,5 +1,5 @@
-//! What staging reads from GitHub besides the PR itself: CI for
-//! `test-results.md` and the comment thread for `pr-comments.md`; and the
+//! What staging reads from GitHub besides the PR itself: that its head
+//! hasn't moved, and the comment thread for `pr-comments.md`; and the
 //! review's own comment on the PR.
 
 use crate::pr::PrUrl;
@@ -9,129 +9,15 @@ use serde::Deserialize;
 /// a fake in tests.
 pub type Gh<'a> = &'a dyn Fn(&[&str]) -> Result<String, String>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CheckState {
-    Passed,
-    Failed,
-    Running,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Check {
-    pub name: String,
-    pub state: CheckState,
-    /// GitHub's own state, shown as is.
-    pub detail: String,
-}
-
-/// The outcome of reading CI on the reviewed commit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Ci {
-    Unreadable(String),
-    Read(Vec<Check>),
-}
-
-impl Ci {
-    pub fn failed(&self) -> Vec<&Check> {
-        match self {
-            Ci::Read(checks) => checks
-                .iter()
-                .filter(|c| c.state == CheckState::Failed)
-                .collect(),
-            Ci::Unreadable(_) => Vec::new(),
-        }
-    }
-
-    pub fn outcome(&self) -> &'static str {
-        match self {
-            Ci::Unreadable(_) => "unreadable",
-            Ci::Read(checks) if checks.is_empty() => "no CI",
-            _ if !self.failed().is_empty() => "failed",
-            Ci::Read(checks) if checks.iter().any(|c| c.state == CheckState::Running) => "running",
-            Ci::Read(_) => "passed",
-        }
-    }
-}
-
-/// The commit status the hosted knightwatch reviewer sets on a PR's head:
-/// its verdict, not CI.
-const HOSTED_STATUS: &str = "knightwatch";
-
-#[derive(Deserialize)]
-struct PrCheck {
-    name: String,
-    state: String,
-    bucket: String,
-}
-
-/// CI on `head`: one `gh pr checks` call, which reads the PR's current
-/// head, then a check that the head is still `head`. A head that moved is an
-/// error, since the checks read may be the new commit's.
-pub fn read_ci(gh: Gh, pr: &PrUrl, head: &str) -> Result<Ci, String> {
-    let checks = gh(&["pr", "checks", &pr.url(), "--json", "name,state,bucket"]);
-    let now = gh(&[
-        "pr",
-        "view",
-        &pr.url(),
-        "--json",
-        "headRefOid",
-        "--jq",
-        ".headRefOid",
-    ])?;
-    if now.trim() != head {
+/// Fails if the PR's head is no longer `head`.
+pub fn confirm_head(gh: Gh, pr: &PrUrl, head: &str) -> Result<(), String> {
+    let now = crate::pr::head(gh, pr)?;
+    if now != head {
         return Err(format!(
-            "the PR's head moved from {head} to {} during the review; review it again",
-            now.trim()
+            "the PR's head moved from {head} to {now} during the review; review it again"
         ));
     }
-    Ok(match checks {
-        Ok(out) => match serde_json::from_str::<Vec<PrCheck>>(&out) {
-            Ok(checks) => Ci::Read(
-                checks
-                    .into_iter()
-                    .filter(|c| c.name != HOSTED_STATUS)
-                    .map(|c| Check {
-                        state: match c.bucket.as_str() {
-                            "fail" => CheckState::Failed,
-                            "pending" => CheckState::Running,
-                            _ => CheckState::Passed,
-                        },
-                        name: c.name,
-                        detail: c.state.to_lowercase(),
-                    })
-                    .collect(),
-            ),
-            Err(e) => Ci::Unreadable(format!("gh pr checks: {e}")),
-        },
-        Err(e) if e.contains("no checks reported") => Ci::Read(Vec::new()),
-        Err(e) => Ci::Unreadable(e),
-    })
-}
-
-/// `test-results.md`: `## CI`, and `## Guided tests` until guidance fills it.
-pub fn test_results(ci: &Ci, head: &str) -> String {
-    let short = head.get(..7).unwrap_or(head);
-    let mut out = format!(
-        "## CI\n\n**Outcome:** {} (checks on the reviewed commit {short})\n\n",
-        ci.outcome()
-    );
-    match ci {
-        Ci::Unreadable(why) => out.push_str(&format!("CI couldn't be read from GitHub: {why}\n")),
-        Ci::Read(checks) if checks.is_empty() => {
-            out.push_str("No CI checks are reported for this commit.\n")
-        }
-        Ci::Read(checks) => {
-            out.push_str("| Check | Result |\n|---|---|\n");
-            for c in checks {
-                let name = c.name.replace('|', "\\|");
-                out.push_str(&format!("| {name} | {} |\n", c.detail));
-            }
-        }
-    }
-    out.push_str(
-        "\n## Guided tests\n\n**Outcome:** not run — no guidance was given, so no code ran.",
-    );
-    out
+    Ok(())
 }
 
 pub const FIRST_REVIEW_COMMENTS: &str = "(PR comments intentionally not staged — first review on this PR; no prior bot probes exist for a reply to address)";
@@ -313,54 +199,6 @@ mod tests {
 
     fn url() -> PrUrl {
         PrUrl::parse("https://github.com/acme/widgets/pull/7").unwrap()
-    }
-
-    /// CI as read when `gh pr checks` answers `checks` and the PR's head
-    /// is still `h`.
-    fn ci(checks: Result<&str, &str>) -> Ci {
-        let gh = |args: &[&str]| match args[..2] {
-            ["pr", "view"] => Ok("h\n".to_string()),
-            _ => checks.map(str::to_string).map_err(str::to_string),
-        };
-        read_ci(&gh, &url(), "h").unwrap()
-    }
-
-    #[test]
-    fn ci_is_failed_running_passed_none_or_unreadable() {
-        let checks = r#"[{"name":"build","state":"SUCCESS","bucket":"pass"},
-            {"name":"lint","state":"FAILURE","bucket":"fail"},
-            {"name":"e2e","state":"IN_PROGRESS","bucket":"pending"},
-            {"name":"docs","state":"SKIPPED","bucket":"skipping"}]"#;
-        let read = ci(Ok(checks));
-        let failed: Vec<&str> = read.failed().iter().map(|c| c.name.as_str()).collect();
-        assert_eq!((failed, read.outcome()), (vec!["lint"], "failed"));
-        let text = test_results(&read, &"a".repeat(40));
-        assert!(text.starts_with("## CI\n\n**Outcome:** failed (checks on the reviewed commit aaaaaaa)\n\n| Check | Result |"));
-        assert!(text.contains("| lint | failure |\n| e2e | in_progress |"));
-        assert!(text.ends_with(
-            "## Guided tests\n\n**Outcome:** not run — no guidance was given, so no code ran."
-        ));
-
-        let running = r#"[{"name":"build","state":"QUEUED","bucket":"pending"},{"name":"x","state":"CANCELLED","bucket":"cancel"}]"#;
-        let read = ci(Ok(running));
-        assert_eq!((read.outcome(), read.failed().len()), ("running", 0));
-        let none = ci(Err("gh failed: no checks reported on the 'x' branch"));
-        assert_eq!((none.outcome(), none.failed().len()), ("no CI", 0));
-        assert_eq!(
-            ci(Err("gh failed: HTTP 502")),
-            Ci::Unreadable("gh failed: HTTP 502".into())
-        );
-        assert_eq!(ci(Ok("{}")).outcome(), "unreadable");
-    }
-
-    #[test]
-    fn ci_read_after_the_head_moved_is_an_error() {
-        let gh = |args: &[&str]| match args[..2] {
-            ["pr", "view"] => Ok("b\n".to_string()),
-            _ => Ok("[]".to_string()),
-        };
-        let e = read_ci(&gh, &url(), "a").unwrap_err();
-        assert!(e.contains("the PR's head moved from a to b"), "{e}");
     }
 
     #[test]

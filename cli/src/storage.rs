@@ -171,7 +171,7 @@ impl History {
 }
 
 pub fn check(url: &PrUrl) -> Result<Value, String> {
-    let head = pr::head(url)?;
+    let head = pr::head(&pr::gh, url)?;
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
     Ok(History::load(Path::new(&home), url)?.answer(url, &head))
 }
