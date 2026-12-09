@@ -1,14 +1,13 @@
 use knightwatch::accept::Outcome;
-use knightwatch::github::{Check, CheckState, Ci, test_results};
 use knightwatch::guidance;
+use knightwatch::stage::NO_TEST_RUN;
 use std::fs;
 
 #[test]
 fn accept_retries_when_the_last_nonempty_line_has_no_result() {
     let scratch = tempfile::tempdir().unwrap();
     let path = scratch.path().join("test-results.md");
-    let initial = test_results(&Ci::Read(vec![]), "1234567890");
-    fs::write(&path, &initial).unwrap();
+    fs::write(&path, NO_TEST_RUN).unwrap();
     for output in [
         "Tests passed.\n",
         "RESULT: PASSED\nThis line came later.\n",
@@ -21,32 +20,24 @@ fn accept_retries_when_the_last_nonempty_line_has_no_result() {
             why,
             "the last non-empty line must be RESULT: PASSED or RESULT: FAILED"
         );
-        assert_eq!(fs::read_to_string(&path).unwrap(), initial);
+        assert_eq!(fs::read_to_string(&path).unwrap(), NO_TEST_RUN);
         println!("retry: {why}");
     }
 }
 
 #[test]
-fn accept_stages_passed_and_failed_guidance_with_the_original_ci() {
+fn accept_stages_passed_and_failed_guidance_as_the_test_results() {
     let scratch = tempfile::tempdir().unwrap();
     let path = scratch.path().join("test-results.md");
-    let ci = Ci::Read(vec![Check {
-        name: "lint".into(),
-        state: CheckState::Passed,
-        detail: "success".into(),
-    }]);
-    let staged = test_results(&ci, "1234567890");
-    let heading = "\n## Guided tests\n";
-    let original_ci = staged.split_once(heading).unwrap().0;
-    fs::write(&path, &staged).unwrap();
+    fs::write(&path, NO_TEST_RUN).unwrap();
     for (status, body) in [("PASSED", "Tests passed."), ("FAILED", "One test failed.")] {
         let output = format!("{body}\n\nRESULT: {status}\n\n");
         assert_eq!(
             guidance::accept(scratch.path(), &output).unwrap(),
             Outcome::Ok
         );
-        let expected = format!("{original_ci}{heading}\n**Outcome:** {status}\n\n{body}\n");
+        let expected = format!("**Result:** {status}\n\nGuided run's report:\n\n{body}\n");
         assert_eq!(fs::read_to_string(&path).unwrap(), expected);
-        println!("## Guided tests\n\n**Outcome:** {status}");
+        println!("**Result:** {status}");
     }
 }

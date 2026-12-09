@@ -24,7 +24,6 @@ fn main() -> Result<(), String> {
         "scope     {:?}\nchanged   {} lines",
         staged.scope, staged.changed_lines
     );
-    println!("ci        {}", staged.ci.outcome());
     println!("skipped   {:?}", staged.skipped);
     let mut names: Vec<_> = std::fs::read_dir(wt.dir.join(SCRATCH))
         .map_err(|e| e.to_string())?

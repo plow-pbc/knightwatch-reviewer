@@ -35,7 +35,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// A `gh` that knows only the PR's head: CI reads as unreadable.
 fn head_only_gh(head: &str) -> impl Fn(&[&str]) -> Result<String, String> + '_ {
     move |args| match args[..2] {
-        ["pr", "view"] => Ok(format!("{head}\n")),
+        ["pr", "view"] => Ok(format!(r#"{{"headRefOid":"{head}"}}"#)),
         _ => Err("no gh in this test".into()),
     }
 }
@@ -178,23 +178,18 @@ esac
             &format!(
                 r#"#!/bin/sh
 case "$1 $2" in
-  "pr view") if [ "$6" = --jq ] && [ "$7" = .headRefOid ]; then
-               printf '%s\n' '{head}'
-             else
+  "pr view") if [ "$5" != headRefOid ]; then
                printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"{head}","baseRefName":"main"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}"
+             elif [ -f "{k}/push-after-kitchen" ] && [ -s "{k}/cwd" ] &&
+                  [ -f "$(cat "{k}/cwd")/result.json" ]; then
+               printf '{{"headRefOid":"%s"}}\n' "$(cat "{k}/push-after-kitchen")"
+             else
+               printf '{{"headRefOid":"{head}"}}\n'
              fi ;;
   "repo view") echo '{{"visibility":"PRIVATE"}}' ;;
-  "pr checks") if [ -f "{k}/ci-red" ]; then
-                 echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]'
-               elif [ -f "{k}/ci-transition" ]; then
-                 if [ -s "{k}/cwd" ] && [ -f "$(cat "{k}/cwd")/result.json" ]; then
-                   echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]'
-                 else
-                   echo '[{{"name":"test","state":"PENDING","bucket":"pending"}}]'
-                 fi
-               # As gh --json answers: passing CI, and the hosted reviewer's
-               # own failing status, which is not CI.
-               else echo '[{{"name":"build","state":"SUCCESS","bucket":"pass"}},{{"name":"knightwatch","state":"FAILURE","bucket":"fail"}}]'; fi ;;
+  # A red check, which knightwatch must never read.
+  "pr checks") touch "{k}/checks-read"
+               echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]' ;;
   "api --paginate") cat "{k}/comments" 2>/dev/null || echo '[[]]' ;;
   "api user") echo me ;;
   # As gh answers for a user who is no collaborator.
@@ -402,33 +397,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert_eq!(reused["report"], first["report"]);
     assert_eq!(opens(&fx), 1);
     assert!(!fx.kh.join("posted").exists());
-    // CI is read again: a failure since turns the saved verdict, and back,
-    // each posted as a new comment. The comment posted is the new one even
-    // when comment.md can't be replaced.
-    let comment_md = Path::new(first["report"].as_str().unwrap()).with_file_name("comment.md");
-    fs::remove_file(&comment_md).unwrap();
-    fs::create_dir(&comment_md).unwrap();
-    fs::write(fx.kh.join("ci-red"), "").unwrap();
-    let out = fx.command().args(["review", &url]).output().unwrap();
-    let red: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(
-        (
-            out.status.code(),
-            &red["verdict"],
-            &red["reasons"][0]["code"]
-        ),
-        (Some(1), &json!("NOT APPROVED"), &json!("ci_failed"))
-    );
-    let reposted = fs::read_to_string(fx.kh.join("posted")).unwrap();
-    assert!(
-        reposted.contains("## knightwatch: NOT APPROVED"),
-        "{reposted}"
-    );
-    fs::remove_file(fx.kh.join("ci-red")).unwrap();
-    assert_eq!(fx.answer(&["review", &url], "Adds b."), first);
-    assert_eq!(opens(&fx), 1);
     // --no-post writes nothing to GitHub, and still saves the comment.
-    fs::remove_file(fx.kh.join("posted")).unwrap();
     let forced = fx.answer(&["review", &url, "--no-post", "--force"], "Adds b.");
     assert_eq!((opens(&fx), &forced["verdict"]), (2, &first["verdict"]));
     assert_ne!(forced["report"], first["report"]);
@@ -440,39 +409,54 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
             .unwrap()
             .contains("## knightwatch: APPROVED")
     );
-    assert_eq!(
-        posts(&fx),
-        "POST repos/acme/widgets/issues/7/comments\n".repeat(3)
-    );
+    assert_eq!(posts(&fx), "POST repos/acme/widgets/issues/7/comments\n");
     // A verdict that never reached the PR is posted by the next run: the
     // --no-post review's, then a failed post's. Once posted, it isn't again.
     let count = |fx: &Fx| posts(fx).lines().count();
     let unposted = fx.answer(&["review", &url], "Adds b.");
     assert_eq!(
         (unposted["report"].clone(), count(&fx)),
-        (forced["report"].clone(), 4)
+        (forced["report"].clone(), 2)
     );
     assert_eq!(
         fx.answer(&["review", &url], "Adds b.")["comment"],
         Value::Null
     );
-    fs::write(fx.kh.join("ci-red"), "").unwrap();
     fs::write(fx.kh.join("post-fails"), "").unwrap();
-    fx.command().args(["review", &url]).output().unwrap();
-    fs::remove_file(fx.kh.join("post-fails")).unwrap();
-    fx.command().args(["review", &url]).output().unwrap();
-    assert_eq!(count(&fx), 5);
+    // Failing to post changes neither the verdict nor the exit code.
+    let out = fx
+        .command()
+        .args(["review", &url, "--force"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    // Progress while the kitchen ran, then the failed post.
     assert!(
-        fs::read_to_string(fx.kh.join("posted"))
-            .unwrap()
-            .contains("## knightwatch: NOT APPROVED")
+        lines[0].starts_with("knightwatch: ")
+            && lines[0].contains(" steps done (")
+            && lines[0].ends_with("s)"),
+        "{stderr}"
     );
-    fs::remove_file(fx.kh.join("ci-red")).unwrap();
     assert_eq!(
-        fx.answer(&["review", &url], "Adds b.")["verdict"],
-        "APPROVED"
+        lines.last().unwrap(),
+        &"knightwatch: could not post to the PR: gh failed: HTTP 403: Resource not accessible"
     );
-    assert_eq!(count(&fx), 6);
+    let failed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{failed}");
+    assert_eq!(failed["verdict"], "APPROVED");
+    assert_eq!((failed["comment"].clone(), count(&fx)), (Value::Null, 2));
+    fs::remove_file(fx.kh.join("post-fails")).unwrap();
+    let retried = fx.answer(&["review", &url], "Adds b.");
+    assert_eq!(
+        (retried["report"].clone(), count(&fx)),
+        (failed["report"].clone(), 3)
+    );
+    assert_eq!(
+        fx.answer(&["review", &url], "Adds b.")["comment"],
+        Value::Null
+    );
+    assert_eq!(count(&fx), 3);
     let folder = Path::new(first["report"].as_str().unwrap())
         .parent()
         .unwrap();
@@ -487,16 +471,11 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     // Only the newest review of a head is reused: a guided one since means
     // a new review, so review and check answer from the same record.
     fx.answer(&["review", &url, "--guidance", "run the tests"], "Adds b.");
-    fs::write(fx.kh.join("ci-red"), "").unwrap();
-    let out = fx.command().args(["review", &url]).output().unwrap();
-    let red: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let plain = fx.answer(&["review", &url], "Adds b.");
     let out = fx.command().args(["check", &url]).output().unwrap();
     let checked: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(
-        (&red["verdict"], &checked["verdict"], opens(&fx)),
-        (&json!("NOT APPROVED"), &json!("NOT APPROVED"), 4)
-    );
-    fs::remove_file(fx.kh.join("ci-red")).unwrap();
+    assert_eq!(plain["report"], checked["reviews"][0]["report"]);
+    assert_eq!((&checked["verdict"], opens(&fx)), (&plain["verdict"], 5));
     let first_head = fx.head.clone();
     println!(
         "review and check exit 0 with {} for {first_head}",
@@ -557,7 +536,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     // Two reviews of the first head since, then this one.
     assert_eq!(
         posts(&fx),
-        "POST repos/acme/widgets/issues/7/comments\n".repeat(9)
+        "POST repos/acme/widgets/issues/7/comments\n".repeat(6)
     );
     assert!(posted.contains(&format!("**Guidance: PASSED**\n\n> {guidance}")));
     // The guided run's own report stays local, with the other steps' shown.
@@ -590,36 +569,49 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
 }
 
 #[test]
-fn review_refuses_approval_when_pending_ci_fails_before_the_kitchen_finishes() {
+fn a_failing_github_check_does_not_block_an_approved_review() {
     let fx = Fx::new();
     fx.install_approving_sous();
     let url = fx.pr().url.url();
-    fs::write(fx.kh.join("ci-transition"), "").unwrap();
-    // Failing to post changes neither the verdict nor the exit code.
-    fs::write(fx.kh.join("post-fails"), "").unwrap();
-    let out = fx.command().args(["review", &url]).output().unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let lines: Vec<&str> = stderr.lines().collect();
-    // Progress while the kitchen ran, then the failed post.
-    assert!(
-        lines[0].starts_with("knightwatch: ")
-            && lines[0].contains(" steps done (")
-            && lines[0].ends_with("s)"),
-        "{stderr}"
-    );
-    assert_eq!(
-        lines.last().unwrap(),
-        &"knightwatch: could not post to the PR: gh failed: HTTP 403: Resource not accessible"
-    );
-    let verdict: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(out.status.code(), Some(1), "{verdict}");
-    assert_eq!(verdict["comment"], Value::Null);
-    assert_eq!(verdict["verdict"], "NOT APPROVED");
-    assert_eq!(verdict["reasons"][0]["code"], "ci_failed");
-    println!(
-        "pending CI failed during review; exit 1 with {}",
-        verdict["reasons"][0]
-    );
+    let verdict = fx.answer(&["review", &url, "--no-post"], "Adds b.");
+    assert_eq!(verdict["verdict"], "APPROVED");
+    assert_eq!(verdict["reasons"], json!([]));
+    assert!(!fx.kh.join("checks-read").exists());
+    println!("red check never read; exit 0 with {}", verdict["verdict"]);
+}
+
+#[test]
+fn a_push_during_the_review_saves_and_posts_nothing() {
+    let fx = Fx::new();
+    fx.install_approving_sous();
+    let url = fx.pr().url.url();
+    let moved = "b".repeat(40);
+    let stopped = |args: &[&str]| {
+        let out = fx.command().args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            stderr.lines().last().unwrap(),
+            format!(
+                "knightwatch: the PR's head moved from {} to {moved} during the review; review it again",
+                fx.head
+            )
+        );
+    };
+    // Pushed once the kitchen has finished: the fresh review is not saved.
+    fs::write(fx.kh.join("push-after-kitchen"), &moved).unwrap();
+    stopped(&["review", &url]);
+    let out = fx.command().args(["check", &url]).output().unwrap();
+    let checked: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(checked["reasons"][0]["code"], "no_review");
+    assert!(!fx.kh.join("posts").exists());
+    // A saved review isn't answered again for a head that has moved since.
+    fs::remove_file(fx.kh.join("push-after-kitchen")).unwrap();
+    fx.answer(&["review", &url, "--no-post"], "Adds b.");
+    fs::write(fx.kh.join("push-after-kitchen"), &moved).unwrap();
+    stopped(&["review", &url]);
+    assert!(!fx.kh.join("posts").exists());
+    println!("head moved to {moved}: exit 2, nothing saved or posted");
 }
 
 #[test]
@@ -628,7 +620,6 @@ fn a_finished_review_keeps_its_planned_folder() {
     fs::write(fx.kh.join("finish"), "").unwrap();
     let finished = fx.run(review::DEADLINE, &Arc::default()).unwrap();
     let folder = finished.folder;
-    assert_eq!(finished.staged.changed_lines, 30);
     fx.assert_closed_and_clean();
 
     assert_eq!(folder.parent().unwrap(), fx.pr_folder().join(&fx.head));
@@ -660,7 +651,7 @@ fn a_finished_review_keeps_its_planned_folder() {
 
     let plan = Plan::read(&folder).unwrap();
     assert_eq!(plan.review_folder, folder);
-    assert_eq!(plan.net_lines, 30);
+    assert_eq!((plan.net_lines, plan.changed_lines), (30, 30));
     // Under 50 changed lines, architecture-refined and consumers don't run.
     assert_eq!(
         plan.specialists,

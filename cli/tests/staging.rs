@@ -3,7 +3,7 @@
 mod common;
 
 use common::{AT, INTENT, finished_review};
-use knightwatch::github::{CheckState, Ci, Gh};
+use knightwatch::github::Gh;
 use knightwatch::pr::{Pr, PrUrl};
 use knightwatch::review::finalize;
 use knightwatch::stage::{DEFAULT_REVIEW_MD, EarlierReview, Scope, Staged, stage};
@@ -139,7 +139,7 @@ impl Fx {
     }
 
     fn stage(&self, head: &str, earlier: &[EarlierReview]) -> Result<(Worktree, Staged), String> {
-        self.stage_gh(head, earlier, &no_ci_no_comments)
+        self.stage_gh(head, earlier, &no_comments)
     }
 
     fn stage_gh(
@@ -149,9 +149,9 @@ impl Fx {
         gh: Gh,
     ) -> Result<(Worktree, Staged), String> {
         let wt = self.worktree(head)?;
-        // The PR's head is still `head` when CI has been read.
+        // The PR's head is still `head` when staging confirms it.
         let gh = |args: &[&str]| match args[..2] {
-            ["pr", "view"] => Ok(format!("{head}\n")),
+            ["pr", "view"] => Ok(format!(r#"{{"headRefOid":"{head}"}}"#)),
             _ => gh(args),
         };
         let staged = stage(&self.pr(head), &wt, earlier, &self.home, &gh)?;
@@ -187,10 +187,9 @@ fn scratch(wt: &Worktree, name: &str) -> Option<String> {
     fs::read_to_string(wt.dir.join(".codex-scratch").join(name)).ok()
 }
 
-/// A fake `gh` for a PR with no CI and no comments.
-fn no_ci_no_comments(args: &[&str]) -> Result<String, String> {
+/// A fake `gh` for a PR with no comments; any other call is an error.
+fn no_comments(args: &[&str]) -> Result<String, String> {
     match args[..2] {
-        ["pr", "checks"] => Err("gh failed: no checks reported on the 'x' branch".into()),
         ["api", "--paginate"] => Ok("[[]]".into()),
         _ => Err(format!("unexpected gh {args:?}")),
     }
@@ -228,20 +227,14 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
     let old = fx.pr(&c1);
     let pr = fx.pr(&c2);
     let first = finished_review(&fx.home, &old, "20261204T093000Z-aaaa", None);
-    finalize(&old, &first, AT, &Ci::Read(vec![])).unwrap();
+    finalize(&old, &first, AT).unwrap();
     let aggregator = fs::read_to_string(first.join("accepted/aggregator.md")).unwrap();
     let unfinished = finished_review(&fx.home, &pr, "20261204T093500Z-bbbb", None);
     fs::write(unfinished.join("accepted/intent.md"), "unfinished intent").unwrap();
     let no_aggregator = finished_review(&fx.home, &pr, "20261204T093800Z-cccc", None);
     fs::remove_file(no_aggregator.join("accepted/aggregator.md")).unwrap();
     fs::write(no_aggregator.join("accepted/intent.md"), "later intent").unwrap();
-    finalize(
-        &pr,
-        &no_aggregator,
-        "2026-12-04T09:38:00Z",
-        &Ci::Read(vec![]),
-    )
-    .unwrap();
+    finalize(&pr, &no_aggregator, "2026-12-04T09:38:00Z").unwrap();
 
     let history = History::load(&fx.home, &pr.url).unwrap();
     let earlier = history.earlier().unwrap();
@@ -254,16 +247,9 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
             aggregator: aggregator.clone(),
         }]
     );
-    let running_ci = |args: &[&str]| match args[..2] {
-        ["pr", "checks"] => {
-            Ok(r#"[{"name":"test","state":"IN_PROGRESS","bucket":"pending"}]"#.into())
-        }
-        _ => no_ci_no_comments(args),
-    };
-    let (wt, staged) = fx.stage_gh(&c2, &earlier, &running_ci).unwrap();
+    let (wt, staged) = fx.stage(&c2, &earlier).unwrap();
     assert_eq!(staged.scope, Scope::Incremental { known: c1.clone() });
     assert_eq!(staged.changed_lines, 2);
-    assert_eq!(staged.ci.outcome(), "running");
     assert!(
         scratch(&wt, "review-task.md")
             .unwrap()
@@ -306,17 +292,12 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
         fs::remove_file(second.join(format!("accepted/{step}.md"))).unwrap();
     }
     assert_eq!(
-        finalize(&pr, &second, "2026-12-04T09:40:00Z", &staged.ci)
-            .unwrap()
-            .0["verdict"],
+        finalize(&pr, &second, "2026-12-04T09:40:00Z").unwrap().0["verdict"],
         "APPROVED"
     );
     println!(
-        "staged {:?}; earlier review at {}; CI {}; second plan carries {}",
-        staged.scope,
-        earlier[0].at,
-        staged.ci.outcome(),
-        plan["frozen_intent"]
+        "staged {:?}; earlier review at {}; second plan carries {}",
+        staged.scope, earlier[0].at, plan["frozen_intent"]
     );
 }
 
@@ -697,54 +678,27 @@ fn a_failed_clone_leaves_no_work_folder() {
 }
 
 #[test]
-fn ci_on_the_reviewed_commit_is_read_once_and_classified() {
+fn no_github_check_is_read_and_no_test_run_is_staged() {
     let fx = Fx::new();
     let (_, _, head) = three_commits(&fx);
-    let checks = r#"[{"name":"build","state":"SUCCESS","bucket":"pass"},
-        {"name":"lint","state":"FAILURE","bucket":"fail"},
-        {"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]"#;
     let calls = std::cell::RefCell::new(Vec::new());
     let gh = |args: &[&str]| {
         calls.borrow_mut().push(args.join(" "));
-        Ok(checks.to_string())
+        no_comments(args)
     };
-    let (wt, staged) = fx.stage_gh(&head, &[], &gh).unwrap();
-    assert_eq!(
-        *calls.borrow(),
-        ["pr checks https://github.com/acme/widgets/pull/7 --json name,state,bucket"],
-        "one checks call, and no comments fetched on a first review"
+    let (wt, _) = fx.stage_gh(&head, &[], &gh).unwrap();
+    assert!(
+        calls.borrow().is_empty(),
+        "only the head is confirmed on a first review: {:?}",
+        calls.borrow()
     );
-    let Ci::Read(checks) = &staged.ci else {
-        panic!("{:?}", staged.ci)
-    };
-    let states: Vec<_> = checks.iter().map(|c| (c.name.as_str(), c.state)).collect();
     assert_eq!(
-        states,
-        [
-            ("build", CheckState::Passed),
-            ("lint", CheckState::Failed),
-            ("e2e", CheckState::Running)
-        ]
+        scratch(&wt, "test-results.md").unwrap(),
+        knightwatch::stage::NO_TEST_RUN
     );
-    let results = scratch(&wt, "test-results.md").unwrap();
-    assert!(results.starts_with(&format!(
-        "## CI\n\n**Outcome:** failed (checks on the reviewed commit {})",
-        &head[..7]
-    )));
-    assert!(results.contains("| lint | failure |\n| e2e | in_progress |"));
     assert_eq!(
         scratch(&wt, "pr-comments.md").unwrap(),
         knightwatch::github::FIRST_REVIEW_COMMENTS
-    );
-    drop(wt);
-
-    let down = |_: &[&str]| Err::<String, String>("gh failed: HTTP 502".into());
-    let (wt, staged) = fx.stage_gh(&head, &[], &down).unwrap();
-    assert_eq!(staged.ci.outcome(), "unreadable");
-    assert!(
-        scratch(&wt, "test-results.md")
-            .unwrap()
-            .starts_with("## CI\n\n**Outcome:** unreadable")
     );
 }
 
@@ -764,7 +718,7 @@ fn a_re_review_stages_the_trusted_thread_without_bots() {
             Err("gh failed: HTTP 404: Not Found".into())
         }
         ["api", ..] => Ok(comments.to_string()),
-        _ => no_ci_no_comments(args),
+        _ => no_comments(args),
     };
     let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), &gh).unwrap();
     let thread = scratch(&wt, "pr-comments.md").unwrap();
@@ -827,7 +781,7 @@ fn a_banner_the_hosted_reviewer_fired_counts_as_fired() {
         ["api", p] if p.ends_with("/permission") => {
             Err("gh failed: gh: Not Found (HTTP 404)".into())
         }
-        _ => no_ci_no_comments(args),
+        _ => no_comments(args),
     };
     let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), &gh).unwrap();
     let reeval = scratch(&wt, "reeval-status.md").unwrap();
