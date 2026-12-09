@@ -4,10 +4,11 @@ mod common;
 
 use common::{AT, INTENT, finished_review};
 use knightwatch::github::Gh;
-use knightwatch::pr::{Pr, PrUrl};
+use knightwatch::pr::PrUrl;
 use knightwatch::review::finalize;
 use knightwatch::stage::{DEFAULT_REVIEW_MD, EarlierReview, Scope, Staged, stage};
 use knightwatch::storage::History;
+use knightwatch::target::{Kind, Target};
 use knightwatch::worktree::Worktree;
 use serde_json::{Value, json};
 use std::fs;
@@ -120,22 +121,30 @@ impl Fx {
         );
     }
 
-    fn pr(&self, head: &str) -> Pr {
-        Pr {
-            url: PrUrl::parse("https://github.com/acme/widgets/pull/7").unwrap(),
+    fn pr(&self, head: &str) -> Target {
+        self.pr_from(head, format!("file://{}", self.bare.display()))
+    }
+
+    fn pr_from(&self, head: &str, remote: String) -> Target {
+        Target {
+            owner: "acme".into(),
+            repo: "widgets".into(),
             title: "Add widgets".into(),
             body: "Adds widgets.".into(),
             author: "octo".into(),
             head_sha: head.into(),
-            base_branch: "main".into(),
             visibility: "private".into(),
-            linked_issues: vec![],
+            kind: Kind::Pr {
+                url: PrUrl::parse("https://github.com/acme/widgets/pull/7").unwrap(),
+                remote,
+                base_branch: "main".into(),
+                linked_issues: vec![],
+            },
         }
     }
 
     fn worktree(&self, head: &str) -> Result<Worktree, String> {
-        let remote = format!("file://{}", self.bare.display());
-        Worktree::create(&self.pr(head), &self.home, &remote, "r1")
+        Worktree::create(&self.pr(head), &self.home, "r1")
     }
 
     fn stage(&self, head: &str, earlier: &[EarlierReview]) -> Result<(Worktree, Staged), String> {
@@ -236,7 +245,7 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
     fs::write(no_aggregator.join("accepted/intent.md"), "later intent").unwrap();
     finalize(&pr, &no_aggregator, "2026-12-04T09:38:00Z").unwrap();
 
-    let history = History::load(&fx.home, &pr.url).unwrap();
+    let history = History::load(&fx.home, pr.pr_url().unwrap()).unwrap();
     let earlier = history.earlier().unwrap();
     assert_eq!(
         earlier,
@@ -672,7 +681,7 @@ fn a_failed_clone_leaves_no_work_folder() {
     let fx = Fx::new();
     let (_, _, head) = three_commits(&fx);
     let missing = format!("file://{}", fx.root.path().join("nowhere.git").display());
-    let e = Worktree::create(&fx.pr(&head), &fx.home, &missing, "r1").unwrap_err();
+    let e = Worktree::create(&fx.pr_from(&head, missing), &fx.home, "r1").unwrap_err();
     assert!(e.contains("git clone"), "{e}");
     assert!(!fx.home.join(".knightwatch/work/acme").exists());
 }

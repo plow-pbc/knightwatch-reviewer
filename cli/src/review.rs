@@ -5,10 +5,10 @@ use crate::formats::{self, AggregatorVerdict};
 use crate::github::{self, Gh};
 use crate::kitchen::Kitchen;
 use crate::plan::{self, Plan};
-use crate::pr::Pr;
-use crate::prompts::{self, Facts};
+use crate::prompts;
 use crate::stage;
-use crate::storage::{History, pr_dir, read_optional};
+use crate::storage::{History, read_optional};
+use crate::target::Target;
 use crate::worktree::Worktree;
 use crate::{complexity, guidance, report, rounds, size};
 use serde::Serialize;
@@ -55,13 +55,12 @@ pub struct Options<'a> {
     pub deadline: Duration,
 }
 
-/// Runs the review of `pr` to a finished folder. On any failure,
+/// Runs the review of `target` to a finished folder. On any failure,
 /// the deadline, or `stop` (Ctrl-C, SIGTERM), the kitchen is closed and the
 /// worktree, refs and review folder are removed before returning `Err`.
 pub fn run(
-    pr: &Pr,
+    target: &Target,
     home: &Path,
-    remote: &str,
     gh: Gh,
     kitchen: &Kitchen,
     options: Options<'_>,
@@ -71,9 +70,12 @@ pub fn run(
     let started = std::time::Instant::now();
     let at = rounds::utc_now();
     kitchen.check_version()?;
-    let url = &pr.url;
     let review_id = plan::review_id(&at);
-    let history = History::load(home, url)?;
+    // A branch review is always a whole first review.
+    let history = match target.pr_url() {
+        Some(url) => History::load(home, url)?,
+        None => History::default(),
+    };
     let earlier = history.earlier()?;
     let frozen = history.frozen_intent()?;
     let frozen_intent = frozen
@@ -82,13 +84,13 @@ pub fn run(
         .transpose()?;
     // Dropped last: the kitchen closes, then the worktree goes, then this.
     let mut folder = Folder {
-        path: pr_dir(home, url).join(&pr.head_sha).join(&review_id),
+        path: target.dir(home).join(&target.head_sha).join(&review_id),
         keep: false,
     };
     fs::create_dir_all(&folder.path)
         .map_err(|e| format!("couldn't create {}: {e}", folder.path.display()))?;
-    let wt = Worktree::create(pr, home, remote, &review_id)?;
-    let staged = stage::stage(pr, &wt, &earlier, home, gh)?;
+    let wt = Worktree::create(target, home, &review_id)?;
+    let staged = stage::stage(target, &wt, &earlier, home, gh)?;
     let specialists = prompts::specialists()
         .iter()
         .map(|(s, _)| s.clone())
@@ -104,17 +106,11 @@ pub fn run(
         re_review: !earlier.is_empty(),
         frozen_intent,
         guidance: options.guidance.map(str::to_owned),
-        pr_body: pr.body.clone(),
+        pr_body: target.body.clone(),
         net_lines: size.net(),
         changed_lines: staged.changed_lines,
     };
-    plan.write(&Facts {
-        pr_id: url.id(),
-        pr_title: pr.title.clone(),
-        pr_url: url.url(),
-        pr_author: pr.author.clone(),
-        repo_visibility: pr.visibility.clone(),
-    })?;
+    plan.write(&target.facts())?;
     if let Some(frozen) = frozen {
         let budget = complexity::reassess(&plan.pr_body, plan.net_lines, &frozen.complexity);
         complexity::stage(&folder.path, &plan.scratch(), &budget)?;
@@ -169,10 +165,12 @@ pub fn run(
         drop(wt);
     });
     child::check()?;
-    // A push since staging would make this verdict about a superseded head.
-    github::confirm_head(gh, url, &pr.head_sha)?;
-    // A stop can land while that lookup's output is already in.
-    child::check()?;
+    if let Some(url) = target.pr_url() {
+        // A push since staging would make this verdict about a superseded head.
+        github::confirm_head(gh, url, &target.head_sha)?;
+        // A stop can land while that lookup's output is already in.
+        child::check()?;
+    }
     folder.keep = true;
     Ok(Finished {
         folder: folder.path.clone(),
@@ -197,7 +195,7 @@ impl Reason {
 
 /// Publish the verdict last so readers only see complete records. Returns
 /// the result and the PR comment's body.
-pub fn finalize(pr: &Pr, folder: &Path, at: &str) -> Result<(Value, String), String> {
+pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, String), String> {
     let folder = folder
         .canonicalize()
         .map_err(|e| format!("couldn't open {}: {e}", folder.display()))?;
@@ -264,15 +262,19 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str) -> Result<(Value, String), Str
     let size = size::read(&folder);
     let budget = read_optional(&folder.join("complexity.json"))?
         .and_then(|text| serde_json::from_str::<complexity::Budget>(&text).ok());
-    let about: Vec<String> = size
-        .iter()
-        .map(|s| format!("**Size:** {}", s.line()))
+    let branch = target.branch();
+    let advisory = branch.map(|b| format!("**Advisory branch review** against {}.", b.base_sha));
+    let about: Vec<String> = advisory
+        .into_iter()
+        .chain(size.iter().map(|s| format!("**Size:** {}", s.line())))
         .chain(budget.iter().map(|b| b.note.clone()))
         .collect();
     let models = crate::models::gather(&folder, &plan)?;
     let report = folder.join("report.html");
+    let link = target.pr_url().map(|url| url.url());
     let html = report::render(
-        pr,
+        link.as_deref(),
+        &target.head_sha,
         verdict,
         &reasons,
         &pending,
@@ -295,7 +297,7 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str) -> Result<(Value, String), Str
         }
     }
     let md = report::markdown(
-        pr,
+        &target.head_sha,
         verdict,
         &reasons,
         &about,
@@ -311,11 +313,16 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str) -> Result<(Value, String), Str
             json!({"expected": b.expected, "actual": b.actual, "limit": limit, "over": b.over}),
         );
     }
-    let result = json!({
-        "pr": pr.url.url(), "head_sha": pr.head_sha, "verdict": verdict,
+    let mut result = json!({
+        "pr": link, "head_sha": target.head_sha, "verdict": verdict,
         "reasons": reasons, "pending": pending, "report": report,
         "findings": crate::storage::findings(&folder), "size": size
     });
+    if let Some(b) = branch {
+        result["branch"] = json!(target.title);
+        result["base_sha"] = json!(b.base_sha);
+        result["uncommitted_changes"] = json!(b.uncommitted);
+    }
     let mut saved = result.clone();
     saved["at"] = json!(at);
     saved["guidance"] = json!(plan.guidance);

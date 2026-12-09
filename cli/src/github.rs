@@ -21,6 +21,10 @@ pub fn confirm_head(gh: Gh, pr: &PrUrl, head: &str) -> Result<(), String> {
 }
 
 pub const FIRST_REVIEW_COMMENTS: &str = "(PR comments intentionally not staged — first review on this PR; no prior bot probes exist for a reply to address)";
+
+/// `pr-comments.md` for a branch review, which has no PR thread.
+pub const NO_CONVERSATION: &str = "(no PR conversation — this is a branch review with no PR)";
+
 const COMMENTS_UNAVAILABLE: &str = "(PR comments unavailable — gh fetch failed)";
 const AUTO_POST: &str = "<!-- knightwatch-reviewer:auto-post -->";
 const AUTO_TRIGGER: &str = "<!-- knightwatch-reviewer:auto-trigger -->";
