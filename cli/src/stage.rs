@@ -1,9 +1,8 @@
 //! The review material that comes from the diff and the PR (§4.2), staged
 //! into the worktree's `.codex-scratch/` under the names the prompts use.
 
-use crate::branch::Branch;
 use crate::github::{self, Gh};
-use crate::pr::Pr;
+use crate::target::{Kind, Target};
 use crate::worktree::Worktree;
 use crate::{git, prompts, rounds, siblings};
 use std::fs;
@@ -61,21 +60,10 @@ pub struct Staged {
 /// Writes the review material into `.codex-scratch/`, replacing any the PR
 /// carries, and sibling copies into `.siblings/`. `earlier` is the PR's earlier reviews, oldest first; `home` is
 /// the user's home. An empty diff is an error.
+/// A branch review reads nothing from GitHub, and stages the owner's
+/// rulings as the PR thread.
 pub fn stage(
-    pr: &Pr,
-    wt: &Worktree,
-    earlier: &[EarlierReview],
-    home: &Path,
-    gh: Gh,
-) -> Result<Staged, String> {
-    stage_for(pr, None, wt, earlier, home, gh)
-}
-
-/// `stage`, for a PR or, given `branch`, a branch review: that reads
-/// nothing from GitHub, and stages the owner's rulings as the PR thread.
-pub(crate) fn stage_for(
-    pr: &Pr,
-    branch: Option<&Branch>,
+    target: &Target,
     wt: &Worktree,
     earlier: &[EarlierReview],
     home: &Path,
@@ -102,8 +90,8 @@ pub(crate) fn stage_for(
         &["log", "--pretty=format:%h %s", &format!("{base}..{head}")],
     )?;
     let touched = diff(dir, &["--no-renames", "--name-only", "-z"], &range)?;
-    if branch.is_none() {
-        github::confirm_head(gh, &pr.url, head)?;
+    if let Kind::Pr { url, .. } = &target.kind {
+        github::confirm_head(gh, url, head)?;
     }
     let loc_trend = rounds::loc_trend(dir, base, head, earlier);
     let listed = git::run(
@@ -111,28 +99,28 @@ pub(crate) fn stage_for(
         &["cat-file", "blob", &format!("{base}:.knightwatch/siblings")],
     )
     .unwrap_or_default();
-    let own = format!("{}/{}", pr.url.owner, pr.url.repo);
+    let own = format!("{}/{}", target.owner, target.repo);
     let search_roots = siblings::copy(dir, home, &listed, &own)?;
     let skipped = under_floor(changed_lines);
 
     // A banner needs earlier rounds, so a first review reads no comments.
-    let hosted = match (latest, branch) {
-        (Some(_), None) => github::hosted_posts(gh, &pr.url),
+    let hosted = match (latest, &target.kind) {
+        (Some(_), Kind::Pr { url, .. }) => github::hosted_posts(gh, url),
         _ => Vec::new(),
-    };
-    let base_label = match branch {
-        Some(b) => b.base.clone(),
-        None => format!("origin/{}", pr.base_branch),
     };
     let mut files = vec![
         ("review.md", review_md(dir, base)),
         (
             "review-task.md",
-            review_task(&scope, latest.is_some_and(|e| e.approved), &base_label),
+            review_task(
+                &scope,
+                latest.is_some_and(|e| e.approved),
+                &target.base_label(),
+            ),
         ),
         ("commits.md", trim(&commits).to_string()),
         ("file-history.md", file_history(dir, head, &touched)),
-        ("author-intent.md", author_intent(pr)),
+        ("author-intent.md", author_intent(target)),
         (
             "standards.md",
             standards(&home.join(".knightwatch/standards")),
@@ -146,7 +134,7 @@ pub(crate) fn stage_for(
         ("search-roots.md", search_roots),
         (
             "prior-art.md",
-            siblings::prior_art(&patch, dir, &own, pr.visibility == "public"),
+            siblings::prior_art(&patch, dir, &own, target.visibility == "public"),
         ),
         ("previous-review.md", rounds::previous_review(earlier)),
         (
@@ -156,13 +144,13 @@ pub(crate) fn stage_for(
         ("loc-trend.md", loc_trend),
         (
             "pr-comments.md",
-            match (latest, branch) {
-                (_, Some(b)) => match &b.rulings {
-                    Some(text) => github::rulings(&pr.author, &rounds::utc_now(), text),
+            match (latest, &target.kind) {
+                (_, Kind::Branch(b)) => match &b.rulings {
+                    Some(text) => github::rulings(&target.author, &rounds::utc_now(), text),
                     None => github::NO_CONVERSATION.to_string(),
                 },
-                (None, None) => github::FIRST_REVIEW_COMMENTS.to_string(),
-                (Some(_), None) => github::pr_comments(gh, &pr.url),
+                (None, Kind::Pr { .. }) => github::FIRST_REVIEW_COMMENTS.to_string(),
+                (Some(_), Kind::Pr { url, .. }) => github::pr_comments(gh, url),
             },
         ),
     ];
@@ -313,23 +301,22 @@ fn file_history(dir: &Path, head: &str, touched: &str) -> String {
 /// `author-intent.md` (`build_author_intent` in `lib/scratch.sh`): the title
 /// with control characters blanked, the description, and up to five linked
 /// issues as bare `owner/repo#N`.
-fn author_intent(pr: &Pr) -> String {
-    let title: String = pr
+fn author_intent(target: &Target) -> String {
+    let title: String = target
         .title
         .chars()
         .map(|c| if c.is_ascii_control() { ' ' } else { c })
         .collect();
     let mut out = format!(
         "## PR Title\n{title}\n\n## PR Description (author's own explanation)\n\n{}\n",
-        trim(&pr.body)
+        trim(&target.body)
     );
-    if !pr.linked_issues.is_empty() {
-        let issues: Vec<String> = pr
-            .linked_issues
-            .iter()
-            .take(5)
-            .map(|i| format!("- {i}"))
-            .collect();
+    let linked = match &target.kind {
+        Kind::Pr { linked_issues, .. } => linked_issues.as_slice(),
+        Kind::Branch(_) => &[],
+    };
+    if !linked.is_empty() {
+        let issues: Vec<String> = linked.iter().take(5).map(|i| format!("- {i}")).collect();
         out.push_str(&format!(
             "\n## Linked issues (this PR closes)\n\n{}\n",
             issues.join("\n")
@@ -359,21 +346,29 @@ mod tests {
 
     #[test]
     fn author_intent_has_title_body_and_issues() {
-        let mut pr = Pr {
-            url: PrUrl::parse("https://github.com/o/r/pull/1").unwrap(),
+        let url = PrUrl::parse("https://github.com/o/r/pull/1").unwrap();
+        let mut pr = Target {
+            owner: "o".into(),
+            repo: "r".into(),
             title: "Fix\tthe\nthing".into(),
             body: "Because.\n".into(),
             author: "a".into(),
             head_sha: "h".into(),
-            base_branch: "main".into(),
             visibility: "public".into(),
-            linked_issues: vec!["o/r#3".into()],
+            kind: Kind::Pr {
+                remote: url.git_url(),
+                url,
+                base_branch: "main".into(),
+                linked_issues: vec!["o/r#3".into()],
+            },
         };
         assert_eq!(
             author_intent(&pr),
             "## PR Title\nFix the thing\n\n## PR Description (author's own explanation)\n\nBecause.\n\n## Linked issues (this PR closes)\n\n- o/r#3"
         );
-        pr.linked_issues.clear();
+        if let Kind::Pr { linked_issues, .. } = &mut pr.kind {
+            linked_issues.clear();
+        }
         assert!(author_intent(&pr).ends_with("explanation)\n\nBecause."));
     }
 

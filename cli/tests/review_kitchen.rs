@@ -4,8 +4,9 @@
 
 use knightwatch::kitchen::Kitchen;
 use knightwatch::plan::Plan;
-use knightwatch::pr::{Pr, PrUrl};
+use knightwatch::pr::PrUrl;
 use knightwatch::review;
+use knightwatch::target::{Kind, Target};
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -14,6 +15,8 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+const URL: &str = "https://github.com/acme/widgets/pull/7";
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -125,16 +128,21 @@ esac
         }
     }
 
-    fn pr(&self) -> Pr {
-        Pr {
-            url: PrUrl::parse("https://github.com/acme/widgets/pull/7").unwrap(),
+    fn pr(&self) -> Target {
+        Target {
+            owner: "acme".into(),
+            repo: "widgets".into(),
             title: "Add b".into(),
             body: "Adds b.".into(),
             author: "octo".into(),
             head_sha: self.head.clone(),
-            base_branch: "main".into(),
             visibility: "private".into(),
-            linked_issues: vec![],
+            kind: Kind::Pr {
+                url: PrUrl::parse("https://github.com/acme/widgets/pull/7").unwrap(),
+                remote: format!("file://{}", self.origin.display()),
+                base_branch: "main".into(),
+                linked_issues: vec![],
+            },
         }
     }
 
@@ -146,11 +154,9 @@ esac
     }
 
     fn run(&self, deadline: Duration, stop: &Arc<AtomicBool>) -> Result<review::Finished, String> {
-        let remote = format!("file://{}", self.origin.display());
         review::run(
             &self.pr(),
             &self.home,
-            &remote,
             &head_only_gh(&self.head),
             &self.kitchen(),
             review::Options {
@@ -177,6 +183,7 @@ esac
             &bin.join("gh"),
             &format!(
                 r#"#!/bin/sh
+echo "$*" >> "{k}/gh-calls"
 case "$1 $2" in
   "pr view") if [ "$5" != headRefOid ]; then
                printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"{head}","baseRefName":"main"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}"
@@ -186,7 +193,11 @@ case "$1 $2" in
              else
                printf '{{"headRefOid":"{head}"}}\n'
              fi ;;
-  "repo view") echo '{{"visibility":"PRIVATE"}}' ;;
+  "repo view") case "$3" in
+                 acme/widgets|https://github.com/acme/widgets.git) ;;
+                 *) echo "no such repository $3" >&2; exit 1 ;;
+               esac
+               echo '{{"nameWithOwner":"acme/widgets","visibility":"PRIVATE","defaultBranchRef":{{"name":"main"}}}}' ;;
   # A red check, which knightwatch must never read.
   "pr checks") touch "{k}/checks-read"
                echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]' ;;
@@ -259,7 +270,9 @@ fi
 # the output file their ticket named.
 worktree=$(sed -n 's/^  "worktree": "\([^"]*\)".*/\1/p' "$folder/plan.json")
 # What the cooks would read of the PR thread, kept past the worktree.
-cp "$worktree/.codex-scratch/pr-comments.md" "$folder/staged-pr-comments.md"
+cp -R "$worktree/.codex-scratch" "$folder/staged"
+# A test's hook, run mid-review with the worktree.
+if [ -x "{k}/during" ]; then "{k}/during" "$worktree"; fi
 sessions="$HOME/.codex/sessions/2026/12/04"
 mkdir -p "$sessions"
 session() {{
@@ -297,6 +310,37 @@ echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"
         );
     }
 
+    /// The caller's checkout for a branch review: branch `feature` at the
+    /// PR's head, one commit past `origin/main`, with origin on GitHub.
+    fn checkout(&self) -> PathBuf {
+        let checkout = self.root.join("checkout");
+        if !checkout.exists() {
+            git(&self.root, &["clone", "--quiet", "origin", "checkout"]);
+            git(
+                &checkout,
+                &["fetch", "--quiet", "origin", "pull/7/head:feature"],
+            );
+            git(&checkout, &["switch", "--quiet", "feature"]);
+            let origin = "https://github.com/acme/widgets.git";
+            git(&checkout, &["remote", "set-url", "origin", origin]);
+        }
+        checkout
+    }
+
+    fn branch(&self, args: &[&str]) -> std::process::Output {
+        let checkout = self.checkout();
+        let mut command = self.command();
+        command
+            .current_dir(checkout)
+            .args(["review", "branch"])
+            .args(args);
+        command.output().unwrap()
+    }
+
+    fn gh_calls(&self) -> String {
+        fs::read_to_string(self.kh.join("gh-calls")).unwrap_or_default()
+    }
+
     fn pr_folder(&self) -> PathBuf {
         self.home.join(".knightwatch/repos/acme/widgets/pr-7")
     }
@@ -323,7 +367,7 @@ echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"
 #[test]
 fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let mut fx = Fx::new();
-    let url = fx.pr().url.url();
+    let url = URL.to_string();
     fx.install_approving_sous();
     let first = fx.answer(&["review", "pr", &url], "Adds b.");
     let checked = fx.answer(&["check", &url], "Adds b.");
@@ -514,7 +558,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert!(plan.re_review);
     // Through gh's real error path, a stranger's 404 is a definite no: the
     // comment is dropped and the thread is still complete.
-    let thread = fs::read_to_string(folder.join("staged-pr-comments.md")).unwrap();
+    let thread = fs::read_to_string(folder.join("staged/pr-comments.md")).unwrap();
     assert!(
         thread.ends_with("### @me (operator) — x\n\n> Probe 1 is intended."),
         "{thread}"
@@ -575,7 +619,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
 fn a_failing_github_check_does_not_block_an_approved_review() {
     let fx = Fx::new();
     fx.install_approving_sous();
-    let url = fx.pr().url.url();
+    let url = URL.to_string();
     let verdict = fx.answer(&["review", "pr", &url, "--no-post"], "Adds b.");
     assert_eq!(verdict["verdict"], "APPROVED");
     assert_eq!(verdict["reasons"], json!([]));
@@ -587,7 +631,7 @@ fn a_failing_github_check_does_not_block_an_approved_review() {
 fn a_push_during_the_review_saves_and_posts_nothing() {
     let fx = Fx::new();
     fx.install_approving_sous();
-    let url = fx.pr().url.url();
+    let url = URL.to_string();
     let moved = "b".repeat(40);
     let stopped = |args: &[&str]| {
         let out = fx.command().args(args).output().unwrap();
@@ -805,4 +849,235 @@ fn ctrl_c_on_the_binary_exits_2_and_leaves_nothing() {
         log.lines().all(|l| l.split('|').nth(1) == Some("")),
         "{log}"
     );
+}
+
+fn json_out(out: &std::process::Output) -> Value {
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn a_branch_review_is_advisory_pinned_and_reads_only_the_repo_and_login() {
+    let fx = Fx::new();
+    fx.install_approving_sous();
+    let checkout = fx.checkout();
+    let base = git(&checkout, &["rev-parse", "origin/main"]);
+    fs::write(checkout.join("a.txt"), "edited, not committed\n").unwrap();
+    fs::write(checkout.join("desc.md"), "Adds b, for the whole branch.\n").unwrap();
+    // A tag named like the branch doesn't change its name.
+    git(&checkout, &["tag", "feature", &base]);
+    // Mid-review: whether the worktree is detached and where, then a commit
+    // in the caller's checkout.
+    script(
+        &fx.kh.join("during"),
+        &format!(
+            "#!/bin/sh\nset -e\n{{ git -C \"$1\" rev-parse --abbrev-ref HEAD; git -C \"$1\" rev-parse HEAD; }} > \"{k}/worktree-head\"\n\
+             cd \"{c}\" && echo late > c.txt && git add c.txt && git -c user.name=F -c user.email=f@example.com commit --quiet -m late\nrm \"$0\"\n",
+            k = fx.kh.display(),
+            c = checkout.display()
+        ),
+    );
+    let first = json_out(&fx.branch(&["--description", "desc.md"]));
+    assert_eq!(first["verdict"], "APPROVED");
+    assert_eq!(first["pr"], Value::Null);
+    assert_eq!(first["comment"], Value::Null);
+    assert_eq!(first["branch"], "feature");
+    assert_eq!(first["head_sha"], fx.head.as_str());
+    assert_eq!(first["base_sha"], base.as_str());
+    assert_eq!(first["uncommitted_changes"], true);
+    // Only the repository and the login were asked for: nothing posted.
+    assert_eq!(
+        fx.gh_calls(),
+        "repo view https://github.com/acme/widgets.git --json nameWithOwner,visibility,defaultBranchRef\napi user --jq .login\n"
+    );
+    let worktree_head = fs::read_to_string(fx.kh.join("worktree-head")).unwrap();
+    assert_eq!(worktree_head, format!("HEAD\n{}\n", fx.head));
+    assert_ne!(git(&checkout, &["rev-parse", "HEAD"]), fx.head);
+    let report = PathBuf::from(first["report"].as_str().unwrap());
+    let folder = report.parent().unwrap();
+    assert_eq!(
+        folder.parent().unwrap(),
+        fx.home
+            .join(".knightwatch/repos/acme/widgets/branch-feature")
+            .join(&fx.head)
+    );
+    let staged = |name: &str| fs::read_to_string(folder.join("staged").join(name)).unwrap();
+    let diff = staged("diff.patch");
+    assert!(diff.contains("+++ b/b.txt"), "{diff}");
+    assert!(!diff.contains("c.txt") && !diff.contains("a.txt"), "{diff}");
+    assert_eq!(
+        staged("pr-comments.md"),
+        knightwatch::github::NO_CONVERSATION
+    );
+    assert_eq!(
+        staged("author-intent.md"),
+        "## PR Title\nfeature\n\n## PR Description (author's own explanation)\n\nAdds b, for the whole branch."
+    );
+    // Named as no PR could be, with no step told to fetch from a PR.
+    for prompt in fs::read_dir(folder.join("prompts")).unwrap() {
+        let text = fs::read_to_string(prompt.unwrap().path()).unwrap();
+        assert!(!text.contains("acme/widgets#") && !text.contains("gh pr diff N"));
+    }
+    let security = fs::read_to_string(folder.join("prompts/security.md")).unwrap();
+    assert!(
+        security.contains("**PR:** acme/widgets@feature\n"),
+        "{security}"
+    );
+    assert!(security.contains("**Repository visibility:** private\n"));
+    let html = fs::read_to_string(&report).unwrap();
+    assert!(html.contains(&format!(
+        "Advisory branch review of feature: head {} against origin/main at {base}",
+        fx.head
+    )));
+    assert!(html.contains("Uncommitted changes to tracked files were not included."));
+    assert_eq!(git(&checkout, &["worktree", "list"]).lines().count(), 1);
+    assert!(
+        !fx.home
+            .join(".knightwatch/work/acme/widgets/branch-feature")
+            .exists()
+    );
+
+    // The same head and base is answered from the saved review; a base
+    // that moved is reviewed again, never reported as evaluated.
+    let opens = || fx.calls().iter().filter(|c| *c == "open --detach").count();
+    let pinned = ["--head", fx.head.as_str()];
+    assert_eq!(json_out(&fx.branch(&pinned))["report"], first["report"]);
+    assert_eq!(opens(), 1);
+    let moved = git(
+        &checkout,
+        &[
+            "commit-tree",
+            "-p",
+            &base,
+            "-m",
+            "moved",
+            &format!("{base}^{{tree}}"),
+        ],
+    );
+    git(
+        &checkout,
+        &["update-ref", "refs/remotes/origin/main", &moved],
+    );
+    let rerun = json_out(&fx.branch(&pinned));
+    assert_eq!((opens(), &rerun["base_sha"]), (2, &json!(moved)));
+    assert_ne!(rerun["report"], first["report"]);
+    assert_eq!(json_out(&fx.branch(&pinned))["report"], rerun["report"]);
+    assert_eq!(opens(), 2);
+
+    // check and merge answer for the PR alone, even at the approved head.
+    for args in [vec!["check", URL], vec!["merge", URL, "--", "--squash"]] {
+        let out = fx.command().args(&args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(answer["reasons"][0]["code"], "no_review", "{answer}");
+    }
+    assert!(!fx.gh_calls().contains("pr merge"));
+    println!(
+        "branch review exit 0: {} at {}, pr null",
+        first["verdict"], fx.head
+    );
+}
+
+#[test]
+fn head_pins_an_earlier_commit_and_rulings_are_the_operators_thread() {
+    let fx = Fx::new();
+    fx.install_approving_sous();
+    let checkout = fx.checkout();
+    fs::write(checkout.join("d.txt"), "later\n").unwrap();
+    git(&checkout, &["add", "d.txt"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Add d"]);
+    fs::write(checkout.join("rulings.txt"), "Probe 2 is deferred.\n").unwrap();
+    let result = json_out(&fx.branch(&["--head", "HEAD~1", "--rulings", "rulings.txt"]));
+    assert_eq!(result["head_sha"], fx.head.as_str());
+    assert_eq!(result["uncommitted_changes"], false);
+    let folder = Path::new(result["report"].as_str().unwrap())
+        .parent()
+        .unwrap();
+    assert!(
+        !fs::read_to_string(folder.join("staged/diff.patch"))
+            .unwrap()
+            .contains("d.txt")
+    );
+    let thread = fs::read_to_string(folder.join("staged/pr-comments.md")).unwrap();
+    assert!(
+        thread.starts_with(
+            "# PR comments\n\nThe human comment thread on this PR (operators: me and repo admins)"
+        ),
+        "{thread}"
+    );
+    assert!(
+        thread.contains("\n\n## PR thread\n\n### @me (operator) — ")
+            && thread.ends_with("Z\n\n> Probe 2 is deferred."),
+        "{thread}"
+    );
+}
+
+#[test]
+fn branch_refusals_and_wrong_review_forms_exit_2_and_make_nothing() {
+    let fx = Fx::new();
+    let checkout = fx.checkout();
+    let refused = |args: &[&str]| {
+        let out = fx
+            .command()
+            .current_dir(&checkout)
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(
+            (out.status.code(), out.stdout.len()),
+            (Some(2), 0),
+            "{args:?}: {stderr}"
+        );
+        assert_eq!(stderr.lines().count(), 1, "{args:?}: {stderr}");
+        assert!(!fx.home.join(".knightwatch").exists(), "{args:?}");
+        stderr
+    };
+    assert!(refused(&["review"]).contains("knightwatch review branch"));
+    refused(&["review", URL]);
+    refused(&["review", "branch", "--no-post"]);
+    refused(&["review", "pr", URL, "--head", "HEAD"]);
+    let branch = |args: &[&str]| refused(&[&["review", "branch"], args].concat());
+    assert!(branch(&["--description", "missing.md"]).contains("couldn't read missing.md"));
+    assert!(branch(&["--base", "origin/nope"]).contains("run git fetch"));
+    git(
+        &checkout,
+        &["switch", "--quiet", "-c", "other", "origin/main"],
+    );
+    fs::write(checkout.join("o.txt"), "other\n").unwrap();
+    git(&checkout, &["add", "o.txt"]);
+    git(&checkout, &["commit", "--quiet", "-m", "other"]);
+    git(&checkout, &["switch", "--quiet", "feature"]);
+    assert!(branch(&["--head", "other"]).contains("is not on the current branch feature"));
+    // origin isn't GitHub, though upstream is; then there is no origin.
+    let secret = "https://user:token@example.com/widgets.git";
+    git(
+        &checkout,
+        &[
+            "remote",
+            "add",
+            "upstream",
+            "https://github.com/acme/widgets.git",
+        ],
+    );
+    git(&checkout, &["remote", "set-url", "origin", secret]);
+    assert_eq!(
+        branch(&[]),
+        "knightwatch: origin isn't a GitHub repository gh can see\n"
+    );
+    git(&checkout, &["remote", "remove", "origin"]);
+    assert!(branch(&[]).contains("no origin remote"));
+    git(&checkout, &["switch", "--quiet", "--detach"]);
+    assert!(branch(&[]).contains("git switch -c <name>"));
+    for call in fx.gh_calls().lines() {
+        assert!(
+            call.starts_with("repo view ") || call == "api user --jq .login",
+            "{call}"
+        );
+    }
 }

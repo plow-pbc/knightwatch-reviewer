@@ -1,6 +1,7 @@
 //! The PR argument, and the PR as `gh` describes it.
 
 use crate::github::Gh;
+use crate::target::{Kind, Target};
 use serde::Deserialize;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -52,21 +53,6 @@ impl PrUrl {
     }
 }
 
-/// The PR as GitHub has it now.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pr {
-    pub url: PrUrl,
-    pub title: String,
-    pub body: String,
-    pub author: String,
-    pub head_sha: String,
-    pub base_branch: String,
-    /// `public`, `private` or `internal`.
-    pub visibility: String,
-    /// Issues the PR closes, as `owner/repo#N`.
-    pub linked_issues: Vec<String>,
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct View {
@@ -101,7 +87,8 @@ struct Repo {
     visibility: String,
 }
 
-pub fn look_up(url: &PrUrl) -> Result<Pr, String> {
+/// The PR as GitHub has it now.
+pub fn look_up(url: &PrUrl) -> Result<Target, String> {
     let view: View = json(&gh(&[
         "pr",
         "view",
@@ -111,24 +98,29 @@ pub fn look_up(url: &PrUrl) -> Result<Pr, String> {
     ])?)?;
     let slug = format!("{}/{}", url.owner, url.repo);
     let repo: Repo = json(&gh(&["repo", "view", &slug, "--json", "visibility"])?)?;
-    Ok(Pr {
-        url: url.clone(),
+    Ok(Target {
+        owner: url.owner.clone(),
+        repo: url.repo.clone(),
         title: view.title,
         body: view.body,
         author: view.author.login,
         head_sha: view.head_ref_oid,
-        base_branch: view.base_ref_name,
         visibility: repo.visibility.to_lowercase(),
-        linked_issues: view
-            .closing_issues_references
-            .iter()
-            .map(|i| {
-                format!(
-                    "{}/{}#{}",
-                    i.repository.owner.login, i.repository.name, i.number
-                )
-            })
-            .collect(),
+        kind: Kind::Pr {
+            url: url.clone(),
+            remote: url.git_url(),
+            base_branch: view.base_ref_name,
+            linked_issues: view
+                .closing_issues_references
+                .iter()
+                .map(|i| {
+                    format!(
+                        "{}/{}#{}",
+                        i.repository.owner.login, i.repository.name, i.number
+                    )
+                })
+                .collect(),
+        },
     })
 }
 

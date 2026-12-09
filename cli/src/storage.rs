@@ -16,20 +16,6 @@ pub fn pr_dir(home: &Path, url: &PrUrl) -> PathBuf {
         .join(format!("pr-{}", url.number))
 }
 
-/// A branch's reviews, beside its repo's PRs.
-pub fn branch_dir(home: &Path, url: &PrUrl, branch: &str) -> PathBuf {
-    home.join(".knightwatch/repos")
-        .join(&url.owner)
-        .join(&url.repo)
-        .join(branch_folder(branch))
-}
-
-/// `branch-<name>`, with `/` in the name encoded so the folder stays one
-/// level.
-pub fn branch_folder(branch: &str) -> String {
-    format!("branch-{}", branch.replace('%', "%25").replace('/', "%2F"))
-}
-
 pub struct FrozenIntent {
     pub intent: String,
     pub complexity: Budget,
@@ -52,6 +38,9 @@ struct SavedVerdict {
     report: PathBuf,
     #[serde(default)]
     guidance: Option<String>,
+    /// A branch review's pinned base tip.
+    #[serde(default)]
+    base_sha: Option<String>,
 }
 
 struct SavedReview {
@@ -88,12 +77,8 @@ pub fn findings(folder: &Path) -> Value {
 pub struct History(Vec<SavedReview>);
 
 impl History {
-    pub fn load(home: &Path, url: &PrUrl) -> Result<Self, String> {
-        Self::load_dir(&pr_dir(home, url))
-    }
-
     /// The reviews saved in `dir`, a PR's or a branch's folder.
-    pub fn load_dir(dir: &Path) -> Result<Self, String> {
+    pub fn load(dir: &Path) -> Result<Self, String> {
         let mut reviews = Vec::new();
         for sha in subdirs(dir)? {
             for folder in subdirs(&sha)? {
@@ -157,11 +142,19 @@ impl History {
         self.0.iter().rev().find(|r| r.saved.head_sha == head)
     }
 
-    /// The newest review of `head`, if complete and run with `guidance`:
-    /// when it ran, and its folder. Its steps need not run again.
-    pub fn reusable(&self, head: &str, guidance: Option<&str>) -> Option<(String, &Path)> {
+    /// The newest review of `head`, if complete and run with `guidance`
+    /// against `base_sha` (a branch review's; None for a PR): when it ran,
+    /// and its folder. Its steps need not run again.
+    pub fn reusable(
+        &self,
+        head: &str,
+        base_sha: Option<&str>,
+        guidance: Option<&str>,
+    ) -> Option<(String, &Path)> {
         let review = self.newest_for_head(head)?;
-        (review.complete() && review.saved.guidance.as_deref() == guidance)
+        (review.complete()
+            && review.saved.guidance.as_deref() == guidance
+            && review.saved.base_sha.as_deref() == base_sha)
             .then(|| (review.saved.at.clone(), review.folder.as_path()))
     }
 
@@ -192,7 +185,7 @@ impl History {
 pub fn check(url: &PrUrl) -> Result<Value, String> {
     let head = pr::head(&pr::gh, url)?;
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
-    Ok(History::load(Path::new(&home), url)?.answer(url, &head))
+    Ok(History::load(&pr_dir(Path::new(&home), url))?.answer(url, &head))
 }
 
 /// The verdict this review last posted to the PR, from `posted.json`.

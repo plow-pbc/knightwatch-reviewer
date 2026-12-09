@@ -3,7 +3,6 @@
 
 use crate::guidance::Outcome;
 use crate::models::StepModel;
-use crate::pr::Pr;
 use crate::review::Reason;
 use std::fmt::Write;
 
@@ -121,7 +120,7 @@ const COMMENT_LIMIT: usize = 65536;
 /// GitHub's limit are left out, from the last, for a note; if even none
 /// fit, only the verdict, its reasons and the note are left.
 pub(crate) fn markdown(
-    pr: &Pr,
+    head_sha: &str,
     verdict: &str,
     reasons: &[Reason],
     about: &[String],
@@ -132,7 +131,7 @@ pub(crate) fn markdown(
     let mut head = format!(
         "{}\n## knightwatch: {verdict}\n\nReviewed commit {}.\n",
         crate::github::CLI_MARKER,
-        pr.head_sha
+        head_sha
     );
     for line in about {
         head += &format!("\n{line}\n");
@@ -193,26 +192,15 @@ fn escaped(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pr::PrUrl;
 
     #[test]
     fn the_comment_drops_steps_from_the_end_to_fit_github() {
-        let pr = Pr {
-            url: PrUrl::parse("https://github.com/acme/widgets/pull/7").unwrap(),
-            title: String::new(),
-            body: String::new(),
-            author: String::new(),
-            head_sha: "abc".into(),
-            base_branch: String::new(),
-            visibility: String::new(),
-            linked_issues: vec![],
-        };
         let comment = |size: usize, review: &str| {
             let steps: Vec<(String, String)> = ["shape", "tests", "copy"]
                 .iter()
                 .map(|s| (s.to_string(), "x".repeat(size)))
                 .collect();
-            markdown(&pr, "APPROVED", &[], &[], None, Some(review), &steps)
+            markdown("abc", "APPROVED", &[], &[], None, Some(review), &steps)
         };
         let note = "\n\nThe rest didn't fit here; each step's output is in the review's accepted/ folder on the machine that ran it.\n\n---\n<sub>";
         let small = comment(10, "Ready.");
