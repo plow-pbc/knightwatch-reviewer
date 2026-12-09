@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 pub struct Branch {
     /// The caller's checkout: the review's worktree is added from it.
     pub checkout: PathBuf,
-    pub name: String,
     /// The base ref as given, e.g. `origin/main`.
     pub base: String,
     /// The base's tip at start.
@@ -112,14 +111,13 @@ pub fn look_up(dir: &Path, args: &Args, gh: Gh) -> Result<Target, String> {
     Ok(Target {
         owner: owner.into(),
         repo: repo_name.into(),
-        title: name.clone(),
+        title: name,
         body,
         author,
         head_sha,
         visibility: repo.visibility.to_lowercase(),
         kind: Kind::Branch(Branch {
             checkout,
-            name,
             base,
             base_sha,
             rulings,
