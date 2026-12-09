@@ -102,9 +102,9 @@ _pr_comments_from_json() {
     local thread
     thread=$(printf '%s' "$base" | jq -r --argjson ops "$operators_json" --argjson trusted "$trusted_json" '
         .[]
-        | select([.user.login] | inside($trusted))
+        | select(.user.login | IN($trusted[]))
         | select(.body != "")
-        | "### @\(.user.login) (\(if [.user.login] | inside($ops) then "operator" else "participant" end)) — \(.created_at)\n\n\(.body | split("\n") | map("> " + .) | join("\n"))\n"
+        | "### @\(.user.login) (\(if .user.login | IN($ops[]) then "operator" else "participant" end)) — \(.created_at)\n\n\(.body | split("\n") | map("> " + .) | join("\n"))\n"
     ' 2>/dev/null)
 
     # A thread emptied by UNVERIFIABLE participants is not an empty thread. The
