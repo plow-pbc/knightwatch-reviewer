@@ -184,17 +184,9 @@ case "$1 $2" in
                printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"{head}","baseRefName":"main"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}"
              fi ;;
   "repo view") echo '{{"visibility":"PRIVATE"}}' ;;
-  "pr checks") if [ -f "{k}/ci-red" ]; then
-                 echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]'
-               elif [ -f "{k}/ci-transition" ]; then
-                 if [ -s "{k}/cwd" ] && [ -f "$(cat "{k}/cwd")/result.json" ]; then
-                   echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]'
-                 else
-                   echo '[{{"name":"test","state":"PENDING","bucket":"pending"}}]'
-                 fi
-               # As gh --json answers: passing CI, and the hosted reviewer's
-               # own failing status, which is not CI.
-               else echo '[{{"name":"build","state":"SUCCESS","bucket":"pass"}},{{"name":"knightwatch","state":"FAILURE","bucket":"fail"}}]'; fi ;;
+  # A red check, which knightwatch must never read.
+  "pr checks") touch "{k}/checks-read"
+               echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]' ;;
   "api --paginate") cat "{k}/comments" 2>/dev/null || echo '[[]]' ;;
   "api user") echo me ;;
   # As gh answers for a user who is no collaborator.
@@ -402,12 +394,6 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert_eq!(reused["report"], first["report"]);
     assert_eq!(opens(&fx), 1);
     assert!(!fx.kh.join("posted").exists());
-    // A check that turned red since changes nothing: GitHub checks never
-    // decide the verdict.
-    fs::write(fx.kh.join("ci-red"), "").unwrap();
-    assert_eq!(fx.answer(&["review", &url], "Adds b."), reused);
-    assert!(!fx.kh.join("posted").exists());
-    fs::remove_file(fx.kh.join("ci-red")).unwrap();
     // --no-post writes nothing to GitHub, and still saves the comment.
     let forced = fx.answer(&["review", &url, "--no-post", "--force"], "Adds b.");
     assert_eq!((opens(&fx), &forced["verdict"]), (2, &first["verdict"]));
@@ -563,7 +549,6 @@ fn a_failing_github_check_does_not_block_an_approved_review() {
     let fx = Fx::new();
     fx.install_approving_sous();
     let url = fx.pr().url.url();
-    fs::write(fx.kh.join("ci-transition"), "").unwrap();
     // Failing to post changes neither the verdict nor the exit code.
     fs::write(fx.kh.join("post-fails"), "").unwrap();
     let out = fx.command().args(["review", &url]).output().unwrap();
@@ -585,10 +570,8 @@ fn a_failing_github_check_does_not_block_an_approved_review() {
     assert_eq!(verdict["comment"], Value::Null);
     assert_eq!(verdict["verdict"], "APPROVED");
     assert_eq!(verdict["reasons"], json!([]));
-    println!(
-        "CI failed during review; exit 0 with {}",
-        verdict["verdict"]
-    );
+    assert!(!fx.kh.join("checks-read").exists());
+    println!("red check never read; exit 0 with {}", verdict["verdict"]);
 }
 
 #[test]

@@ -22,10 +22,9 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       latest review is complete and ran with the same guidance is answered
       from it in seconds, and posted only if that verdict isn't on the PR
       yet; --force reviews it again. --no-post writes nothing to GitHub:
-      comment is null, comment.md is still saved. The reviewers see the
-      PR's GitHub checks; the checks themselves never block approval.
-      Use --guidance to run code during review. Its text appears in the
-      PR comment:
+      comment is null, comment.md is still saved. GitHub checks are not
+      read: --guidance is the only way to run tests during review. Its
+      text appears in the PR comment:
         knightwatch review https://github.com/acme/app/pull/7 \\
           --guidance \"run just test\"
   knightwatch check URL

@@ -1,7 +1,7 @@
 //! The review material that comes from the diff and the PR (§4.2), staged
 //! into the worktree's `.codex-scratch/` under the names the prompts use.
 
-use crate::github::{self, Ci, Gh};
+use crate::github::{self, Gh};
 use crate::pr::Pr;
 use crate::worktree::Worktree;
 use crate::{git, prompts, rounds, siblings};
@@ -12,6 +12,9 @@ pub const SCRATCH: &str = ".codex-scratch";
 
 /// The REVIEW.md for a repo without one, shared with the fleet.
 pub const DEFAULT_REVIEW_MD: &str = include_str!("../../prompts/default-review.md");
+
+/// `test-results.md` until a guided run, if planned, replaces it.
+pub const NO_TEST_RUN: &str = "**Result:** not run (no guidance was given, so no code ran)\n";
 
 /// A plain patch, whatever diff tool the user configured.
 const DIFF_FLAGS: [&str; 2] = ["--no-ext-diff", "--no-color"];
@@ -50,7 +53,6 @@ pub struct Staged {
     pub scope: Scope,
     /// Additions plus deletions in `diff.patch`.
     pub changed_lines: u64,
-    pub ci: Ci,
     /// Specialists under their floor, which don't run.
     pub skipped: Vec<&'static str>,
 }
@@ -86,7 +88,7 @@ pub fn stage(
         &["log", "--pretty=format:%h %s", &format!("{base}..{head}")],
     )?;
     let touched = diff(dir, &["--no-renames", "--name-only", "-z"], &range)?;
-    let ci = github::read_ci(gh, &pr.url, head)?;
+    github::confirm_head(gh, &pr.url, head)?;
     let loc_trend = rounds::loc_trend(dir, base, head, earlier);
     let listed = git::run(
         dir,
@@ -120,7 +122,7 @@ pub fn stage(
             trim(prompts::file("probe-schema.md").unwrap()).to_string(),
         ),
         ("dead-code-static.md", String::new()),
-        ("test-results.md", github::test_results(&ci, head)),
+        ("test-results.md", NO_TEST_RUN.to_string()),
         ("search-roots.md", search_roots),
         (
             "prior-art.md",
@@ -163,7 +165,6 @@ pub fn stage(
     Ok(Staged {
         scope,
         changed_lines,
-        ci,
         skipped,
     })
 }
