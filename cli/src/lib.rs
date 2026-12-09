@@ -2,6 +2,7 @@
 //! developer's own machine, and answers APPROVED or NOT APPROVED.
 
 pub mod accept;
+pub mod branch;
 pub mod child;
 pub mod complexity;
 pub mod formats;
@@ -21,6 +22,7 @@ pub mod siblings;
 pub mod size;
 pub mod stage;
 pub mod storage;
+pub mod target;
 pub mod worktree;
 
 /// Exit codes: approved or merged; not approved; anything else.
