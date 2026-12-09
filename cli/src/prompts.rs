@@ -67,12 +67,14 @@ pub fn steps() -> Vec<String> {
 /// What fills a prompt's placeholders.
 #[derive(Debug, Clone)]
 pub struct Facts {
-    /// `owner/repo#N`.
+    /// `owner/repo#N`, or a branch review's `owner/repo@branch`.
     pub pr_id: String,
     pub pr_title: String,
     pub pr_url: String,
     pub pr_author: String,
     pub repo_visibility: String,
+    /// False for a branch review: no PR to recover from or stay public on.
+    pub has_pr: bool,
 }
 
 /// `step`'s prompt: the policy, then the step's template with its
@@ -104,6 +106,17 @@ pub fn assemble(step: &str, facts: &Facts) -> Result<String, String> {
         text.to_string()
     } else {
         return Err(format!("no prompt for step {step:?}"));
+    };
+    // A branch review has no PR to recover inputs from, and posts nothing
+    // that must already be public on one.
+    let pr_only = |p: &&str| p.contains("gh pr diff") || p.starts_with("**Privacy.**");
+    let template = match facts.has_pr {
+        true => template,
+        false => template
+            .split("\n\n")
+            .filter(|p| !pr_only(p))
+            .collect::<Vec<_>>()
+            .join("\n\n"),
     };
     let unfilled: Vec<&str> = placeholders(&template)
         .filter(|p| !subs.iter().any(|(k, _)| k == p))

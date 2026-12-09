@@ -3,10 +3,10 @@
 mod common;
 
 use common::{AT, finished_review, finished_review_with_guidance};
-use knightwatch::pr::{Pr, PrUrl};
 use knightwatch::prompts::{Facts, assemble};
 use knightwatch::review::finalize;
 use knightwatch::storage::History;
+use knightwatch::target::Target;
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -19,17 +19,8 @@ const URL: &str = "https://github.com/acme/widgets/pull/7";
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NEXT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-fn pr() -> Pr {
-    Pr {
-        url: PrUrl::parse(URL).unwrap(),
-        title: "Add widget totals".into(),
-        body: "Totals.".into(),
-        author: "octo".into(),
-        head_sha: HEAD.into(),
-        base_branch: "main".into(),
-        visibility: "public".into(),
-        linked_issues: vec![],
-    }
+fn pr() -> Target {
+    common::pr(HEAD, "https://github.com/acme/widgets.git")
 }
 
 /// A fake `gh` answering `pr view` and `repo view` for acme/widgets#7, or
@@ -160,7 +151,7 @@ fn anything_but_a_full_pr_url_exits_2_with_one_line() {
         );
     }
     fails(&run("ok", &["frobnicate"]));
-    fails(&run("ok", &["review", URL, "--guidance"]));
+    fails(&run("ok", &["review", "pr", URL, "--guidance"]));
 }
 
 #[test]
@@ -449,7 +440,7 @@ fn incomplete_review_is_listed_but_cannot_be_an_incremental_baseline() {
     assert_eq!(shown["reviews"][0]["sha"], NEXT);
     assert_eq!(shown["reviews"][0]["verdict"], "NOT APPROVED");
 
-    let history = History::load(dir.path(), &pr.url).unwrap();
+    let history = History::load(dir.path(), pr.pr_url().unwrap()).unwrap();
     let earlier = history.earlier().unwrap();
     assert_eq!(earlier.len(), 1, "{earlier:?}");
     assert_eq!(earlier[0].sha, HEAD);
@@ -589,7 +580,8 @@ fn help_and_version_are_plain_text() {
         let r = run("ok", &args);
         assert_eq!((r.code, &r.stdout), (0, &help));
     }
-    assert!(help.contains("knightwatch review URL"));
+    assert!(help.contains("knightwatch review pr URL"));
+    assert!(help.contains("knightwatch review branch [--head COMMIT]"));
     assert!(!help.contains("knightwatch accept") && !help.contains("knightwatch prompt"));
     for code in [
         "needs_changes",
@@ -620,6 +612,7 @@ fn a_copied_binary_assembles_prompts_with_no_source_checkout() {
         pr_url: URL.into(),
         pr_author: "octo".into(),
         repo_visibility: "public".into(),
+        has_pr: true,
     };
     assert_eq!(r.stdout, assemble("aggregator", &facts).unwrap());
 }

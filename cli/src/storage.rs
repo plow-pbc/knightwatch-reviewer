@@ -71,6 +71,7 @@ pub fn findings(folder: &Path) -> Value {
     }
 }
 
+#[derive(Default)]
 pub struct History(Vec<SavedReview>);
 
 impl History {

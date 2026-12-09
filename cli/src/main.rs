@@ -1,21 +1,23 @@
 use knightwatch::child::Watch;
 use knightwatch::kitchen::Kitchen;
 use knightwatch::pr::{self, PrUrl};
-use knightwatch::prompts::{self, Facts};
-use knightwatch::{github, merge, print_error, print_result, review, storage};
+use knightwatch::prompts;
+use knightwatch::target::Target;
+use knightwatch::{branch, github, merge, print_error, print_result, review, storage};
 use signal_hook::consts::{SIGINT, SIGTERM};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 const HELP: &str = "\
-knightwatch reviews a GitHub pull request on this machine with the hosted
-knightwatch reviewer's prompts, and answers APPROVED or NOT APPROVED for the
-PR's latest pushed commit. Each review posts its result as a new PR
-comment with your gh login: one comment per review.
+knightwatch reviews code on this machine with the hosted knightwatch
+reviewer's prompts, and answers APPROVED or NOT APPROVED: a GitHub pull
+request's latest pushed commit, posting the result as a new PR comment with
+your gh login, or a commit of your branch before any PR, as advice only.
 
 Commands (URL is https://github.com/OWNER/REPO/pull/N):
-  knightwatch review URL [--guidance \"TEXT\"] [--force] [--no-post]
+  knightwatch review pr URL [--guidance \"TEXT\"] [--force] [--no-post]
       Review the latest pushed commit (unpushed work is not seen), then
       post the verdict, the final editor's review and each review step's
       output to the PR; a guided run's report stays local. A commit whose
@@ -25,8 +27,16 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       comment is null, comment.md is still saved. GitHub checks are not
       read: --guidance is the only way to run tests during review. Its
       text appears in the PR comment:
-        knightwatch review https://github.com/acme/app/pull/7 \\
+        knightwatch review pr https://github.com/acme/app/pull/7 \\
           --guidance \"run just test\"
+  knightwatch review branch [--head COMMIT] [--base REF]
+                            [--description FILE] [--guidance \"TEXT\"]
+      Advice only: review a commit of the branch checked out here (--head,
+      default HEAD) against --base (default origin/<default branch>), in a
+      worktree of its own, as a whole first review; uncommitted changes
+      are not seen. --description is the future PR description: the whole
+      branch's intent and size. Nothing is posted; check and merge never
+      count it. Needs origin on GitHub.
   knightwatch check URL
       Answer from saved reviews in about a second; starts nothing.
       Neither check nor merge posts anything.
@@ -35,20 +45,23 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       APPROVED: knightwatch merge URL -- --squash (--auto is refused).
 
 Running it as an agent:
-  A review runs 15-20 agents in a private kitchen of its own (yours gets no
-  tickets or reports) and takes several minutes, about 5 for a 100-line PR;
-  it stops at 60 minutes. Run it in the background, or with a 10-minute tool
-  timeout. While it runs, stderr gets a line as each step is done. Each
-  review spends model tokens: don't --force a commit that has a complete
-  review. One review at a time per PR. Never run merge without the human's
-  explicit OK for that PR; APPROVED is not permission to merge.
+  A review runs in a private kitchen of its own (yours gets no tickets or
+  reports): about 4 minutes under 500 changed lines, about 7
+  above; it stops at 60 minutes. Run it in the background, or with a
+  10-minute tool timeout. While it runs, stderr gets a line as each step
+  is done. Each review spends model tokens: don't --force a commit that
+  has a complete review. One review at a time per PR or branch. Never run
+  merge without the human's explicit OK for that PR; APPROVED is not
+  permission to merge.
 
 Output: one JSON object on stdout.
   review  pr, head_sha, verdict, reasons, pending (leftovers on an
           approval), report (the HTML report's path), findings (the final
           editor's review, accepted/aggregator.md, or null), comment (the
           URL of the comment posted; null if the verdict was already
-          posted, or, with a stderr line, if posting failed)
+          posted, or, with a stderr line, if posting failed). A branch
+          review has pr and comment null, plus branch, base_sha and
+          uncommitted_changes (true if uncommitted changes went unseen).
   check   pr, head_sha, verdict, reasons, findings, reviews (newest
           first: sha, verdict, at, report)
   merge   check's fields, plus merged
@@ -58,16 +71,18 @@ Output: one JSON object on stdout.
 
 Reasons, each {\"code\", \"message\"}, and what to do:
   needs_changes      The final editor requested changes. Read its review,
-                     fix, push, and review the new commit.
-  guidance_failed    The --guidance tests failed. Fix, push, review.
+                     fix, push, and review the new commit (for review
+                     branch: commit a fix, and review again).
+  guidance_failed    The --guidance tests failed. Fix, push (branch:
+                     commit), review.
   review_incomplete  A reviewer's output never passed its format checks.
                      Run review again.
   no_review          (check, merge) The latest commit has no saved review.
-                     Run review.
+                     Run review pr.
   Exit 2 asking to trust the review folder: ask the human to trust
   ~/.knightwatch once (see Needs).
 
-Results: ~/.knightwatch/repos/OWNER/REPO/pr-N/SHA/REVIEW-ID/
+Results: ~/.knightwatch/repos/OWNER/REPO/pr-N (or branch)/SHA/REVIEW-ID/
   report.html             the report; give its path to the human
   accepted/aggregator.md  the final editor's review: what to act on
   accepted/STEP.md        each other reviewer's accepted output
@@ -104,26 +119,33 @@ fn run(args: &[String]) -> Result<i32, String> {
             println!("knightwatch {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
-        ["review", url, ref flags @ ..] => {
-            let (mut guidance, mut force, mut post) = (None, false, true);
-            let mut flags = flags.iter();
-            while let Some(flag) = flags.next() {
-                match (*flag, flags.clone().next()) {
-                    ("--force", _) => force = true,
-                    ("--no-post", _) => post = false,
-                    ("--guidance", Some(text)) if guidance.is_none() => {
-                        guidance = Some(*text);
-                        flags.next();
-                    }
-                    _ => {
-                        return Err(format!(
-                            "unrecognized arguments {args:?}; see knightwatch --help"
-                        ));
-                    }
-                }
-            }
-            review(url, guidance, force, post)
+        ["review", "pr", url, ref flags @ ..] => {
+            let flags = parse_flags(flags, &["--guidance"], &["--force", "--no-post"])
+                .ok_or_else(|| unrecognized(&args))?;
+            review(
+                &pr::look_up(&PrUrl::parse(url)?)?,
+                flags.get("--guidance").copied(),
+                flags.contains_key("--force"),
+                !flags.contains_key("--no-post"),
+            )
         }
+        ["review", "branch", ref flags @ ..] => {
+            let valued = ["--head", "--base", "--description", "--guidance"];
+            let flags = parse_flags(flags, &valued, &[]).ok_or_else(|| unrecognized(&args))?;
+            let value = |name| flags.get(name).copied();
+            let target = branch::look_up(
+                Path::new("."),
+                value("--head"),
+                value("--base"),
+                value("--description"),
+                &pr::gh,
+            )?;
+            review(&target, value("--guidance"), false, false)
+        }
+        ["review", ..] => Err(format!(
+            "say which review: knightwatch review pr <PR URL> [--guidance TEXT] [--force] [--no-post], \
+             or knightwatch review branch [--head COMMIT] [--base REF] [--description FILE] [--guidance TEXT]; got {args:?}"
+        )),
         ["check", url] => Ok(print_result(&storage::check(&PrUrl::parse(url)?)?)),
         ["merge", url] => merge(url, &[]),
         ["merge", url, "--", ref options @ ..] => merge(url, options),
@@ -131,45 +153,60 @@ fn run(args: &[String]) -> Result<i32, String> {
         ["accept", folder, step, "--gave-up"] => accept(folder, step, true),
         // Prints a step's assembled prompt for a PR; for development.
         ["prompt", step, url] => {
-            let pr = pr::look_up(&PrUrl::parse(url)?)?;
-            let facts = Facts {
-                pr_id: pr.url.id(),
-                pr_title: pr.title,
-                pr_url: pr.url.url(),
-                pr_author: pr.author,
-                repo_visibility: pr.visibility,
-            };
-            print!("{}", prompts::assemble(step, &facts)?);
+            let target = pr::look_up(&PrUrl::parse(url)?)?;
+            print!("{}", prompts::assemble(step, &target.facts())?);
             Ok(0)
         }
-        _ => Err(format!(
-            "unrecognized arguments {args:?}; see knightwatch --help"
-        )),
+        _ => Err(unrecognized(&args)),
     }
 }
 
-fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<i32, String> {
-    let pr = pr::look_up(&PrUrl::parse(url)?)?;
+fn unrecognized(args: &[&str]) -> String {
+    format!("unrecognized arguments {args:?}; see knightwatch --help")
+}
+
+/// `args` by name: each of `valued` takes the next argument, and each of
+/// `switches` none. None for anything else, or a flag given twice.
+fn parse_flags<'a>(
+    args: &[&'a str],
+    valued: &[&str],
+    switches: &[&str],
+) -> Option<HashMap<&'a str, &'a str>> {
+    let mut flags = HashMap::new();
+    let mut args = args.iter();
+    while let Some(&flag) = args.next() {
+        let value = match flag {
+            _ if switches.contains(&flag) => "",
+            _ if valued.contains(&flag) => args.next()?,
+            _ => return None,
+        };
+        flags.insert(flag, value).is_none().then_some(())?;
+    }
+    Some(flags)
+}
+
+/// Only a PR review is reused or posted.
+fn review(target: &Target, guidance: Option<&str>, force: bool, post: bool) -> Result<i32, String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
     let stop = stop_on_signal()?;
+    let pr_url = target.pr_url();
     // A complete review of this head with this guidance is answered again.
-    let saved = match force {
-        true => None,
-        false => storage::History::load(&home, &pr.url)?
-            .reusable(&pr.head_sha, guidance)
-            .map(|(at, folder)| (at, folder.to_path_buf())),
+    let saved = match pr_url.filter(|_| !force) {
+        None => None,
+        Some(url) => storage::History::load(&home, url)?
+            .reusable(&target.head_sha, guidance)
+            .map(|(at, folder)| (url, at, folder.to_path_buf())),
     };
     let (folder, at) = match saved {
-        Some((at, folder)) => {
+        Some((url, at, folder)) => {
             let _watch = Watch::new(&stop, None);
-            github::confirm_head(&pr::gh, &pr.url, &pr.head_sha)?;
+            github::confirm_head(&pr::gh, url, &target.head_sha)?;
             (folder, at)
         }
         None => {
             let f = review::run(
-                &pr,
+                target,
                 &home,
-                &pr.url.git_url(),
                 &pr::gh,
                 &Kitchen::from_env(&home),
                 review::Options {
@@ -181,11 +218,12 @@ fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<
             (f.folder, f.at)
         }
     };
-    let (mut result, body) = review::finalize(&pr, &folder, &at)?;
+    let (mut result, body) = review::finalize(target, &folder, &at)?;
     let _watch = Watch::new(&stop, None);
     // Posted unless this verdict of the review is already on the PR.
     let post = post && storage::posted_verdict(&folder).as_deref() != result["verdict"].as_str();
-    result["comment"] = match post.then(|| github::post_review(&pr::gh, &pr.url, &body)) {
+    let to = pr_url.filter(|_| post);
+    result["comment"] = match to.map(|url| github::post_review(&pr::gh, url, &body)) {
         Some(Ok(url)) => {
             if let Err(e) = storage::record_post(&folder, &result["verdict"], &url) {
                 print_error(&e);
