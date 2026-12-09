@@ -47,7 +47,10 @@ impl Target {
     pub fn folder(&self) -> String {
         match &self.kind {
             Kind::Pr { url, .. } => format!("pr-{}", url.number),
-            Kind::Branch(b) => format!("branch-{}", b.name.replace('%', "%25").replace('/', "%2F")),
+            Kind::Branch(_) => format!(
+                "branch-{}",
+                self.title.replace('%', "%25").replace('/', "%2F")
+            ),
         }
     }
 
@@ -72,8 +75,8 @@ impl Target {
     pub fn facts(&self) -> Facts {
         let (pr_id, pr_url) = match &self.kind {
             Kind::Pr { url, .. } => (url.id(), url.url()),
-            Kind::Branch(b) => (
-                format!("{}/{}@{}", self.owner, self.repo, b.name),
+            Kind::Branch(_) => (
+                format!("{}/{}@{}", self.owner, self.repo, self.title),
                 format!("https://github.com/{}/{}", self.owner, self.repo),
             ),
         };

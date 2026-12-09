@@ -267,7 +267,7 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
     if let Some(b) = target.branch() {
         let mut advisory = vec![format!(
             "**Advisory branch review** of {}: head {} against {} at {}. It approves no PR.",
-            b.name, target.head_sha, b.base, b.base_sha
+            target.title, target.head_sha, b.base, b.base_sha
         )];
         if b.uncommitted {
             advisory.push("Uncommitted changes to tracked files were not included.".into());
@@ -327,7 +327,7 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
         "findings": crate::storage::findings(&folder), "size": size
     });
     if let Some(b) = target.branch() {
-        result["branch"] = json!(b.name);
+        result["branch"] = json!(target.title);
         result["base_sha"] = json!(b.base_sha);
         result["uncommitted_changes"] = json!(b.uncommitted);
     }
