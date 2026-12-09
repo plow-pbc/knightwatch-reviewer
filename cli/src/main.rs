@@ -2,8 +2,9 @@ use knightwatch::child::Watch;
 use knightwatch::kitchen::Kitchen;
 use knightwatch::pr::{self, PrUrl};
 use knightwatch::prompts::{self, Facts};
-use knightwatch::{github, merge, print_error, print_result, review, storage};
+use knightwatch::{branch, github, merge, print_error, print_result, review, storage};
 use signal_hook::consts::{SIGINT, SIGTERM};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -104,26 +105,39 @@ fn run(args: &[String]) -> Result<i32, String> {
             println!("knightwatch {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
-        ["review", url, ref flags @ ..] => {
-            let (mut guidance, mut force, mut post) = (None, false, true);
-            let mut flags = flags.iter();
-            while let Some(flag) = flags.next() {
-                match (*flag, flags.clone().next()) {
-                    ("--force", _) => force = true,
-                    ("--no-post", _) => post = false,
-                    ("--guidance", Some(text)) if guidance.is_none() => {
-                        guidance = Some(*text);
-                        flags.next();
-                    }
-                    _ => {
-                        return Err(format!(
-                            "unrecognized arguments {args:?}; see knightwatch --help"
-                        ));
-                    }
-                }
-            }
-            review(url, guidance, force, post)
+        ["review", "pr", url, ref flags @ ..] => {
+            let flags = parse_flags(flags, &["--guidance"], &["--force", "--no-post"])
+                .ok_or_else(|| unrecognized(&args))?;
+            review(
+                url,
+                flags.get("--guidance").copied().flatten(),
+                flags.contains_key("--force"),
+                !flags.contains_key("--no-post"),
+            )
         }
+        ["review", "branch", ref flags @ ..] => {
+            let valued = [
+                "--head",
+                "--base",
+                "--description",
+                "--rulings",
+                "--guidance",
+            ];
+            let flags =
+                parse_flags(flags, &valued, &["--force"]).ok_or_else(|| unrecognized(&args))?;
+            let value = |name| flags.get(name).copied().flatten();
+            let target = branch::Args {
+                head: value("--head"),
+                base: value("--base"),
+                description: value("--description"),
+                rulings: value("--rulings"),
+            };
+            review_branch(&target, value("--guidance"), flags.contains_key("--force"))
+        }
+        ["review", ..] => Err(format!(
+            "say which kind of review: knightwatch review pr <PR URL> [--guidance TEXT] [--force] [--no-post], \
+             or knightwatch review branch [--head COMMIT] [--base REF] [--description FILE] [--rulings FILE] [--guidance TEXT] [--force]; got {args:?}"
+        )),
         ["check", url] => Ok(print_result(&storage::check(&PrUrl::parse(url)?)?)),
         ["merge", url] => merge(url, &[]),
         ["merge", url, "--", ref options @ ..] => merge(url, options),
@@ -142,10 +156,33 @@ fn run(args: &[String]) -> Result<i32, String> {
             print!("{}", prompts::assemble(step, &facts)?);
             Ok(0)
         }
-        _ => Err(format!(
-            "unrecognized arguments {args:?}; see knightwatch --help"
-        )),
+        _ => Err(unrecognized(&args)),
     }
+}
+
+fn unrecognized(args: &[&str]) -> String {
+    format!("unrecognized arguments {args:?}; see knightwatch --help")
+}
+
+/// `args` by name: each of `valued` takes the next argument, once; each of
+/// `switches` takes none. None if any argument is something else.
+fn parse_flags<'a>(
+    args: &[&'a str],
+    valued: &[&str],
+    switches: &[&str],
+) -> Option<HashMap<&'a str, Option<&'a str>>> {
+    let mut flags = HashMap::new();
+    let mut args = args.iter();
+    while let Some(&flag) = args.next() {
+        if switches.contains(&flag) {
+            flags.insert(flag, None);
+        } else if valued.contains(&flag) && !flags.contains_key(flag) {
+            flags.insert(flag, Some(*args.next()?));
+        } else {
+            return None;
+        }
+    }
+    Some(flags)
 }
 
 fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<i32, String> {
@@ -198,6 +235,44 @@ fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<
         }
         None => serde_json::Value::Null,
     };
+    Ok(print_result(&result))
+}
+
+fn review_branch(
+    target: &branch::Args,
+    guidance: Option<&str>,
+    force: bool,
+) -> Result<i32, String> {
+    let here =
+        std::env::current_dir().map_err(|e| format!("couldn't read the current folder: {e}"))?;
+    let (pr, branch) = branch::look_up(&here, target, &pr::gh)?;
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
+    let stop = stop_on_signal()?;
+    let saved = match force {
+        true => None,
+        false => storage::History::load_dir(&storage::branch_dir(&home, &pr.url, &branch.name))?
+            .reusable(&pr.head_sha, guidance)
+            .map(|(at, folder)| (at, folder.to_path_buf())),
+    };
+    let (folder, at) = match saved {
+        Some((at, folder)) => (folder, at),
+        None => {
+            let f = review::run_branch(
+                &pr,
+                &branch,
+                &home,
+                &pr::gh,
+                &Kitchen::from_env(&home),
+                review::Options {
+                    guidance,
+                    deadline: review::DEADLINE,
+                },
+                &stop,
+            )?;
+            (f.folder, f.at)
+        }
+    };
+    let (result, _) = review::finalize_branch(&pr, &branch, &folder, &at)?;
     Ok(print_result(&result))
 }
 

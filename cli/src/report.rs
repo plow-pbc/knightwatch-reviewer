@@ -32,7 +32,8 @@ const PAGE_START: &str = r#"<!doctype html>
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render(
-    pr: &Pr,
+    link: Option<&str>,
+    head_sha: &str,
     verdict: &str,
     reasons: &[Reason],
     pending: &[String],
@@ -58,12 +59,14 @@ pub(crate) fn render(
         "Pending items",
         pending.iter().map(String::as_str),
     );
-    let url = escaped(&pr.url.url());
-    writeln!(
-        html,
-        r#"<p><a href="{url}">{url}</a><br><code>{}</code></p>"#,
-        escaped(&pr.head_sha),
-    )
+    let head = escaped(head_sha);
+    match link.map(escaped) {
+        Some(url) => writeln!(
+            html,
+            r#"<p><a href="{url}">{url}</a><br><code>{head}</code></p>"#
+        ),
+        None => writeln!(html, "<p><code>{head}</code></p>"),
+    }
     .unwrap();
     for line in about {
         writeln!(html, "<p>{}</p>", escaped(&line.replace("**", ""))).unwrap();

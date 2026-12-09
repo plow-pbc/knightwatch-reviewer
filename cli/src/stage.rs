@@ -1,6 +1,7 @@
 //! The review material that comes from the diff and the PR (§4.2), staged
 //! into the worktree's `.codex-scratch/` under the names the prompts use.
 
+use crate::branch::Branch;
 use crate::github::{self, Gh};
 use crate::pr::Pr;
 use crate::worktree::Worktree;
@@ -67,6 +68,19 @@ pub fn stage(
     home: &Path,
     gh: Gh,
 ) -> Result<Staged, String> {
+    stage_for(pr, None, wt, earlier, home, gh)
+}
+
+/// `stage`, for a PR or, given `branch`, a branch review: that reads
+/// nothing from GitHub, and stages the owner's rulings as the PR thread.
+pub(crate) fn stage_for(
+    pr: &Pr,
+    branch: Option<&Branch>,
+    wt: &Worktree,
+    earlier: &[EarlierReview],
+    home: &Path,
+    gh: Gh,
+) -> Result<Staged, String> {
     let dir = &wt.dir;
     let (base, head) = (&wt.base_sha, &wt.head_sha);
     let full_range = format!("{base}...{head}");
@@ -88,7 +102,9 @@ pub fn stage(
         &["log", "--pretty=format:%h %s", &format!("{base}..{head}")],
     )?;
     let touched = diff(dir, &["--no-renames", "--name-only", "-z"], &range)?;
-    github::confirm_head(gh, &pr.url, head)?;
+    if branch.is_none() {
+        github::confirm_head(gh, &pr.url, head)?;
+    }
     let loc_trend = rounds::loc_trend(dir, base, head, earlier);
     let listed = git::run(
         dir,
@@ -100,15 +116,19 @@ pub fn stage(
     let skipped = under_floor(changed_lines);
 
     // A banner needs earlier rounds, so a first review reads no comments.
-    let hosted = match latest {
-        None => Vec::new(),
-        Some(_) => github::hosted_posts(gh, &pr.url),
+    let hosted = match (latest, branch) {
+        (Some(_), None) => github::hosted_posts(gh, &pr.url),
+        _ => Vec::new(),
+    };
+    let base_label = match branch {
+        Some(b) => b.base.clone(),
+        None => format!("origin/{}", pr.base_branch),
     };
     let mut files = vec![
         ("review.md", review_md(dir, base)),
         (
             "review-task.md",
-            review_task(&scope, latest.is_some_and(|e| e.approved), &pr.base_branch),
+            review_task(&scope, latest.is_some_and(|e| e.approved), &base_label),
         ),
         ("commits.md", trim(&commits).to_string()),
         ("file-history.md", file_history(dir, head, &touched)),
@@ -136,9 +156,13 @@ pub fn stage(
         ("loc-trend.md", loc_trend),
         (
             "pr-comments.md",
-            match latest {
-                None => github::FIRST_REVIEW_COMMENTS.to_string(),
-                Some(_) => github::pr_comments(gh, &pr.url),
+            match (latest, branch) {
+                (_, Some(b)) => match &b.rulings {
+                    Some(text) => github::rulings(&pr.author, &rounds::utc_now(), text),
+                    None => github::NO_CONVERSATION.to_string(),
+                },
+                (None, None) => github::FIRST_REVIEW_COMMENTS.to_string(),
+                (Some(_), None) => github::pr_comments(gh, &pr.url),
             },
         ),
     ];
@@ -224,8 +248,9 @@ fn scope(dir: &Path, known: Option<&str>, head: &str) -> Scope {
     }
 }
 
-/// The fleet's `REVIEW_TASK` wording (`lib/review-one-pr.sh`), per scope.
-fn review_task(scope: &Scope, approved: bool, base_branch: &str) -> String {
+/// The fleet's `REVIEW_TASK` wording (`lib/review-one-pr.sh`), per scope;
+/// `base` as the review names it, e.g. `origin/main`.
+fn review_task(scope: &Scope, approved: bool, base: &str) -> String {
     let short = |s: &str| s.get(..7).unwrap_or(s).to_string();
     match scope {
         Scope::First => "Review the diff at .codex-scratch/diff.patch against the standards in .codex-scratch/standards.md.".into(),
@@ -235,7 +260,7 @@ fn review_task(scope: &Scope, approved: bool, base_branch: &str) -> String {
             short(known)
         ),
         Scope::Fallback { known } => format!(
-            "Re-review (clean incremental unavailable for {} — either rebase/force-push evicted it from the branch's history, or the branch merged origin/{base_branch} between then and now). Your prior review is in .codex-scratch/previous-review.md. Because the incremental view is unavailable, .codex-scratch/diff.patch contains the FULL PR diff (identical to .codex-scratch/full-diff.patch) — evaluate accordingly. Assess whether the current state addresses your prior concerns, then produce an updated review.",
+            "Re-review (clean incremental unavailable for {} — either rebase/force-push evicted it from the branch's history, or the branch merged {base} between then and now). Your prior review is in .codex-scratch/previous-review.md. Because the incremental view is unavailable, .codex-scratch/diff.patch contains the FULL PR diff (identical to .codex-scratch/full-diff.patch) — evaluate accordingly. Assess whether the current state addresses your prior concerns, then produce an updated review.",
             short(known)
         ),
     }
@@ -388,6 +413,16 @@ mod tests {
             String::from_utf8(out.stdout).unwrap(),
             skipped_angles(12, &skipped)
         );
+    }
+
+    #[test]
+    fn a_fallback_names_the_base_as_given() {
+        let known = Scope::Fallback {
+            known: "abcdef1234".into(),
+        };
+        let task = review_task(&known, false, "origin/main");
+        assert!(task.contains("merged origin/main between"), "{task}");
+        assert!(!task.contains("origin/origin"), "{task}");
     }
 
     #[test]
