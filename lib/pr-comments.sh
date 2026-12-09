@@ -9,7 +9,8 @@
 #
 # One channel: `## PR thread` — every TRUSTED non-bot comment (operator +
 # the push-access commenters resolved by fetch_pr_comments), emitted
-# verbatim as **context**, each labeled operator vs participant. Untrusted
+# verbatim as **context**, each labeled operator vs participant. Operators
+# are BOT_USER plus repo admins (live collaborator permission `admin`). Untrusted
 # drive-by prose is filtered out before staging so it never reaches the
 # sandbox-bypassed Codex agents. This is what lets a specialist/critic see
 # that a probe it raised last round was already answered, instead of blindly
@@ -35,7 +36,7 @@ _PR_COMMENTS_LIB_DIR="${REVIEWER_LIB_DIR:-$(dirname "${BASH_SOURCE[0]}")}"
 # (The trust resolution that needs gh lives in fetch_pr_comments; this
 # function just consumes the resolved set, keeping it testable.)
 _pr_comments_from_json() {
-    local raw="$1" trusted_logins="$2" unverified="${3:-0}"
+    local raw="$1" trusted_logins="$2" unverified="${3:-0}" operator_logins="${4:-${BOT_USER:-srosro}}"
     if [ -z "$raw" ] || [ "$raw" = "null" ] || [ "$raw" = "[]" ]; then
         echo "(no PR comments)"
         return 0
@@ -45,9 +46,9 @@ _pr_comments_from_json() {
     # poll-pr-actions.sh). Distinct from OPERATOR_NAME (the voice/display
     # seam in lib/pipeline.py). The bot's own auto-posts sign as $operator
     # (kw-reviewer's GH identity is the operator's account); the HTML marker
-    # distinguishes bot output from human-authored replies. Comments whose
-    # login == $operator and which carry NO bot marker are genuine operator
-    # replies (trusted); everything else non-bot is a participant.
+    # distinguishes bot output from human-authored replies. Unmarked comments
+    # from a login in $operator_logins (BOT_USER + live-verified repo admins)
+    # are operator replies; every other trusted non-bot comment is a participant.
     local operator="${BOT_USER:-srosro}"
     local marker="${BOT_AUTO_POST_MARKER:-<!-- knightwatch-reviewer:auto-post -->}"
     # The re-request poller's auto-trigger carries its own marker (not the
@@ -57,8 +58,9 @@ _pr_comments_from_json() {
     local trigger_marker="${BOT_AUTO_TRIGGER_MARKER:-<!-- knightwatch-reviewer:auto-trigger -->}"
     # The knightwatch CLI's own review comment, posted under a user's login.
     local cli_marker="<!-- knightwatch-cli:review -->"
-    local trusted_json
+    local trusted_json operators_json
     trusted_json=$(printf '%s\n' "$trusted_logins" | jq -R . | jq -s 'map(select(. != ""))')
+    operators_json=$(printf '%s\n' "$operator_logins" | jq -R . | jq -s 'map(select(. != ""))')
 
     # One definition of "human (non-bot), chronological comments" the thread
     # derives from, so the trust/filter contract has a single home.
@@ -98,11 +100,11 @@ _pr_comments_from_json() {
     # comment. Prefixing blank lines too keeps the quote contiguous so a
     # body can't break out with an empty line.
     local thread
-    thread=$(printf '%s' "$base" | jq -r --arg op "$operator" --argjson trusted "$trusted_json" '
+    thread=$(printf '%s' "$base" | jq -r --argjson ops "$operators_json" --argjson trusted "$trusted_json" '
         .[]
-        | select([.user.login] | inside($trusted))
+        | select(.user.login | IN($trusted[]))
         | select(.body != "")
-        | "### @\(.user.login) (\(if .user.login == $op then "operator" else "participant" end)) — \(.created_at)\n\n\(.body | split("\n") | map("> " + .) | join("\n"))\n"
+        | "### @\(.user.login) (\(if .user.login | IN($ops[]) then "operator" else "participant" end)) — \(.created_at)\n\n\(.body | split("\n") | map("> " + .) | join("\n"))\n"
     ' 2>/dev/null)
 
     # A thread emptied by UNVERIFIABLE participants is not an empty thread. The
@@ -117,7 +119,7 @@ _pr_comments_from_json() {
 
     echo "# PR comments"
     echo
-    echo "The human comment thread on this PR (operator: $operator), restricted to trusted (operator + push-access) commenters:"
+    echo "The human comment thread on this PR (operators: $operator and repo admins), restricted to trusted (operator + push-access) commenters:"
     echo
     if [ "${unverified:-0}" -gt 0 ] 2>/dev/null; then
         echo "> ⚠ **This thread is INCOMPLETE.** ${unverified} commenter(s) could not be trust-verified (GitHub API error, an active rate-limit pause, or a repo this token has only read access on) and were excluded. Absence of a reply below does NOT mean nobody answered — weigh the thread accordingly and do not treat a silent probe as unaddressed."
@@ -157,7 +159,7 @@ fetch_pr_comments() {
     # why an UNCACHED call is affordable here — not a cache; see the live-gate
     # rationale at the call below.
     local operator="${BOT_USER:-srosro}"
-    local trusted="$operator" login rc unverified=0
+    local trusted="$operator" operators="$operator" login rc unverified=0
     while IFS= read -r login; do
         [ -z "$login" ] && continue
         [ "$login" = "$operator" ] && continue
@@ -181,6 +183,7 @@ fetch_pr_comments() {
         is_trusted_repo_author_live "$repo" "$login"; rc=$?
         if [ "$rc" -eq 0 ]; then
             trusted="$trusted"$'\n'"$login"
+            [ "$TRUST_PERMISSION" = admin ] && operators="$operators"$'\n'"$login"
         elif [ "$rc" -ne 1 ]; then
             # `-ne 1` — every NON-ANSWER, not just the retryable one. This is
             # the "did we verify?" question from lib/auth.sh's contract, so
@@ -209,5 +212,5 @@ fetch_pr_comments() {
             log "pr-comments: @$login could not be trust-verified (API error, rate-limit pause, or no push access for this token on $repo) — excluded; this thread is INCOMPLETE" >&2
         fi
     done < <(printf '%s' "$issue_comments" | jq -r '[.[].user.login] | unique | .[]' 2>/dev/null)
-    _pr_comments_from_json "$issue_comments" "$trusted" "$unverified"
+    _pr_comments_from_json "$issue_comments" "$trusted" "$unverified" "$operators"
 }
