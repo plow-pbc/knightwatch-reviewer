@@ -325,7 +325,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let mut fx = Fx::new();
     let url = fx.pr().url.url();
     fx.install_approving_sous();
-    let first = fx.answer(&["review", &url], "Adds b.");
+    let first = fx.answer(&["review", "pr", &url], "Adds b.");
     let checked = fx.answer(&["check", &url], "Adds b.");
     assert_eq!(first["verdict"], "APPROVED");
     assert_eq!(checked["verdict"], first["verdict"]);
@@ -392,13 +392,13 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let opens = |fx: &Fx| fx.calls().iter().filter(|c| *c == "open --detach").count();
     let posts = |fx: &Fx| fs::read_to_string(fx.kh.join("posts")).unwrap_or_default();
     fs::remove_file(fx.kh.join("posted")).unwrap();
-    let reused = fx.answer(&["review", &url], "Adds b.");
+    let reused = fx.answer(&["review", "pr", &url], "Adds b.");
     assert_eq!(reused["comment"], Value::Null);
     assert_eq!(reused["report"], first["report"]);
     assert_eq!(opens(&fx), 1);
     assert!(!fx.kh.join("posted").exists());
     // --no-post writes nothing to GitHub, and still saves the comment.
-    let forced = fx.answer(&["review", &url, "--no-post", "--force"], "Adds b.");
+    let forced = fx.answer(&["review", "pr", &url, "--no-post", "--force"], "Adds b.");
     assert_eq!((opens(&fx), &forced["verdict"]), (2, &first["verdict"]));
     assert_ne!(forced["report"], first["report"]);
     assert_eq!(forced["comment"], Value::Null);
@@ -413,20 +413,20 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     // A verdict that never reached the PR is posted by the next run: the
     // --no-post review's, then a failed post's. Once posted, it isn't again.
     let count = |fx: &Fx| posts(fx).lines().count();
-    let unposted = fx.answer(&["review", &url], "Adds b.");
+    let unposted = fx.answer(&["review", "pr", &url], "Adds b.");
     assert_eq!(
         (unposted["report"].clone(), count(&fx)),
         (forced["report"].clone(), 2)
     );
     assert_eq!(
-        fx.answer(&["review", &url], "Adds b.")["comment"],
+        fx.answer(&["review", "pr", &url], "Adds b.")["comment"],
         Value::Null
     );
     fs::write(fx.kh.join("post-fails"), "").unwrap();
     // Failing to post changes neither the verdict nor the exit code.
     let out = fx
         .command()
-        .args(["review", &url, "--force"])
+        .args(["review", "pr", &url, "--force"])
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -447,13 +447,13 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert_eq!(failed["verdict"], "APPROVED");
     assert_eq!((failed["comment"].clone(), count(&fx)), (Value::Null, 2));
     fs::remove_file(fx.kh.join("post-fails")).unwrap();
-    let retried = fx.answer(&["review", &url], "Adds b.");
+    let retried = fx.answer(&["review", "pr", &url], "Adds b.");
     assert_eq!(
         (retried["report"].clone(), count(&fx)),
         (failed["report"].clone(), 3)
     );
     assert_eq!(
-        fx.answer(&["review", &url], "Adds b.")["comment"],
+        fx.answer(&["review", "pr", &url], "Adds b.")["comment"],
         Value::Null
     );
     assert_eq!(count(&fx), 3);
@@ -470,8 +470,11 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert!(!folder.join("prompts/guidance.md").exists());
     // Only the newest review of a head is reused: a guided one since means
     // a new review, so review and check answer from the same record.
-    fx.answer(&["review", &url, "--guidance", "run the tests"], "Adds b.");
-    let plain = fx.answer(&["review", &url], "Adds b.");
+    fx.answer(
+        &["review", "pr", &url, "--guidance", "run the tests"],
+        "Adds b.",
+    );
+    let plain = fx.answer(&["review", "pr", &url], "Adds b.");
     let out = fx.command().args(["check", &url]).output().unwrap();
     let checked: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(plain["report"], checked["reviews"][0]["report"]);
@@ -500,7 +503,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     )
     .unwrap();
     let second = fx.answer(
-        &["review", &url, "--guidance", guidance],
+        &["review", "pr", &url, "--guidance", guidance],
         "**Size:** Expected net LOC: 1",
     );
     let folder = Path::new(second["report"].as_str().unwrap())
@@ -573,7 +576,7 @@ fn a_failing_github_check_does_not_block_an_approved_review() {
     let fx = Fx::new();
     fx.install_approving_sous();
     let url = fx.pr().url.url();
-    let verdict = fx.answer(&["review", &url, "--no-post"], "Adds b.");
+    let verdict = fx.answer(&["review", "pr", &url, "--no-post"], "Adds b.");
     assert_eq!(verdict["verdict"], "APPROVED");
     assert_eq!(verdict["reasons"], json!([]));
     assert!(!fx.kh.join("checks-read").exists());
@@ -600,16 +603,16 @@ fn a_push_during_the_review_saves_and_posts_nothing() {
     };
     // Pushed once the kitchen has finished: the fresh review is not saved.
     fs::write(fx.kh.join("push-after-kitchen"), &moved).unwrap();
-    stopped(&["review", &url]);
+    stopped(&["review", "pr", &url]);
     let out = fx.command().args(["check", &url]).output().unwrap();
     let checked: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(checked["reasons"][0]["code"], "no_review");
     assert!(!fx.kh.join("posts").exists());
     // A saved review isn't answered again for a head that has moved since.
     fs::remove_file(fx.kh.join("push-after-kitchen")).unwrap();
-    fx.answer(&["review", &url, "--no-post"], "Adds b.");
+    fx.answer(&["review", "pr", &url, "--no-post"], "Adds b.");
     fs::write(fx.kh.join("push-after-kitchen"), &moved).unwrap();
-    stopped(&["review", &url]);
+    stopped(&["review", "pr", &url]);
     assert!(!fx.kh.join("posts").exists());
     println!("head moved to {moved}: exit 2, nothing saved or posted");
 }
@@ -767,7 +770,7 @@ fn ctrl_c_on_the_binary_exits_2_and_leaves_nothing() {
     let fx = Fx::new();
     let child = fx
         .command()
-        .args(["review", "https://github.com/acme/widgets/pull/7"])
+        .args(["review", "pr", "https://github.com/acme/widgets/pull/7"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

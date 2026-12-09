@@ -2,6 +2,7 @@
 //! developer's own machine, and answers APPROVED or NOT APPROVED.
 
 pub mod accept;
+pub mod branch;
 pub mod child;
 pub mod complexity;
 pub mod formats;

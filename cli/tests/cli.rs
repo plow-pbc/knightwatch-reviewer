@@ -160,7 +160,7 @@ fn anything_but_a_full_pr_url_exits_2_with_one_line() {
         );
     }
     fails(&run("ok", &["frobnicate"]));
-    fails(&run("ok", &["review", URL, "--guidance"]));
+    fails(&run("ok", &["review", "pr", URL, "--guidance"]));
 }
 
 #[test]

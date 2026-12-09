@@ -67,9 +67,10 @@ pub fn steps() -> Vec<String> {
 /// What fills a prompt's placeholders.
 #[derive(Debug, Clone)]
 pub struct Facts {
-    /// `owner/repo#N`.
+    /// `owner/repo#N`, or for a branch review `owner/repo@branch`.
     pub pr_id: String,
     pub pr_title: String,
+    /// The PR's URL; for a branch review, the repository's.
     pub pr_url: String,
     pub pr_author: String,
     pub repo_visibility: String,
@@ -93,7 +94,14 @@ pub fn assemble(step: &str, facts: &Facts) -> Result<String, String> {
     } else if is_specialist(step) {
         subs.push(("SPECIALIST_NAME", step));
         let body = file(&format!("specialists/{step}.md")).unwrap();
-        format!("{}\n{body}", file("common-header.md").unwrap())
+        let header = file("common-header.md").unwrap();
+        // The self-heal line recovers inputs from the PR, which a branch
+        // review has none of.
+        let header = match crate::pr::PrUrl::parse(&facts.pr_url) {
+            Ok(_) => header.to_string(),
+            Err(_) => without_pr_recovery(header),
+        };
+        format!("{header}\n{body}")
     } else if step == "aggregator" {
         let voice = strip_leading_comment(file("voice.md").unwrap()).trim_end_matches('\n');
         file("aggregator.md")
@@ -119,6 +127,15 @@ pub fn assemble(step: &str, facts: &Facts) -> Result<String, String> {
         .fold(template, |t, (k, v)| t.replace(&format!("{{{{{k}}}}}"), v));
     let policy = strip_leading_comment(file("policy.md").unwrap()).trim_end_matches('\n');
     Ok(format!("{policy}\n\n{body}"))
+}
+
+/// `header` without its line that fetches from the PR with `gh pr diff`.
+fn without_pr_recovery(header: &str) -> String {
+    let line = header
+        .lines()
+        .find(|l| l.contains("gh pr diff"))
+        .expect("common-header.md recovers with gh pr diff");
+    header.replacen(&format!("{line}\n\n"), "", 1)
 }
 
 /// The keys of `{{KEY}}` placeholders in `text`.
@@ -151,6 +168,34 @@ mod tests {
         assert_eq!(strip_leading_comment("  <!-- a\nb -->\n\nbody"), "body");
         assert_eq!(strip_leading_comment("body <!-- x -->"), "body <!-- x -->");
         assert_eq!(strip_leading_comment("<!-- open"), "<!-- open");
+    }
+
+    #[test]
+    fn only_a_pr_review_is_told_to_recover_from_the_pr() {
+        let pr = Facts {
+            pr_id: "o/r#7".into(),
+            pr_title: "t".into(),
+            pr_url: "https://github.com/o/r/pull/7".into(),
+            pr_author: "a".into(),
+            repo_visibility: "private".into(),
+        };
+        // Only the URL differs, so the line is all that goes.
+        let branch = Facts {
+            pr_url: "https://github.com/o/r".into(),
+            ..pr.clone()
+        };
+        let with = assemble("shape", &pr).unwrap();
+        let without = assemble("shape", &branch).unwrap();
+        let line = with
+            .lines()
+            .find(|l| l.starts_with("**Self-heal:** If any scratch file above"))
+            .unwrap();
+        assert!(line.contains("gh pr diff N --repo owner/repo"));
+        assert_eq!(
+            without,
+            with.replace(&format!("{line}\n\n"), "")
+                .replace(&pr.pr_url, &branch.pr_url)
+        );
     }
 
     #[test]

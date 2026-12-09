@@ -1,5 +1,7 @@
-//! The PR head as a detached worktree of the user's clone (§3.1 step 2).
+//! The reviewed head as a detached worktree: a PR's, of the user's clone
+//! (§3.1 step 2), or a branch's, of the caller's own checkout.
 
+use crate::branch::Branch;
 use crate::git;
 use crate::pr::Pr;
 use std::fs;
@@ -8,8 +10,8 @@ use std::path::{Path, PathBuf};
 /// Lets an https fetch use the gh login.
 const GH_CREDENTIALS: [&str; 2] = ["-c", "credential.helper=!gh auth git-credential"];
 
-/// A detached worktree at the PR head. Dropping it removes the worktree and
-/// the fetched refs.
+/// A detached worktree at the reviewed head. Dropping it removes the
+/// worktree, and for a PR the fetched refs.
 #[derive(Debug)]
 pub struct Worktree {
     /// The clone the worktree belongs to.
@@ -19,8 +21,9 @@ pub struct Worktree {
     pub head_sha: String,
     /// The base branch's tip when fetched.
     pub base_sha: String,
-    /// `refs/knightwatch/pr-<N>`, holding `head` and `base`.
-    refs: String,
+    /// `refs/knightwatch/pr-<N>`, holding `head` and `base`; none for a
+    /// branch, whose commits are the caller's own.
+    refs: Option<String>,
 }
 
 impl Worktree {
@@ -78,10 +81,10 @@ impl Worktree {
             dir,
             head_sha: String::new(),
             base_sha: String::new(),
-            refs: format!("refs/knightwatch/pr-{}", url.number),
+            refs: Some(format!("refs/knightwatch/pr-{}", url.number)),
         };
         // From here on, an early return drops `wt`, which cleans up.
-        let refs = &wt.refs;
+        let refs = wt.refs.as_deref().unwrap();
         let head_spec = format!("+refs/pull/{}/head:{refs}/head", url.number);
         let base_spec = format!("+refs/heads/{}:{refs}/base", pr.base_branch);
         let mut args = GH_CREDENTIALS.to_vec();
@@ -112,9 +115,42 @@ impl Worktree {
                 pr.head_sha, wt.head_sha
             ));
         }
-        let dir = wt.dir.to_string_lossy().into_owned();
+        wt.add()?;
+        Ok(wt)
+    }
+
+    /// Adds the worktree at the branch review's pinned head from the
+    /// caller's checkout, where a local commit may be the only copy.
+    pub fn for_branch(
+        pr: &Pr,
+        branch: &Branch,
+        home: &Path,
+        review_id: &str,
+    ) -> Result<Worktree, String> {
+        let dir = home
+            .join(".knightwatch/work")
+            .join(&pr.url.owner)
+            .join(&pr.url.repo)
+            .join(crate::storage::branch_folder(&branch.name))
+            .join(review_id);
+        fs::create_dir_all(dir.parent().unwrap())
+            .and_then(|_| fs::create_dir(&dir))
+            .map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+        let wt = Worktree {
+            clone: branch.checkout.clone(),
+            dir,
+            head_sha: pr.head_sha.clone(),
+            base_sha: branch.base_sha.clone(),
+            refs: None,
+        };
+        wt.add()?;
+        Ok(wt)
+    }
+
+    fn add(&self) -> Result<String, String> {
+        let dir = self.dir.to_string_lossy().into_owned();
         git::run(
-            &wt.clone,
+            &self.clone,
             &[
                 "-c",
                 "core.hooksPath=/dev/null",
@@ -123,10 +159,9 @@ impl Worktree {
                 "--quiet",
                 "--detach",
                 &dir,
-                &wt.head_sha,
+                &self.head_sha,
             ],
-        )?;
-        Ok(wt)
+        )
     }
 }
 
@@ -136,13 +171,15 @@ impl Drop for Worktree {
         let dir = self.dir.to_string_lossy().into_owned();
         let _ = git::run(&self.clone, &["worktree", "remove", "--force", &dir]);
         let _ = fs::remove_dir_all(&self.dir);
-        let _ = git::run(&self.clone, &["worktree", "prune"]);
-        // The PR's folder goes too once no other review of it is running.
+        // The PR's or branch's folder goes too once no other review of it is running.
         let _ = self.dir.parent().map(fs::remove_dir);
+        // A branch review leaves the caller's repository as it found it.
+        let Some(refs) = &self.refs else { return };
+        let _ = git::run(&self.clone, &["worktree", "prune"]);
         for name in ["head", "base"] {
             let _ = git::run(
                 &self.clone,
-                &["update-ref", "-d", &format!("{}/{name}", self.refs)],
+                &["update-ref", "-d", &format!("{refs}/{name}")],
             );
         }
     }
