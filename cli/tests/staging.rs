@@ -228,20 +228,14 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
     let old = fx.pr(&c1);
     let pr = fx.pr(&c2);
     let first = finished_review(&fx.home, &old, "20261204T093000Z-aaaa", None);
-    finalize(&old, &first, AT, &Ci::Read(vec![])).unwrap();
+    finalize(&old, &first, AT).unwrap();
     let aggregator = fs::read_to_string(first.join("accepted/aggregator.md")).unwrap();
     let unfinished = finished_review(&fx.home, &pr, "20261204T093500Z-bbbb", None);
     fs::write(unfinished.join("accepted/intent.md"), "unfinished intent").unwrap();
     let no_aggregator = finished_review(&fx.home, &pr, "20261204T093800Z-cccc", None);
     fs::remove_file(no_aggregator.join("accepted/aggregator.md")).unwrap();
     fs::write(no_aggregator.join("accepted/intent.md"), "later intent").unwrap();
-    finalize(
-        &pr,
-        &no_aggregator,
-        "2026-12-04T09:38:00Z",
-        &Ci::Read(vec![]),
-    )
-    .unwrap();
+    finalize(&pr, &no_aggregator, "2026-12-04T09:38:00Z").unwrap();
 
     let history = History::load(&fx.home, &pr.url).unwrap();
     let earlier = history.earlier().unwrap();
@@ -306,9 +300,7 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
         fs::remove_file(second.join(format!("accepted/{step}.md"))).unwrap();
     }
     assert_eq!(
-        finalize(&pr, &second, "2026-12-04T09:40:00Z", &staged.ci)
-            .unwrap()
-            .0["verdict"],
+        finalize(&pr, &second, "2026-12-04T09:40:00Z").unwrap().0["verdict"],
         "APPROVED"
     );
     println!(

@@ -402,33 +402,13 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert_eq!(reused["report"], first["report"]);
     assert_eq!(opens(&fx), 1);
     assert!(!fx.kh.join("posted").exists());
-    // CI is read again: a failure since turns the saved verdict, and back,
-    // each posted as a new comment. The comment posted is the new one even
-    // when comment.md can't be replaced.
-    let comment_md = Path::new(first["report"].as_str().unwrap()).with_file_name("comment.md");
-    fs::remove_file(&comment_md).unwrap();
-    fs::create_dir(&comment_md).unwrap();
+    // A check that turned red since changes nothing: GitHub checks never
+    // decide the verdict.
     fs::write(fx.kh.join("ci-red"), "").unwrap();
-    let out = fx.command().args(["review", &url]).output().unwrap();
-    let red: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(
-        (
-            out.status.code(),
-            &red["verdict"],
-            &red["reasons"][0]["code"]
-        ),
-        (Some(1), &json!("NOT APPROVED"), &json!("ci_failed"))
-    );
-    let reposted = fs::read_to_string(fx.kh.join("posted")).unwrap();
-    assert!(
-        reposted.contains("## knightwatch: NOT APPROVED"),
-        "{reposted}"
-    );
+    assert_eq!(fx.answer(&["review", &url], "Adds b."), reused);
+    assert!(!fx.kh.join("posted").exists());
     fs::remove_file(fx.kh.join("ci-red")).unwrap();
-    assert_eq!(fx.answer(&["review", &url], "Adds b."), first);
-    assert_eq!(opens(&fx), 1);
     // --no-post writes nothing to GitHub, and still saves the comment.
-    fs::remove_file(fx.kh.join("posted")).unwrap();
     let forced = fx.answer(&["review", &url, "--no-post", "--force"], "Adds b.");
     assert_eq!((opens(&fx), &forced["verdict"]), (2, &first["verdict"]));
     assert_ne!(forced["report"], first["report"]);
@@ -440,39 +420,33 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
             .unwrap()
             .contains("## knightwatch: APPROVED")
     );
-    assert_eq!(
-        posts(&fx),
-        "POST repos/acme/widgets/issues/7/comments\n".repeat(3)
-    );
+    assert_eq!(posts(&fx), "POST repos/acme/widgets/issues/7/comments\n");
     // A verdict that never reached the PR is posted by the next run: the
     // --no-post review's, then a failed post's. Once posted, it isn't again.
     let count = |fx: &Fx| posts(fx).lines().count();
     let unposted = fx.answer(&["review", &url], "Adds b.");
     assert_eq!(
         (unposted["report"].clone(), count(&fx)),
-        (forced["report"].clone(), 4)
+        (forced["report"].clone(), 2)
     );
     assert_eq!(
         fx.answer(&["review", &url], "Adds b.")["comment"],
         Value::Null
     );
-    fs::write(fx.kh.join("ci-red"), "").unwrap();
     fs::write(fx.kh.join("post-fails"), "").unwrap();
-    fx.command().args(["review", &url]).output().unwrap();
+    let failed = fx.answer(&["review", &url, "--force"], "Adds b.");
+    assert_eq!((failed["comment"].clone(), count(&fx)), (Value::Null, 2));
     fs::remove_file(fx.kh.join("post-fails")).unwrap();
-    fx.command().args(["review", &url]).output().unwrap();
-    assert_eq!(count(&fx), 5);
-    assert!(
-        fs::read_to_string(fx.kh.join("posted"))
-            .unwrap()
-            .contains("## knightwatch: NOT APPROVED")
-    );
-    fs::remove_file(fx.kh.join("ci-red")).unwrap();
+    let retried = fx.answer(&["review", &url], "Adds b.");
     assert_eq!(
-        fx.answer(&["review", &url], "Adds b.")["verdict"],
-        "APPROVED"
+        (retried["report"].clone(), count(&fx)),
+        (failed["report"].clone(), 3)
     );
-    assert_eq!(count(&fx), 6);
+    assert_eq!(
+        fx.answer(&["review", &url], "Adds b.")["comment"],
+        Value::Null
+    );
+    assert_eq!(count(&fx), 3);
     let folder = Path::new(first["report"].as_str().unwrap())
         .parent()
         .unwrap();
@@ -487,16 +461,11 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     // Only the newest review of a head is reused: a guided one since means
     // a new review, so review and check answer from the same record.
     fx.answer(&["review", &url, "--guidance", "run the tests"], "Adds b.");
-    fs::write(fx.kh.join("ci-red"), "").unwrap();
-    let out = fx.command().args(["review", &url]).output().unwrap();
-    let red: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let plain = fx.answer(&["review", &url], "Adds b.");
     let out = fx.command().args(["check", &url]).output().unwrap();
     let checked: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(
-        (&red["verdict"], &checked["verdict"], opens(&fx)),
-        (&json!("NOT APPROVED"), &json!("NOT APPROVED"), 4)
-    );
-    fs::remove_file(fx.kh.join("ci-red")).unwrap();
+    assert_eq!(plain["report"], checked["reviews"][0]["report"]);
+    assert_eq!((&checked["verdict"], opens(&fx)), (&plain["verdict"], 5));
     let first_head = fx.head.clone();
     println!(
         "review and check exit 0 with {} for {first_head}",
@@ -557,7 +526,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     // Two reviews of the first head since, then this one.
     assert_eq!(
         posts(&fx),
-        "POST repos/acme/widgets/issues/7/comments\n".repeat(9)
+        "POST repos/acme/widgets/issues/7/comments\n".repeat(6)
     );
     assert!(posted.contains(&format!("**Guidance: PASSED**\n\n> {guidance}")));
     // The guided run's own report stays local, with the other steps' shown.
@@ -590,7 +559,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
 }
 
 #[test]
-fn review_refuses_approval_when_pending_ci_fails_before_the_kitchen_finishes() {
+fn a_failing_github_check_does_not_block_an_approved_review() {
     let fx = Fx::new();
     fx.install_approving_sous();
     let url = fx.pr().url.url();
@@ -612,13 +581,13 @@ fn review_refuses_approval_when_pending_ci_fails_before_the_kitchen_finishes() {
         &"knightwatch: could not post to the PR: gh failed: HTTP 403: Resource not accessible"
     );
     let verdict: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(out.status.code(), Some(1), "{verdict}");
+    assert_eq!(out.status.code(), Some(0), "{verdict}");
     assert_eq!(verdict["comment"], Value::Null);
-    assert_eq!(verdict["verdict"], "NOT APPROVED");
-    assert_eq!(verdict["reasons"][0]["code"], "ci_failed");
+    assert_eq!(verdict["verdict"], "APPROVED");
+    assert_eq!(verdict["reasons"], json!([]));
     println!(
-        "pending CI failed during review; exit 1 with {}",
-        verdict["reasons"][0]
+        "CI failed during review; exit 0 with {}",
+        verdict["verdict"]
     );
 }
 

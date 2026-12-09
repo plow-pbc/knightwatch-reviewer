@@ -2,7 +2,7 @@
 
 use crate::child::{self, Watch};
 use crate::formats::{self, AggregatorVerdict};
-use crate::github::{self, Ci, Gh};
+use crate::github::Gh;
 use crate::kitchen::Kitchen;
 use crate::plan::{self, Plan};
 use crate::pr::Pr;
@@ -49,8 +49,6 @@ pub struct Finished {
     pub folder: PathBuf,
     pub at: String,
     pub staged: Staged,
-    /// A fresh read on the reviewed head for the final verdict.
-    pub final_ci: Ci,
 }
 
 pub struct Options<'a> {
@@ -172,14 +170,11 @@ pub fn run(
         drop(wt);
     });
     child::check()?;
-    let final_ci = github::read_ci(gh, url, &pr.head_sha)?;
-    child::check()?;
     folder.keep = true;
     Ok(Finished {
         folder: folder.path.clone(),
         at,
         staged,
-        final_ci,
     })
 }
 
@@ -200,7 +195,7 @@ impl Reason {
 
 /// Publish the verdict last so readers only see complete records. Returns
 /// the result and the PR comment's body.
-pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<(Value, String), String> {
+pub fn finalize(pr: &Pr, folder: &Path, at: &str) -> Result<(Value, String), String> {
     let folder = folder
         .canonicalize()
         .map_err(|e| format!("couldn't open {}: {e}", folder.display()))?;
@@ -238,17 +233,6 @@ pub fn finalize(pr: &Pr, folder: &Path, at: &str, ci: &Ci) -> Result<(Value, Str
             Some(_) => {}
             None => missing.push(step.clone()),
         }
-    }
-    match ci {
-        Ci::Read(_) if !ci.failed().is_empty() => reasons.push(Reason::new(
-            "ci_failed",
-            "CI failed on the reviewed commit.",
-        )),
-        Ci::Unreadable(error) => reasons.push(Reason::new(
-            "ci_unreadable",
-            format!("CI could not be read: {error}"),
-        )),
-        Ci::Read(_) => {}
     }
     let guided = if let Some(text) = plan.guidance.as_deref() {
         let outcome = accepted("guidance")?.and_then(|output| guidance::result(&output).ok());
