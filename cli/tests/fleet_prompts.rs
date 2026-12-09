@@ -19,6 +19,7 @@ fn facts() -> Facts {
         pr_url: "https://github.com/acme/widgets/pull/7".into(),
         pr_author: "octo-dev".into(),
         repo_visibility: "private".into(),
+        has_pr: true,
     }
 }
 

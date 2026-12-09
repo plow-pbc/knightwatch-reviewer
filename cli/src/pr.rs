@@ -83,8 +83,17 @@ struct Login {
 }
 
 #[derive(Deserialize)]
-struct Repo {
-    visibility: String,
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Repo {
+    pub(crate) visibility: String,
+    /// Asked for by a branch review; null in an empty repository.
+    #[serde(default)]
+    pub(crate) default_branch_ref: Option<Name>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Name {
+    pub(crate) name: String,
 }
 
 /// The PR as GitHub has it now.
@@ -143,7 +152,7 @@ pub(crate) fn merge_state(url: &PrUrl) -> Result<String, String> {
     Ok(result.state)
 }
 
-fn json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
+pub(crate) fn json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
     serde_json::from_str(text)
         .map_err(|e| format!("gh's answer wasn't what knightwatch expected: {e}"))
 }

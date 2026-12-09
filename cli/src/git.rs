@@ -34,6 +34,14 @@ pub fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
+/// The commit `rev` names, as a full SHA.
+pub fn commit(dir: &Path, rev: &str) -> Result<String, String> {
+    let spec = format!("{rev}^{{commit}}");
+    run(dir, &["rev-parse", "--verify", "--quiet", &spec])
+        .map(|s| s.trim().to_string())
+        .map_err(|_| format!("{rev} is not a commit in this repository"))
+}
+
 /// Whether a git command exits 0.
 pub fn ok(dir: &Path, args: &[&str]) -> bool {
     output(dir, args).is_ok_and(|o| o.status.success())

@@ -35,43 +35,39 @@ impl Worktree {
             .join(&target.owner)
             .join(&target.repo);
         let user_clone = home.join("plow-pbc").join(&target.repo);
-        let remote = match &target.kind {
-            Kind::Pr { remote, .. } => remote.as_str(),
-            Kind::Branch(_) => "",
-        };
-        let clone = if let Kind::Branch(b) = &target.kind {
-            b.checkout.clone()
-        } else if git::ok(&user_clone, &["rev-parse", "--git-dir"]) {
-            user_clone
-        } else {
-            let clone = work.join("clone");
-            if !clone.exists() {
-                fs::create_dir_all(&work)
-                    .map_err(|e| format!("couldn't create {}: {e}", work.display()))?;
-                // Cloned aside, then moved into place: a review running at
-                // the same time never sees half a clone, and if it moved its
-                // clone in first, that one is used.
-                let tmp = format!("clone.tmp-{review_id}");
-                let mut args = GH_CREDENTIALS.to_vec();
-                args.extend(["clone", "--quiet", "--no-checkout", remote, &tmp]);
-                let made = git::run(&work, &args).and_then(|_| {
-                    fs::rename(work.join(&tmp), &clone).or_else(|e| {
-                        if clone.exists() {
-                            Ok(())
-                        } else {
-                            Err(e.to_string())
-                        }
-                    })
-                });
-                // Only what this call made: its own clone, and empty parents.
-                let _ = fs::remove_dir_all(work.join(&tmp));
-                if let Err(e) = made {
-                    let _ = fs::remove_dir(&work);
-                    let _ = work.parent().map(fs::remove_dir);
-                    return Err(e);
+        let clone = match &target.kind {
+            Kind::Branch(b) => b.checkout.clone(),
+            Kind::Pr { .. } if git::ok(&user_clone, &["rev-parse", "--git-dir"]) => user_clone,
+            Kind::Pr { remote, .. } => {
+                let clone = work.join("clone");
+                if !clone.exists() {
+                    fs::create_dir_all(&work)
+                        .map_err(|e| format!("couldn't create {}: {e}", work.display()))?;
+                    // Cloned aside, then moved into place: a review running at
+                    // the same time never sees half a clone, and if it moved its
+                    // clone in first, that one is used.
+                    let tmp = format!("clone.tmp-{review_id}");
+                    let mut args = GH_CREDENTIALS.to_vec();
+                    args.extend(["clone", "--quiet", "--no-checkout", remote, &tmp]);
+                    let made = git::run(&work, &args).and_then(|_| {
+                        fs::rename(work.join(&tmp), &clone).or_else(|e| {
+                            if clone.exists() {
+                                Ok(())
+                            } else {
+                                Err(e.to_string())
+                            }
+                        })
+                    });
+                    // Only what this call made: its own clone, and empty parents.
+                    let _ = fs::remove_dir_all(work.join(&tmp));
+                    if let Err(e) = made {
+                        let _ = fs::remove_dir(&work);
+                        let _ = work.parent().map(fs::remove_dir);
+                        return Err(e);
+                    }
                 }
+                clone
             }
-            clone
         };
         // Made here, and only if new, so a review ID already in use fails
         // before anything owns that review's folder.
@@ -90,7 +86,10 @@ impl Worktree {
         match &target.kind {
             Kind::Branch(b) => wt.base_sha = b.base_sha.clone(),
             Kind::Pr {
-                url, base_branch, ..
+                url,
+                remote,
+                base_branch,
+                ..
             } => {
                 let refs = wt
                     .refs
@@ -107,17 +106,7 @@ impl Worktree {
                     &base_spec,
                 ]);
                 git::run(&wt.clone, &args)?;
-                let commit = |name: &str| {
-                    git::run(
-                        &wt.clone,
-                        &[
-                            "rev-parse",
-                            "--verify",
-                            &format!("{refs}/{name}^{{commit}}"),
-                        ],
-                    )
-                    .map(|s| s.trim().to_string())
-                };
+                let commit = |name: &str| git::commit(&wt.clone, &format!("{refs}/{name}"));
                 let head = commit("head")?;
                 wt.base_sha = commit("base")?;
                 if head != target.head_sha {

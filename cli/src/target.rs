@@ -3,7 +3,6 @@
 use crate::branch::Branch;
 use crate::pr::PrUrl;
 use crate::prompts::Facts;
-use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,20 +49,12 @@ impl Target {
         }
     }
 
-    /// `pr-<N>`, or `branch-<name>` with every byte but `[A-Za-z0-9._-]`
-    /// percent-encoded: one folder level, safe in a shell command.
+    /// `pr-<N>`, or `branch`: a branch's name stays out of paths, which
+    /// the review's shell commands use.
     pub fn folder(&self) -> String {
         match &self.kind {
             Kind::Pr { url, .. } => format!("pr-{}", url.number),
-            Kind::Branch(_) => self.title.bytes().fold("branch-".into(), |mut out, b| {
-                match b {
-                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-' => {
-                        out.push(b as char)
-                    }
-                    _ => write!(out, "%{b:02X}").unwrap(),
-                }
-                out
-            }),
+            Kind::Branch(_) => "branch".into(),
         }
     }
 
@@ -95,6 +86,7 @@ impl Target {
             pr_url,
             pr_author: self.author.clone(),
             repo_visibility: self.visibility.clone(),
+            has_pr: self.pr_url().is_some(),
         }
     }
 }

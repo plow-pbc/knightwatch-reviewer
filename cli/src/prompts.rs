@@ -73,6 +73,8 @@ pub struct Facts {
     pub pr_url: String,
     pub pr_author: String,
     pub repo_visibility: String,
+    /// False for a branch review: no PR to recover from or stay public on.
+    pub has_pr: bool,
 }
 
 /// `step`'s prompt: the policy, then the step's template with its
@@ -93,17 +95,7 @@ pub fn assemble(step: &str, facts: &Facts) -> Result<String, String> {
     } else if is_specialist(step) {
         subs.push(("SPECIALIST_NAME", step));
         let body = file(&format!("specialists/{step}.md")).unwrap();
-        let header = file("common-header.md").unwrap();
-        // A branch review has no PR to recover missing inputs from.
-        let header = match crate::pr::PrUrl::parse(&facts.pr_url) {
-            Ok(_) => header.to_string(),
-            Err(_) => header
-                .split("\n\n")
-                .filter(|p| !p.contains("gh pr diff"))
-                .collect::<Vec<_>>()
-                .join("\n\n"),
-        };
-        format!("{header}\n{body}")
+        format!("{}\n{body}", file("common-header.md").unwrap())
     } else if step == "aggregator" {
         let voice = strip_leading_comment(file("voice.md").unwrap()).trim_end_matches('\n');
         file("aggregator.md")
@@ -114,6 +106,17 @@ pub fn assemble(step: &str, facts: &Facts) -> Result<String, String> {
         text.to_string()
     } else {
         return Err(format!("no prompt for step {step:?}"));
+    };
+    // A branch review has no PR to recover inputs from, and posts nothing
+    // that must already be public on one.
+    let pr_only = |p: &&str| p.contains("gh pr diff") || p.starts_with("**Privacy.**");
+    let template = match facts.has_pr {
+        true => template,
+        false => template
+            .split("\n\n")
+            .filter(|p| !pr_only(p))
+            .collect::<Vec<_>>()
+            .join("\n\n"),
     };
     let unfilled: Vec<&str> = placeholders(&template)
         .filter(|p| !subs.iter().any(|(k, _)| k == p))
