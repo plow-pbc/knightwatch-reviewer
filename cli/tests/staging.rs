@@ -768,7 +768,7 @@ fn a_re_review_stages_the_trusted_thread_without_bots() {
     };
     let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), &gh).unwrap();
     let thread = scratch(&wt, "pr-comments.md").unwrap();
-    assert!(thread.contains("(operator: pat), restricted to trusted"));
+    assert!(thread.contains("(operators: pat and repo admins), restricted to trusted"));
     assert!(thread.ends_with(
         "## PR thread\n\n### @octo (participant) — 2026-12-01T11:00:00Z\n\n> Drop probe 2.\n\n### @pat (operator) — 2026-12-01T11:10:00Z\n\n> Keep probe 3."
     ), "{thread}");
