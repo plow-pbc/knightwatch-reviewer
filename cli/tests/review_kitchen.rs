@@ -290,7 +290,10 @@ session "$worktree" copy-a1 gpt-6-luna high
 touch -t 202001010000 "$sessions/rollout-copy-a1-$(basename "$worktree").jsonl"
 # Kitchen knows what shape's cook was hired with.
 echo '{{"agents":[{{"name":"shape-a2","model":null,"effort":null}},{{"name":"shape-a1","model":"gpt-6.1-sol","effort":"medium"}}]}}' > "{k}/status"
-if [ -f "$folder/prompts/intent.md" ]; then
+if [ -f "{k}/intent" ]; then
+  cp "{k}/intent" "$folder/out/intent-a1.md"
+  "$kw" accept "$folder" intent
+elif [ -f "$folder/prompts/intent.md" ]; then
   printf 'Inferred intent: Add b.\nMinimal fix estimate: 3 net LOC\nSmaller fix sketch: Add the file.\n' > "$folder/out/intent-a1.md"
   "$kw" accept "$folder" intent
 fi
@@ -942,10 +945,18 @@ fn a_branch_review_is_advisory_pinned_and_reads_only_the_repo_and_login() {
             .exists()
     );
 
-    // The same head and base is answered from the saved review; a base
-    // that moved is reviewed again, never reported as evaluated.
+    // The same head, base and description is answered from the saved
+    // review; a base tip that moved is reviewed again, incrementally.
     let opens = || fx.calls().iter().filter(|c| *c == "open --detach").count();
-    let pinned = ["--head", fx.head.as_str()];
+    let plan = |result: &Value| {
+        Plan::read(
+            Path::new(result["report"].as_str().unwrap())
+                .parent()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let pinned = ["--head", fx.head.as_str(), "--description", "desc.md"];
     assert_eq!(json_out(&fx.branch(&pinned))["report"], first["report"]);
     assert_eq!(opens(), 1);
     let moved = git(
@@ -965,9 +976,42 @@ fn a_branch_review_is_advisory_pinned_and_reads_only_the_repo_and_login() {
     );
     let rerun = json_out(&fx.branch(&pinned));
     assert_eq!((opens(), &rerun["base_sha"]), (2, &json!(moved)));
-    assert_ne!(rerun["report"], first["report"]);
+    assert!(plan(&rerun).re_review);
     assert_eq!(json_out(&fx.branch(&pinned))["report"], rerun["report"]);
     assert_eq!(opens(), 2);
+    // A new description at the same head is a first review, without
+    // --force; the next commit's review is incremental from it, carrying
+    // only its intent and budget.
+    fs::write(checkout.join("desc.md"), "**Size:** Expected net LOC: 1\n").unwrap();
+    let intent = "Inferred intent: Add b anew.\nMinimal fix estimate: 3 net LOC\nSmaller fix sketch: Add the file.\n";
+    fs::write(fx.kh.join("intent"), intent).unwrap();
+    let fresh = json_out(&fx.branch(&pinned));
+    assert_eq!((opens(), plan(&fresh).re_review), (3, false));
+    fs::remove_file(fx.kh.join("intent")).unwrap();
+    let next = json_out(&fx.branch(&["--description", "desc.md"]));
+    let next_plan = plan(&next);
+    assert!(next_plan.re_review);
+    assert_eq!(
+        next_plan.frozen_intent.as_deref(),
+        Some("Inferred intent: Add b anew.")
+    );
+    assert_eq!(next["size"]["budget"]["expected"], 1);
+    let diff = fs::read_to_string(next_plan.review_folder.join("staged/diff.patch")).unwrap();
+    assert!(
+        diff.contains("+++ b/c.txt") && !diff.contains("b.txt"),
+        "{diff}"
+    );
+    // The default base given by name is the same base; another ref is a
+    // first review, though its tip is the same.
+    git(&checkout, &["update-ref", "refs/heads/main", &moved]);
+    let same = json_out(&fx.branch(&["--description", "desc.md", "--base", "origin/main"]));
+    assert_eq!((opens(), &same["report"]), (4, &next["report"]));
+    let local = json_out(&fx.branch(&["--description", "desc.md", "--base", "main"]));
+    assert_eq!((opens(), plan(&local).re_review), (5, false));
+    assert_eq!(local["base_sha"], json!(moved));
+    // Every run, cached or not, asked GitHub only the same two things.
+    let lookups = "repo view https://github.com/acme/widgets.git --json nameWithOwner,visibility,defaultBranchRef\napi user --jq .login\n";
+    assert_eq!(fx.gh_calls(), lookups.repeat(8));
 
     // check and merge answer for the PR alone, even at the approved head.
     for args in [vec!["check", URL], vec!["merge", URL, "--", "--squash"]] {
@@ -992,9 +1036,18 @@ fn head_pins_an_earlier_commit_and_rulings_are_the_operators_thread() {
     git(&checkout, &["add", "d.txt"]);
     git(&checkout, &["commit", "--quiet", "-m", "Add d"]);
     fs::write(checkout.join("rulings.txt"), "Probe 2 is deferred.\n").unwrap();
+    // A `/` in the name is encoded: its reviews stay one folder.
+    git(&checkout, &["branch", "--quiet", "-m", "kw/feature"]);
     let result = json_out(&fx.branch(&["--head", "HEAD~1", "--rulings", "rulings.txt"]));
     assert_eq!(result["head_sha"], fx.head.as_str());
+    assert_eq!(result["branch"], "kw/feature");
     assert_eq!(result["uncommitted_changes"], false);
+    let branches = fx.home.join(".knightwatch/repos/acme/widgets");
+    let saved: Vec<_> = fs::read_dir(&branches)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(saved, ["branch-kw%2Ffeature"]);
     let folder = Path::new(result["report"].as_str().unwrap())
         .parent()
         .unwrap();

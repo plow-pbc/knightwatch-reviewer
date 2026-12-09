@@ -1,8 +1,10 @@
 //! Completed review folders are the PR's review history.
 
 use crate::complexity::Budget;
+use crate::plan::Plan;
 use crate::pr::{self, PrUrl};
 use crate::stage::EarlierReview;
+use crate::target::Target;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
@@ -38,9 +40,11 @@ struct SavedVerdict {
     report: PathBuf,
     #[serde(default)]
     guidance: Option<String>,
-    /// A branch review's pinned base tip.
+    /// A branch review's pinned base tip, and its base ref as given.
     #[serde(default)]
     base_sha: Option<String>,
+    #[serde(default)]
+    base: Option<String>,
 }
 
 struct SavedReview {
@@ -77,6 +81,26 @@ pub fn findings(folder: &Path) -> Value {
 pub struct History(Vec<SavedReview>);
 
 impl History {
+    /// `target`'s reviews. A branch's are only the newest unbroken run
+    /// against its base ref and description: a change to either starts
+    /// afresh, while a moved base tip doesn't.
+    pub fn of(home: &Path, target: &Target) -> Result<Self, String> {
+        let mut history = Self::load(&target.dir(home))?;
+        if let Some(b) = target.branch() {
+            let mut start = history.0.len();
+            while let Some(r) = start.checked_sub(1).map(|i| &history.0[i]) {
+                if r.saved.base.as_deref() != Some(&b.base)
+                    || Plan::read(&r.folder)?.pr_body != target.body
+                {
+                    break;
+                }
+                start -= 1;
+            }
+            history.0.drain(..start);
+        }
+        Ok(history)
+    }
+
     /// The reviews saved in `dir`, a PR's or a branch's folder.
     pub fn load(dir: &Path) -> Result<Self, String> {
         let mut reviews = Vec::new();

@@ -595,7 +595,9 @@ fn help_and_version_are_plain_text() {
         let r = run("ok", &args);
         assert_eq!((r.code, &r.stdout), (0, &help));
     }
-    assert!(help.contains("knightwatch review URL"));
+    assert!(help.contains("knightwatch review pr URL"));
+    assert!(help.contains("knightwatch review branch [--head COMMIT]"));
+    assert!(help.contains("--rulings FILE") && help.contains("6-14 steps"));
     assert!(!help.contains("knightwatch accept") && !help.contains("knightwatch prompt"));
     for code in [
         "needs_changes",
