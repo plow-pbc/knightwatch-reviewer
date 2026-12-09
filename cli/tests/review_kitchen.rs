@@ -4,8 +4,9 @@
 
 use knightwatch::kitchen::Kitchen;
 use knightwatch::plan::Plan;
-use knightwatch::pr::{Pr, PrUrl};
+use knightwatch::pr::PrUrl;
 use knightwatch::review;
+use knightwatch::target::{Kind, Target};
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -14,6 +15,8 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+const URL: &str = "https://github.com/acme/widgets/pull/7";
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -24,11 +27,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(args)
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // Only the subcommand: an argument may be a URL with credentials.
+    assert!(out.status.success(), "git {} failed", args[0]);
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
@@ -125,16 +125,21 @@ esac
         }
     }
 
-    fn pr(&self) -> Pr {
-        Pr {
-            url: PrUrl::parse("https://github.com/acme/widgets/pull/7").unwrap(),
+    fn pr(&self) -> Target {
+        Target {
+            owner: "acme".into(),
+            repo: "widgets".into(),
             title: "Add b".into(),
             body: "Adds b.".into(),
             author: "octo".into(),
             head_sha: self.head.clone(),
-            base_branch: "main".into(),
             visibility: "private".into(),
-            linked_issues: vec![],
+            kind: Kind::Pr {
+                url: PrUrl::parse(URL).unwrap(),
+                remote: format!("file://{}", self.origin.display()),
+                base_branch: "main".into(),
+                linked_issues: vec![],
+            },
         }
     }
 
@@ -146,11 +151,9 @@ esac
     }
 
     fn run(&self, deadline: Duration, stop: &Arc<AtomicBool>) -> Result<review::Finished, String> {
-        let remote = format!("file://{}", self.origin.display());
         review::run(
             &self.pr(),
             &self.home,
-            &remote,
             &head_only_gh(&self.head),
             &self.kitchen(),
             review::Options {
@@ -177,6 +180,7 @@ esac
             &bin.join("gh"),
             &format!(
                 r#"#!/bin/sh
+echo "$*" >> "{k}/gh-calls"
 case "$1 $2" in
   "pr view") if [ "$5" != headRefOid ]; then
                printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"{head}","baseRefName":"main"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}"
@@ -186,7 +190,7 @@ case "$1 $2" in
              else
                printf '{{"headRefOid":"{head}"}}\n'
              fi ;;
-  "repo view") echo '{{"visibility":"PRIVATE"}}' ;;
+  "repo view") if [ "$6" = --jq ]; then echo 'PRIVATE main'; else echo '{{"visibility":"PRIVATE"}}'; fi ;;
   # A red check, which knightwatch must never read.
   "pr checks") touch "{k}/checks-read"
                echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]' ;;
@@ -258,8 +262,10 @@ fi
 # Codex sessions as the cooks left them: by the worktree they ran in and
 # the output file their ticket named.
 worktree=$(sed -n 's/^  "worktree": "\([^"]*\)".*/\1/p' "$folder/plan.json")
-# What the cooks would read of the PR thread, kept past the worktree.
-cp "$worktree/.codex-scratch/pr-comments.md" "$folder/staged-pr-comments.md"
+# What the cooks would read, kept past the worktree.
+cp -R "$worktree/.codex-scratch" "$folder/staged"
+# A test's hook, run mid-review.
+if [ -x "{k}/during" ]; then "{k}/during"; fi
 sessions="$HOME/.codex/sessions/2026/12/04"
 mkdir -p "$sessions"
 session() {{
@@ -323,9 +329,9 @@ echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"
 #[test]
 fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let mut fx = Fx::new();
-    let url = fx.pr().url.url();
+    let url = URL.to_string();
     fx.install_approving_sous();
-    let first = fx.answer(&["review", &url], "Adds b.");
+    let first = fx.answer(&["review", "pr", &url], "Adds b.");
     let checked = fx.answer(&["check", &url], "Adds b.");
     assert_eq!(first["verdict"], "APPROVED");
     assert_eq!(checked["verdict"], first["verdict"]);
@@ -392,13 +398,13 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let opens = |fx: &Fx| fx.calls().iter().filter(|c| *c == "open --detach").count();
     let posts = |fx: &Fx| fs::read_to_string(fx.kh.join("posts")).unwrap_or_default();
     fs::remove_file(fx.kh.join("posted")).unwrap();
-    let reused = fx.answer(&["review", &url], "Adds b.");
+    let reused = fx.answer(&["review", "pr", &url], "Adds b.");
     assert_eq!(reused["comment"], Value::Null);
     assert_eq!(reused["report"], first["report"]);
     assert_eq!(opens(&fx), 1);
     assert!(!fx.kh.join("posted").exists());
     // --no-post writes nothing to GitHub, and still saves the comment.
-    let forced = fx.answer(&["review", &url, "--no-post", "--force"], "Adds b.");
+    let forced = fx.answer(&["review", "pr", &url, "--no-post", "--force"], "Adds b.");
     assert_eq!((opens(&fx), &forced["verdict"]), (2, &first["verdict"]));
     assert_ne!(forced["report"], first["report"]);
     assert_eq!(forced["comment"], Value::Null);
@@ -413,20 +419,20 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     // A verdict that never reached the PR is posted by the next run: the
     // --no-post review's, then a failed post's. Once posted, it isn't again.
     let count = |fx: &Fx| posts(fx).lines().count();
-    let unposted = fx.answer(&["review", &url], "Adds b.");
+    let unposted = fx.answer(&["review", "pr", &url], "Adds b.");
     assert_eq!(
         (unposted["report"].clone(), count(&fx)),
         (forced["report"].clone(), 2)
     );
     assert_eq!(
-        fx.answer(&["review", &url], "Adds b.")["comment"],
+        fx.answer(&["review", "pr", &url], "Adds b.")["comment"],
         Value::Null
     );
     fs::write(fx.kh.join("post-fails"), "").unwrap();
     // Failing to post changes neither the verdict nor the exit code.
     let out = fx
         .command()
-        .args(["review", &url, "--force"])
+        .args(["review", "pr", &url, "--force"])
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -447,13 +453,13 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert_eq!(failed["verdict"], "APPROVED");
     assert_eq!((failed["comment"].clone(), count(&fx)), (Value::Null, 2));
     fs::remove_file(fx.kh.join("post-fails")).unwrap();
-    let retried = fx.answer(&["review", &url], "Adds b.");
+    let retried = fx.answer(&["review", "pr", &url], "Adds b.");
     assert_eq!(
         (retried["report"].clone(), count(&fx)),
         (failed["report"].clone(), 3)
     );
     assert_eq!(
-        fx.answer(&["review", &url], "Adds b.")["comment"],
+        fx.answer(&["review", "pr", &url], "Adds b.")["comment"],
         Value::Null
     );
     assert_eq!(count(&fx), 3);
@@ -470,8 +476,11 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert!(!folder.join("prompts/guidance.md").exists());
     // Only the newest review of a head is reused: a guided one since means
     // a new review, so review and check answer from the same record.
-    fx.answer(&["review", &url, "--guidance", "run the tests"], "Adds b.");
-    let plain = fx.answer(&["review", &url], "Adds b.");
+    fx.answer(
+        &["review", "pr", &url, "--guidance", "run the tests"],
+        "Adds b.",
+    );
+    let plain = fx.answer(&["review", "pr", &url], "Adds b.");
     let out = fx.command().args(["check", &url]).output().unwrap();
     let checked: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(plain["report"], checked["reviews"][0]["report"]);
@@ -500,7 +509,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     )
     .unwrap();
     let second = fx.answer(
-        &["review", &url, "--guidance", guidance],
+        &["review", "pr", &url, "--guidance", guidance],
         "**Size:** Expected net LOC: 1",
     );
     let folder = Path::new(second["report"].as_str().unwrap())
@@ -511,7 +520,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert!(plan.re_review);
     // Through gh's real error path, a stranger's 404 is a definite no: the
     // comment is dropped and the thread is still complete.
-    let thread = fs::read_to_string(folder.join("staged-pr-comments.md")).unwrap();
+    let thread = fs::read_to_string(folder.join("staged/pr-comments.md")).unwrap();
     assert!(
         thread.ends_with("### @me (operator) — x\n\n> Probe 1 is intended."),
         "{thread}"
@@ -572,8 +581,8 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
 fn a_failing_github_check_does_not_block_an_approved_review() {
     let fx = Fx::new();
     fx.install_approving_sous();
-    let url = fx.pr().url.url();
-    let verdict = fx.answer(&["review", &url, "--no-post"], "Adds b.");
+    let url = URL.to_string();
+    let verdict = fx.answer(&["review", "pr", &url, "--no-post"], "Adds b.");
     assert_eq!(verdict["verdict"], "APPROVED");
     assert_eq!(verdict["reasons"], json!([]));
     assert!(!fx.kh.join("checks-read").exists());
@@ -584,7 +593,7 @@ fn a_failing_github_check_does_not_block_an_approved_review() {
 fn a_push_during_the_review_saves_and_posts_nothing() {
     let fx = Fx::new();
     fx.install_approving_sous();
-    let url = fx.pr().url.url();
+    let url = URL.to_string();
     let moved = "b".repeat(40);
     let stopped = |args: &[&str]| {
         let out = fx.command().args(args).output().unwrap();
@@ -600,16 +609,16 @@ fn a_push_during_the_review_saves_and_posts_nothing() {
     };
     // Pushed once the kitchen has finished: the fresh review is not saved.
     fs::write(fx.kh.join("push-after-kitchen"), &moved).unwrap();
-    stopped(&["review", &url]);
+    stopped(&["review", "pr", &url]);
     let out = fx.command().args(["check", &url]).output().unwrap();
     let checked: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(checked["reasons"][0]["code"], "no_review");
     assert!(!fx.kh.join("posts").exists());
     // A saved review isn't answered again for a head that has moved since.
     fs::remove_file(fx.kh.join("push-after-kitchen")).unwrap();
-    fx.answer(&["review", &url, "--no-post"], "Adds b.");
+    fx.answer(&["review", "pr", &url, "--no-post"], "Adds b.");
     fs::write(fx.kh.join("push-after-kitchen"), &moved).unwrap();
-    stopped(&["review", &url]);
+    stopped(&["review", "pr", &url]);
     assert!(!fx.kh.join("posts").exists());
     println!("head moved to {moved}: exit 2, nothing saved or posted");
 }
@@ -767,7 +776,7 @@ fn ctrl_c_on_the_binary_exits_2_and_leaves_nothing() {
     let fx = Fx::new();
     let child = fx
         .command()
-        .args(["review", "https://github.com/acme/widgets/pull/7"])
+        .args(["review", "pr", "https://github.com/acme/widgets/pull/7"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -802,4 +811,128 @@ fn ctrl_c_on_the_binary_exits_2_and_leaves_nothing() {
         log.lines().all(|l| l.split('|').nth(1) == Some("")),
         "{log}"
     );
+}
+
+impl Fx {
+    fn in_checkout(&self, args: &[&str]) -> std::process::Output {
+        let mut command = self.command();
+        command.current_dir(self.root.join("checkout")).args(args);
+        command.output().unwrap()
+    }
+}
+
+/// The caller's checkout for a branch review: `feature` at PR 7's head, one
+/// commit past `origin/main`, with a token in origin's URL.
+fn checkout(fx: &Fx) -> PathBuf {
+    let checkout = fx.root.join("checkout");
+    git(&fx.root, &["clone", "--quiet", "origin", "checkout"]);
+    git(
+        &checkout,
+        &["fetch", "--quiet", "origin", "pull/7/head:feature"],
+    );
+    git(&checkout, &["switch", "--quiet", "feature"]);
+    let origin = "https://x-access-token:SECRET@github.com/acme/widgets.git";
+    git(&checkout, &["remote", "set-url", "origin", origin]);
+    checkout
+}
+
+#[test]
+fn a_branch_review_is_pinned_advisory_and_asks_github_only_twice() {
+    let fx = Fx::new();
+    fx.install_approving_sous();
+    let checkout = checkout(&fx);
+    // A base with its own REVIEW.md: origin/main's policy (none) applies.
+    git(
+        &checkout,
+        &["switch", "--quiet", "-c", "based", "origin/main"],
+    );
+    fs::write(checkout.join("REVIEW.md"), "The base's own policy.\n").unwrap();
+    git(&checkout, &["add", "REVIEW.md"]);
+    git(&checkout, &["commit", "--quiet", "-m", "policy"]);
+    git(&checkout, &["switch", "--quiet", "feature"]);
+    let base = git(&checkout, &["rev-parse", "based"]);
+    fs::write(checkout.join("a.txt"), "edited, not committed\n").unwrap();
+    let commit = "git -c user.name=F -c user.email=f@example.com commit --quiet -m late";
+    let during = format!(
+        "#!/bin/sh\ncd '{}' && echo late > c.txt && git add c.txt && {commit}\n",
+        checkout.display()
+    );
+    script(&fx.kh.join("during"), &during);
+    let out = fx.in_checkout(&["review", "branch", "--base", "based"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let fields = [
+        "pr",
+        "comment",
+        "branch",
+        "uncommitted_changes",
+        "head_sha",
+        "base_sha",
+    ];
+    let got: Vec<&Value> = fields.iter().map(|f| &result[f]).collect();
+    assert_eq!(
+        json!(got),
+        json!([null, null, "feature", true, fx.head, base])
+    );
+    // The commit made mid-review moved the checkout, not the review.
+    assert_ne!(git(&checkout, &["rev-parse", "HEAD"]), fx.head);
+    assert_eq!(git(&checkout, &["worktree", "list"]).lines().count(), 1);
+    let folder = Path::new(result["report"].as_str().unwrap())
+        .parent()
+        .unwrap();
+    let diff = fs::read_to_string(folder.join("staged/diff.patch")).unwrap();
+    assert!(diff.contains("+++ b/b.txt") && !diff.contains("c.txt") && !diff.contains("a.txt"));
+    let policy = fs::read_to_string(folder.join("staged/review.md")).unwrap();
+    assert_eq!(policy, knightwatch::stage::DEFAULT_REVIEW_MD.trim_end());
+    let security = fs::read_to_string(folder.join("prompts/security.md")).unwrap();
+    assert!(security.contains("acme/widgets@feature") && !security.contains("gh pr diff N"));
+    let calls = fs::read_to_string(fx.kh.join("gh-calls")).unwrap();
+    let repo = r#"repo view acme/widgets --json visibility,defaultBranchRef --jq .visibility + " " + (.defaultBranchRef.name // "")"#;
+    assert_eq!(calls, format!("{repo}\napi user --jq .login\n"));
+    assert!(!stderr.contains("SECRET"));
+    // check and merge answer for the PR alone, even at the reviewed head.
+    for args in [vec!["check", URL], vec!["merge", URL, "--", "--squash"]] {
+        let out = fx.command().args(&args).output().unwrap();
+        let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(answer["reasons"][0]["code"], "no_review", "{answer}");
+    }
+}
+
+#[test]
+fn wrong_review_forms_and_branch_refusals_exit_2_with_one_line() {
+    let fx = Fx::new();
+    let checkout = checkout(&fx);
+    let refused = |args: &[&str]| {
+        let out = fx.in_checkout(args);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(
+            (out.status.code(), stderr.lines().count()),
+            (Some(2), 1),
+            "{args:?}: {stderr}"
+        );
+        assert!(!stderr.contains("SECRET") && !fx.home.join(".knightwatch").exists());
+        stderr
+    };
+    assert!(refused(&["review", URL]).contains("knightwatch review branch [--head COMMIT]"));
+    refused(&["review"]);
+    refused(&["review", "branch", "--no-post"]);
+    refused(&["review", "pr", URL, "--head", "HEAD"]);
+    assert!(refused(&["review", "branch", "--base", "origin/nope"]).contains("run git fetch"));
+    let tree = "origin/main^{tree}";
+    let elsewhere = git(
+        &checkout,
+        &["commit-tree", "-p", "origin/main", "-m", "x", tree],
+    );
+    let e = refused(&["review", "branch", "--head", &elsewhere]);
+    assert!(e.contains("is not on the current branch feature"), "{e}");
+    let origin = "https://x-access-token:SECRET@example.com/acme/widgets.git";
+    git(&checkout, &["remote", "set-url", "origin", origin]);
+    let e = refused(&["review", "branch"]);
+    assert_eq!(
+        e,
+        "knightwatch: origin isn't a GitHub repository gh can see\n"
+    );
+    git(&checkout, &["switch", "--quiet", "--detach"]);
+    assert!(refused(&["review", "branch"]).contains("git switch -c <name>"));
 }

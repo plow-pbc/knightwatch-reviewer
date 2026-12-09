@@ -1,15 +1,16 @@
-//! The PR head as a detached worktree of the user's clone (§3.1 step 2).
+//! The reviewed head as a detached worktree: a PR's, of the user's clone
+//! (§3.1 step 2), or a branch's, of the caller's own checkout.
 
 use crate::git;
-use crate::pr::Pr;
+use crate::target::{Kind, Target};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Lets an https fetch use the gh login.
 const GH_CREDENTIALS: [&str; 2] = ["-c", "credential.helper=!gh auth git-credential"];
 
-/// A detached worktree at the PR head. Dropping it removes the worktree and
-/// the fetched refs.
+/// A detached worktree at the reviewed head. Dropping it removes the
+/// worktree, and a PR's fetched refs.
 #[derive(Debug)]
 pub struct Worktree {
     /// The clone the worktree belongs to.
@@ -19,23 +20,28 @@ pub struct Worktree {
     pub head_sha: String,
     /// The base branch's tip when fetched.
     pub base_sha: String,
-    /// `refs/knightwatch/pr-<N>`, holding `head` and `base`.
-    refs: String,
+    /// `refs/knightwatch/pr-<N>`, holding `head` and `base`; none for a branch.
+    refs: Option<String>,
 }
 
 impl Worktree {
-    /// Fetches the PR head and base tip from `remote` into the user's clone
-    /// at `~/plow-pbc/<repo>`, or a clone kept under `~/.knightwatch/work/`,
-    /// and adds the worktree. A head other than the one looked up is an
-    /// error.
-    pub fn create(pr: &Pr, home: &Path, remote: &str, review_id: &str) -> Result<Worktree, String> {
-        let url = &pr.url;
+    /// Fetches a PR's head and base tip into the user's clone at
+    /// `~/plow-pbc/<repo>`, or a clone kept under `~/.knightwatch/work/`, and
+    /// adds the worktree; a head other than the one looked up is an error.
+    /// A branch's is added from the caller's own checkout.
+    pub fn create(target: &Target, home: &Path, review_id: &str) -> Result<Worktree, String> {
         let work = home
             .join(".knightwatch/work")
-            .join(&url.owner)
-            .join(&url.repo);
-        let user_clone = home.join("plow-pbc").join(&url.repo);
-        let clone = if git::ok(&user_clone, &["rev-parse", "--git-dir"]) {
+            .join(&target.owner)
+            .join(&target.repo);
+        let user_clone = home.join("plow-pbc").join(&target.repo);
+        let remote = match &target.kind {
+            Kind::Pr { remote, .. } => remote.as_str(),
+            Kind::Branch(_) => "",
+        };
+        let clone = if let Kind::Branch(b) = &target.kind {
+            b.checkout.clone()
+        } else if git::ok(&user_clone, &["rev-parse", "--git-dir"]) {
             user_clone
         } else {
             let clone = work.join("clone");
@@ -69,48 +75,58 @@ impl Worktree {
         };
         // Made here, and only if new, so a review ID already in use fails
         // before anything owns that review's folder.
-        let dir = work.join(format!("pr-{}", url.number)).join(review_id);
+        let dir = work.join(target.folder()).join(review_id);
         fs::create_dir_all(dir.parent().unwrap())
             .and_then(|_| fs::create_dir(&dir))
             .map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
         let mut wt = Worktree {
             clone,
             dir,
-            head_sha: String::new(),
+            head_sha: target.head_sha.clone(),
             base_sha: String::new(),
-            refs: format!("refs/knightwatch/pr-{}", url.number),
+            refs: None,
         };
         // From here on, an early return drops `wt`, which cleans up.
-        let refs = &wt.refs;
-        let head_spec = format!("+refs/pull/{}/head:{refs}/head", url.number);
-        let base_spec = format!("+refs/heads/{}:{refs}/base", pr.base_branch);
-        let mut args = GH_CREDENTIALS.to_vec();
-        args.extend([
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            remote,
-            &head_spec,
-            &base_spec,
-        ]);
-        git::run(&wt.clone, &args)?;
-        let commit = |name: &str| {
-            git::run(
-                &wt.clone,
-                &[
-                    "rev-parse",
-                    "--verify",
-                    &format!("{refs}/{name}^{{commit}}"),
-                ],
-            )
-            .map(|s| s.trim().to_string())
-        };
-        (wt.head_sha, wt.base_sha) = (commit("head")?, commit("base")?);
-        if wt.head_sha != pr.head_sha {
-            return Err(format!(
-                "the PR's head moved from {} to {} since knightwatch looked it up; review it again",
-                pr.head_sha, wt.head_sha
-            ));
+        match &target.kind {
+            Kind::Branch(b) => wt.base_sha = b.base_sha.clone(),
+            Kind::Pr {
+                url, base_branch, ..
+            } => {
+                let refs = wt
+                    .refs
+                    .insert(format!("refs/knightwatch/pr-{}", url.number));
+                let head_spec = format!("+refs/pull/{}/head:{refs}/head", url.number);
+                let base_spec = format!("+refs/heads/{base_branch}:{refs}/base");
+                let mut args = GH_CREDENTIALS.to_vec();
+                args.extend([
+                    "fetch",
+                    "--quiet",
+                    "--no-tags",
+                    remote,
+                    &head_spec,
+                    &base_spec,
+                ]);
+                git::run(&wt.clone, &args)?;
+                let commit = |name: &str| {
+                    git::run(
+                        &wt.clone,
+                        &[
+                            "rev-parse",
+                            "--verify",
+                            &format!("{refs}/{name}^{{commit}}"),
+                        ],
+                    )
+                    .map(|s| s.trim().to_string())
+                };
+                let head = commit("head")?;
+                wt.base_sha = commit("base")?;
+                if head != target.head_sha {
+                    return Err(format!(
+                        "the PR's head moved from {} to {head} since knightwatch looked it up; review it again",
+                        target.head_sha
+                    ));
+                }
+            }
         }
         let dir = wt.dir.to_string_lossy().into_owned();
         git::run(
@@ -136,13 +152,15 @@ impl Drop for Worktree {
         let dir = self.dir.to_string_lossy().into_owned();
         let _ = git::run(&self.clone, &["worktree", "remove", "--force", &dir]);
         let _ = fs::remove_dir_all(&self.dir);
-        let _ = git::run(&self.clone, &["worktree", "prune"]);
-        // The PR's folder goes too once no other review of it is running.
+        // Its PR's or branch's folder goes too once no other review of it is running.
         let _ = self.dir.parent().map(fs::remove_dir);
+        // A branch review leaves the caller's repository as it found it.
+        let Some(refs) = &self.refs else { return };
+        let _ = git::run(&self.clone, &["worktree", "prune"]);
         for name in ["head", "base"] {
             let _ = git::run(
                 &self.clone,
-                &["update-ref", "-d", &format!("{}/{name}", self.refs)],
+                &["update-ref", "-d", &format!("{refs}/{name}")],
             );
         }
     }
