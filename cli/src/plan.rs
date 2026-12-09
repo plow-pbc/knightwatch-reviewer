@@ -132,13 +132,15 @@ impl Plan {
     }
 }
 
-/// A UTC start time plus a short random suffix, so IDs sort by time:
-/// `20261204T174011Z-6414`.
+/// A UTC start time plus the clock in nanoseconds, fixed-width hex, so IDs
+/// sort by start time even within one second:
+/// `20261204T174011Z-18a3f0c2d4e5b6a7`.
 pub fn review_id(at: &str) -> String {
-    use std::hash::BuildHasher;
-    let suffix = std::collections::hash_map::RandomState::new().hash_one(std::process::id());
-    let now = at.replace(['-', ':'], "");
-    format!("{now}-{:04x}", suffix & 0xffff)
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after 1970")
+        .as_nanos();
+    format!("{}-{nanos:016x}", at.replace(['-', ':'], ""))
 }
 
 /// Writes `text` to `path`, creating its folder.
@@ -152,10 +154,11 @@ pub fn put(path: &Path, text: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn review_ids_sort_by_time() {
-        let id = super::review_id("2026-12-04T17:40:11Z");
-        assert_eq!(id.len(), "20261204T174011Z-6414".len(), "{id}");
-        assert_eq!(&id[8..9], "T");
-        assert_eq!(&id[15..17], "Z-");
+    fn review_ids_started_in_one_second_sort_in_start_order() {
+        let ids: Vec<String> = (0..20)
+            .map(|_| super::review_id("2026-12-04T17:40:11Z"))
+            .collect();
+        assert!(ids[0].starts_with("20261204T174011Z-"), "{ids:?}");
+        assert!(ids.is_sorted(), "{ids:?}");
     }
 }
