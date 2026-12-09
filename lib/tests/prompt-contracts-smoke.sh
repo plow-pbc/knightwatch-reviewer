@@ -75,9 +75,11 @@ if grep -qF "have surfaced findings" prompts/critic.md; then
     exit 1
 fi
 
-echo "  asserting critic carries the intent-anchor severity cap and bug carve-outs..."
-assert_grep "critic.md should cap anchor-restricting remedies at low" \
-    "Intent-anchor severity cap" prompts/critic.md
+echo "  asserting the policy carries the intent-anchor severity cap and critic applies it..."
+assert_grep "policy.md should cap anchor-restricting remedies at low" \
+    "Intent-anchor severity cap" prompts/policy.md
+assert_grep "critic.md should apply the policy's intent-anchor cap" \
+    "intent-anchor cap" prompts/critic.md
 assert_grep "aggregator.md should preserve critic-capped anchor findings" \
     "Intent-anchor severity cap exception" prompts/aggregator.md
 
