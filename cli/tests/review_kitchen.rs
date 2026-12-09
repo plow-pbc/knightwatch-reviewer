@@ -851,6 +851,10 @@ fn a_branch_review_is_pinned_advisory_and_asks_github_only_twice() {
     git(&checkout, &["commit", "--quiet", "-m", "policy"]);
     git(&checkout, &["switch", "--quiet", "feature"]);
     let base = git(&checkout, &["rev-parse", "based"]);
+    // A tag named like the default ref supplies neither base nor policy,
+    // and a branch name with shell metacharacters stays out of the path.
+    git(&checkout, &["tag", "origin/main", "based"]);
+    git(&checkout, &["branch", "-m", "kw/a;b"]);
     fs::write(checkout.join("a.txt"), "edited, not committed\n").unwrap();
     let commit = "git -c user.name=F -c user.email=f@example.com commit --quiet -m late";
     let during = format!(
@@ -873,7 +877,7 @@ fn a_branch_review_is_pinned_advisory_and_asks_github_only_twice() {
     let got: Vec<&Value> = fields.iter().map(|f| &result[f]).collect();
     assert_eq!(
         json!(got),
-        json!([null, null, "feature", true, fx.head, base])
+        json!([null, null, "kw/a;b", true, fx.head, base])
     );
     // The commit made mid-review moved the checkout, not the review.
     assert_ne!(git(&checkout, &["rev-parse", "HEAD"]), fx.head);
@@ -881,12 +885,13 @@ fn a_branch_review_is_pinned_advisory_and_asks_github_only_twice() {
     let folder = Path::new(result["report"].as_str().unwrap())
         .parent()
         .unwrap();
+    assert!(folder.to_str().unwrap().contains("/branch-kw%2Fa%3Bb/"));
     let diff = fs::read_to_string(folder.join("staged/diff.patch")).unwrap();
     assert!(diff.contains("+++ b/b.txt") && !diff.contains("c.txt") && !diff.contains("a.txt"));
     let policy = fs::read_to_string(folder.join("staged/review.md")).unwrap();
     assert_eq!(policy, knightwatch::stage::DEFAULT_REVIEW_MD.trim_end());
     let security = fs::read_to_string(folder.join("prompts/security.md")).unwrap();
-    assert!(security.contains("acme/widgets@feature") && !security.contains("gh pr diff N"));
+    assert!(security.contains("acme/widgets@kw/a;b") && !security.contains("gh pr diff N"));
     let calls = fs::read_to_string(fx.kh.join("gh-calls")).unwrap();
     let repo = r#"repo view acme/widgets --json visibility,defaultBranchRef --jq .visibility + " " + (.defaultBranchRef.name // "")"#;
     assert_eq!(calls, format!("{repo}\napi user --jq .login\n"));
