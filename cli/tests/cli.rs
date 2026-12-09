@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+const CHANGE_REQUESTED: &str = "Change requested.\nVERDICT: COMMENT\n";
 const URL: &str = "https://github.com/acme/widgets/pull/7";
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NEXT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -193,11 +194,7 @@ fn merge_skips_gh_merge_when_the_latest_head_has_no_approval() {
     let dir = merge_fixture("ok");
     let pr = pr();
     let rejected = finished_review(dir.path(), &pr, "20261204T093500Z-bbbb", None);
-    fs::write(
-        rejected.join("accepted/aggregator.md"),
-        "Change requested.\nVERDICT: COMMENT\n",
-    )
-    .unwrap();
+    fs::write(rejected.join("accepted/aggregator.md"), CHANGE_REQUESTED).unwrap();
     finalize(&pr, &rejected, AT).unwrap();
     for (head, reason) in [(NEXT, "no_review"), (HEAD, "needs_changes")] {
         let run = invoke(&bin(), dir.path(), head, &["merge", URL, "--", "--squash"]);
@@ -417,11 +414,7 @@ fn check_reports_saved_verdicts_for_the_exact_head_and_lists_history() {
     assert_eq!(next_head["reviews"], same_head["reviews"]);
 
     let later = finished_review(dir.path(), &pr, "20261204T094000Z-cccc", None);
-    fs::write(
-        later.join("accepted/aggregator.md"),
-        "Change requested.\nVERDICT: COMMENT\n",
-    )
-    .unwrap();
+    fs::write(later.join("accepted/aggregator.md"), CHANGE_REQUESTED).unwrap();
     let later_review = finalize(&pr, &later, "2026-12-04T09:40:00Z").unwrap().0;
     let review_code = knightwatch::print_result(&later_review);
     assert_eq!(review_code, 1);
@@ -528,7 +521,7 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
     for (index, (step, output, expected, detail)) in [
         (
             "aggregator",
-            Some("Change requested.\nVERDICT: COMMENT\n"),
+            Some(CHANGE_REQUESTED),
             "needs_changes",
             "final editor",
         ),
