@@ -179,7 +179,12 @@ esac
                 r#"#!/bin/sh
 case "$1 $2" in
   "pr view") if [ "$6" = --jq ] && [ "$7" = .headRefOid ]; then
-               printf '%s\n' '{head}'
+               if [ -f "{k}/push-after-kitchen" ] && [ -s "{k}/cwd" ] &&
+                  [ -f "$(cat "{k}/cwd")/result.json" ]; then
+                 cat "{k}/push-after-kitchen"
+               else
+                 printf '%s\n' '{head}'
+               fi
              else
                printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"{head}","baseRefName":"main"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}"
              fi ;;
@@ -420,7 +425,28 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
         Value::Null
     );
     fs::write(fx.kh.join("post-fails"), "").unwrap();
-    let failed = fx.answer(&["review", &url, "--force"], "Adds b.");
+    // Failing to post changes neither the verdict nor the exit code.
+    let out = fx
+        .command()
+        .args(["review", &url, "--force"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    // Progress while the kitchen ran, then the failed post.
+    assert!(
+        lines[0].starts_with("knightwatch: ")
+            && lines[0].contains(" steps done (")
+            && lines[0].ends_with("s)"),
+        "{stderr}"
+    );
+    assert_eq!(
+        lines.last().unwrap(),
+        &"knightwatch: could not post to the PR: gh failed: HTTP 403: Resource not accessible"
+    );
+    let failed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{failed}");
+    assert_eq!(failed["verdict"], "APPROVED");
     assert_eq!((failed["comment"].clone(), count(&fx)), (Value::Null, 2));
     fs::remove_file(fx.kh.join("post-fails")).unwrap();
     let retried = fx.answer(&["review", &url], "Adds b.");
@@ -549,29 +575,45 @@ fn a_failing_github_check_does_not_block_an_approved_review() {
     let fx = Fx::new();
     fx.install_approving_sous();
     let url = fx.pr().url.url();
-    // Failing to post changes neither the verdict nor the exit code.
-    fs::write(fx.kh.join("post-fails"), "").unwrap();
-    let out = fx.command().args(["review", &url]).output().unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let lines: Vec<&str> = stderr.lines().collect();
-    // Progress while the kitchen ran, then the failed post.
-    assert!(
-        lines[0].starts_with("knightwatch: ")
-            && lines[0].contains(" steps done (")
-            && lines[0].ends_with("s)"),
-        "{stderr}"
-    );
-    assert_eq!(
-        lines.last().unwrap(),
-        &"knightwatch: could not post to the PR: gh failed: HTTP 403: Resource not accessible"
-    );
-    let verdict: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(out.status.code(), Some(0), "{verdict}");
-    assert_eq!(verdict["comment"], Value::Null);
+    let verdict = fx.answer(&["review", &url, "--no-post"], "Adds b.");
     assert_eq!(verdict["verdict"], "APPROVED");
     assert_eq!(verdict["reasons"], json!([]));
     assert!(!fx.kh.join("checks-read").exists());
     println!("red check never read; exit 0 with {}", verdict["verdict"]);
+}
+
+#[test]
+fn a_push_during_the_review_saves_and_posts_nothing() {
+    let fx = Fx::new();
+    fx.install_approving_sous();
+    let url = fx.pr().url.url();
+    let moved = "b".repeat(40);
+    let stopped = |args: &[&str]| {
+        let out = fx.command().args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            stderr.lines().last().unwrap(),
+            format!(
+                "knightwatch: the PR's head moved from {} to {moved} during the review; review it again",
+                fx.head
+            )
+        );
+    };
+    // Pushed once the kitchen has finished: the fresh review is not saved.
+    fs::write(fx.kh.join("push-after-kitchen"), &moved).unwrap();
+    stopped(&["review", &url]);
+    let out = fx.command().args(["check", &url]).output().unwrap();
+    let checked: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(checked["reasons"][0]["code"], "no_review");
+    assert!(!fx.kh.join("posts").exists());
+    // A saved review isn't answered again for a head that has moved since.
+    fs::remove_file(fx.kh.join("push-after-kitchen")).unwrap();
+    fx.answer(&["review", &url, "--no-post"], "Adds b.");
+    fs::write(fx.kh.join("push-after-kitchen"), &moved).unwrap();
+    stopped(&["review", &url]);
+    assert!(!fx.kh.join("posts").exists());
+    println!("head moved to {moved}: exit 2, nothing saved or posted");
 }
 
 #[test]

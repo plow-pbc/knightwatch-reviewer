@@ -2,7 +2,7 @@
 
 use crate::child::{self, Watch};
 use crate::formats::{self, AggregatorVerdict};
-use crate::github::Gh;
+use crate::github::{self, Gh};
 use crate::kitchen::Kitchen;
 use crate::plan::{self, Plan};
 use crate::pr::Pr;
@@ -170,6 +170,8 @@ pub fn run(
         drop(wt);
     });
     child::check()?;
+    // A push since staging would make this verdict about a superseded head.
+    github::confirm_head(gh, url, &pr.head_sha)?;
     folder.keep = true;
     Ok(Finished {
         folder: folder.path.clone(),

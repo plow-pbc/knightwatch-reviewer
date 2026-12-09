@@ -160,7 +160,11 @@ fn review(url: &str, guidance: Option<&str>, force: bool, post: bool) -> Result<
             .map(|(at, folder)| (at, folder.to_path_buf())),
     };
     let (folder, at) = match saved {
-        Some((at, folder)) => (folder, at),
+        Some((at, folder)) => {
+            let _watch = Watch::new(&stop, None);
+            github::confirm_head(&pr::gh, &pr.url, &pr.head_sha)?;
+            (folder, at)
+        }
         None => {
             let f = review::run(
                 &pr,
