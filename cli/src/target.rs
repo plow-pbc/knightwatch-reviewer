@@ -3,6 +3,7 @@
 use crate::branch::Branch;
 use crate::pr::PrUrl;
 use crate::prompts::Facts;
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,23 +50,33 @@ impl Target {
         }
     }
 
-    /// `pr-<N>`, or `branch-<name>` with `/` encoded to keep one level.
+    /// `pr-<N>`, or `branch-<name>` with every byte but `[A-Za-z0-9._-]`
+    /// percent-encoded: one folder level, safe in a shell command.
     pub fn folder(&self) -> String {
         match &self.kind {
             Kind::Pr { url, .. } => format!("pr-{}", url.number),
-            Kind::Branch(_) => format!(
-                "branch-{}",
-                self.title.replace('%', "%25").replace('/', "%2F")
-            ),
+            Kind::Branch(_) => self.title.bytes().fold("branch-".into(), |mut out, b| {
+                match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-' => {
+                        out.push(b as char)
+                    }
+                    _ => write!(out, "%{b:02X}").unwrap(),
+                }
+                out
+            }),
         }
     }
 
     /// Where its reviews are saved.
     pub fn dir(&self, home: &Path) -> PathBuf {
-        home.join(".knightwatch/repos")
-            .join(&self.owner)
-            .join(&self.repo)
-            .join(self.folder())
+        match self.pr_url() {
+            Some(url) => crate::storage::pr_dir(home, url),
+            None => home
+                .join(".knightwatch/repos")
+                .join(&self.owner)
+                .join(&self.repo)
+                .join(self.folder()),
+        }
     }
 
     /// The prompts' facts; a branch review's ID, `owner/repo@branch`, can't

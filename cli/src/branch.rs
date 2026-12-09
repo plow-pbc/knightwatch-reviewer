@@ -64,16 +64,22 @@ pub fn look_up(
     let repo =
         gh(&["repo", "view", &slug, "--json", fields, "--jq", jq]).map_err(|_| not_github())?;
     let (visibility, default) = repo.trim().split_once(' ').ok_or_else(not_github)?;
-    let default = (!default.is_empty()).then(|| format!("origin/{default}"));
-    let base = match (base, &default) {
-        (Some(base), _) => base.to_string(),
-        (None, Some(default)) => default.clone(),
-        (None, None) => return Err("origin's default branch is unknown; pass --base".into()),
+    // The remote-tracking ref exactly: a same-named tag or branch can't
+    // supply the base or the policy.
+    let tracking = format!("refs/remotes/origin/{default}");
+    let policy_sha = git::run(&checkout, &["show-ref", "--verify", "--hash", &tracking])
+        .ok()
+        .map(|s| s.trim().to_string());
+    let (base, base_sha) = match base {
+        Some(base) => (base.to_string(), commit(&checkout, base).ok()),
+        None if default.is_empty() => {
+            return Err("origin's default branch is unknown; pass --base".into());
+        }
+        None => (format!("origin/{default}"), policy_sha.clone()),
     };
-    let base_sha = commit(&checkout, &base).map_err(|_| {
+    let base_sha = base_sha.ok_or_else(|| {
         format!("the base {base} doesn't exist in this repository; run git fetch, or pass another --base")
     })?;
-    let policy_sha = default.and_then(|d| commit(&checkout, &d).ok());
     let author = gh(&["api", "user", "--jq", ".login"])?.trim().to_string();
     let (owner, repo_name) = slug.split_once('/').unwrap();
     Ok(Target {
