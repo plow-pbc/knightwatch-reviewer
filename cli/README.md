@@ -29,7 +29,7 @@ GitHub PR ──▶ git worktree ──▶ private review kitchen ──▶ verd
 ```
 
 1. Looks up the PR with `gh` and creates a git worktree of your local clone at the PR's head commit.
-2. Gathers the review material: diff, author's intent, earlier reviews, PR comments (yours and those from people who can push to the repo), and file history. Like the hosted reviewer, it doesn't read the PR's GitHub checks: the only test results the reviewers see are those of a `--guidance` run.
+2. Gathers the review material: diff, author's intent, earlier reviews, PR comments (yours and those from people who can push to the repo; only when the CLI has an earlier completed review of the PR), and file history. Like the hosted reviewer, it doesn't read the PR's GitHub checks: the only test results the reviewers see are those of a `--guidance` run.
 3. Opens a private `kitchen` just for that review. Its lead agent (Claude Code) follows a short written playbook to run these steps, each on Codex as in the hosted reviewer, with the models its `lib/pipeline.py` pins (`CRITIC_MODEL` for critics, `DEFAULT_MODEL` for every other step), read from that file when the CLI is built:
    - an intent reader and a dead-code search,
    - eight specialist reviewers,
@@ -54,7 +54,7 @@ A full review takes about 4 minutes under 500 changed lines, about 7 above.
   knightwatch review pr https://github.com/owner/repo/pull/42 \
     --guidance "start the app with just dev and check the login page"
   ```
-  `--guidance` is the only way the tool runs code. `knightwatch review <PR URL>`, without `pr`, exits 2. A second `review pr` of a PR that is already under review waits for that review (stderr names its pid), then answers from it as above; a lock left by a process that has gone is taken over.
+  `--guidance` is the only way the tool runs code. `knightwatch review <PR URL>`, without `pr`, exits 2. A second `review pr` of a PR that is already under review waits for that review (stderr says so), then looks the PR up and answers as above.
 
 - **`knightwatch review branch [--head COMMIT] [--base REF] [--description FILE] [--guidance "TEXT"]`**
   An advisory review of one commit of the branch checked out here (`--head`, default `HEAD`), against `--base` (default `origin/<default branch>`), with no PR. It runs in a worktree of its own, so you can keep committing; each run reviews the full diff afresh. `--description` is the future PR description (intent and declared size). It posts nothing, `check` and `merge` never count it, and its JSON has `pr: null` plus `branch`, `base_sha` and `uncommitted_changes`.
