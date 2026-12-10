@@ -962,7 +962,8 @@ def run_specialist(
 
     # The pipeline owns the H2 the aggregator reads; a critic that resolved
     # every probe but dropped or repeated the header is still a valid critic.
-    crit_body = _CRITIC_H2_RE.sub("", crit_out).strip("\n")
+    protected_crit_out, crit_fences = _protect_fences(crit_out)
+    crit_body = _restore_fences(_CRITIC_H2_RE.sub("", protected_crit_out), crit_fences).strip("\n")
     layered = spec_out + "\n\n---\n\n## Critic counter-arguments\n\n" + crit_body + "\n"
     (spec_agent_dir / "layered.md").write_text(layered)
     _stage_scratch(scratch_path, layered.encode())
