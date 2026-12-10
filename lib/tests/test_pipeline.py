@@ -1076,19 +1076,12 @@ class TestValidateCriticOutput(unittest.TestCase):
         )
         self.assertIsNone(pipeline._validate_critic_output(spec, crit))
 
-    def test_specialist_probes_but_critic_missing_h2_returns_error(self):
-        spec = "### Probe 1\n- **From:** security\n"
-        crit = "### Probe 1\n- **Answer:** yes\n- **Evidence:** x\n"
-        err = pipeline._validate_critic_output(spec, crit)
-        self.assertIsNotNone(err)
-        self.assertIn("Critic counter-arguments", err)
-
     def test_specialist_probes_but_critic_emits_no_probes_returns_error(self):
         spec = "### Probe 1\n- **From:** security\n"
         crit = "No probes.\n"
         err = pipeline._validate_critic_output(spec, crit)
         self.assertIsNotNone(err)
-        self.assertIn("Critic counter-arguments", err)
+        self.assertIn("missing resolution", err)
 
     def test_critic_skips_a_probe_returns_error(self):
         spec = (
@@ -1201,19 +1194,6 @@ class TestValidateCriticOutput(unittest.TestCase):
         )
         crit = "## Critic counter-arguments\n\n### Probe 1\n- **Answer:** yes\n- **Evidence:** x\n"
         self.assertIsNone(pipeline._validate_critic_output(spec, crit))
-
-    def test_critic_h2_must_be_anchored_to_start_of_line(self):
-        """A mid-prose quote of '## Critic counter-arguments' must not pass —
-        a paragraph mentioning the section name doesn't satisfy the layered
-        contract."""
-        spec = "### Probe 1\n- **From:** security\n"
-        crit = (
-            "Some prose where I mention '## Critic counter-arguments' inline.\n"
-            "### Probe 1\n- **Answer:** yes\n- **Evidence:** x\n"
-        )
-        err = pipeline._validate_critic_output(spec, crit)
-        self.assertIsNotNone(err)
-        self.assertIn("anchored", err)
 
 
 class TestBuildPrompt(unittest.TestCase):
@@ -1429,31 +1409,33 @@ class TestRunSpecialist(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    @patch("pipeline.subprocess.Popen")
-    def test_specialist_then_critic_writes_layered_file(self, mock_popen):
-        # Critic owns the '## Critic counter-arguments' H2 — pipeline.py only
-        # adds the '---' separator, so the critic output must include the H2.
-        mock_popen.side_effect = _make_codex_stub({
-            "security": (0, "### Probe 1\nspecialist body\n"),
-            "critic-security": (0,
-                "## Critic counter-arguments\n\n### Probe 1\n"
-                "- **Answer:** yes\n- **Evidence:** cited\n"),
-        })
-        rc = pipeline.run_specialist(
-            specialist="security",
-            repo_dir=str(self.repo_dir), run_dir=str(self.run_dir),
-            prompts_dir=str(self.prompts),
-            pr_id="r#1", pr_title="t", pr_url="u", pr_author="a",
-        )
-        self.assertEqual(rc, 0)
-        # Layered file in both run-dir + .codex-scratch
-        layered = (self.run_dir / "agents" / "security" / "layered.md").read_text()
-        scratch = (self.repo_dir / ".codex-scratch" / "specialists" / "security.md").read_text()
-        self.assertEqual(layered, scratch)
-        self.assertIn("specialist body", layered)
-        # Exactly one '## Critic counter-arguments' H2 — not doubled
-        self.assertEqual(layered.count("## Critic counter-arguments"), 1)
-        self.assertIn("- **Answer:** yes", layered)
+    def test_specialist_then_critic_writes_layered_file(self):
+        """The layered file carries exactly one '## Critic counter-arguments'
+        H2 whether or not the critic wrote it; a critic that resolves every
+        probe but drops the header must not abort the review."""
+        resolution = "### Probe 1\n- **Answer:** yes\n- **Evidence:** cited\n"
+        for name, crit in [
+            ("critic writes header", "## Critic counter-arguments\n\n" + resolution),
+            ("critic omits header", resolution),
+        ]:
+            with self.subTest(name), patch("pipeline.subprocess.Popen") as mock_popen:
+                mock_popen.side_effect = _make_codex_stub({
+                    "security": (0, "### Probe 1\nspecialist body\n"),
+                    "critic-security": (0, crit),
+                })
+                rc = pipeline.run_specialist(
+                    specialist="security",
+                    repo_dir=str(self.repo_dir), run_dir=str(self.run_dir),
+                    prompts_dir=str(self.prompts),
+                    pr_id="r#1", pr_title="t", pr_url="u", pr_author="a",
+                )
+                self.assertEqual(rc, 0)
+                layered = (self.run_dir / "agents" / "security" / "layered.md").read_text()
+                scratch = (self.repo_dir / ".codex-scratch" / "specialists" / "security.md").read_text()
+                self.assertEqual(layered, scratch)
+                self.assertIn("specialist body", layered)
+                self.assertEqual(layered.count("## Critic counter-arguments"), 1)
+                self.assertLess(layered.index("## Critic counter-arguments"), layered.index("- **Answer:** yes"))
 
     @patch("pipeline.subprocess.Popen")
     def test_critic_surplus_probe_stripped_not_aborted(self, mock_popen):

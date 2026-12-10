@@ -828,12 +828,6 @@ def _validate_critic_output(spec_text: str, crit_text: str) -> str | None:
             )
         return None
 
-    if not _CRITIC_H2_RE.search(crit_text):
-        return (
-            f"specialist emitted {len(spec_probe_ids)} probe(s); critic missing "
-            "anchored '## Critic counter-arguments' H2 header"
-        )
-
     crit_probe_id_list = _PROBE_HEADER_RE.findall(crit_text)
     # A duplicate of a *real* specialist probe is genuinely ambiguous — two
     # conflicting resolutions for one probe — so it stays fatal. A duplicate of
@@ -966,7 +960,10 @@ def run_specialist(
         log(f"{pr_id}: critic-{specialist} stripped surplus probe(s) {dropped} not in specialist")
         crit_out = _restore_fences(deorphaned, crit_fences)
 
-    layered = spec_out + "\n\n---\n\n" + crit_out
+    # The pipeline owns the H2 the aggregator reads; a critic that resolved
+    # every probe but dropped or repeated the header is still a valid critic.
+    crit_body = _CRITIC_H2_RE.sub("", crit_out).strip("\n")
+    layered = spec_out + "\n\n---\n\n## Critic counter-arguments\n\n" + crit_body + "\n"
     (spec_agent_dir / "layered.md").write_text(layered)
     _stage_scratch(scratch_path, layered.encode())
     return 0
