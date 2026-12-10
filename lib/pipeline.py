@@ -828,12 +828,6 @@ def _validate_critic_output(spec_text: str, crit_text: str) -> str | None:
             )
         return None
 
-    if not _CRITIC_H2_RE.search(crit_text):
-        return (
-            f"specialist emitted {len(spec_probe_ids)} probe(s); critic missing "
-            "anchored '## Critic counter-arguments' H2 header"
-        )
-
     crit_probe_id_list = _PROBE_HEADER_RE.findall(crit_text)
     # A duplicate of a *real* specialist probe is genuinely ambiguous — two
     # conflicting resolutions for one probe — so it stays fatal. A duplicate of
@@ -953,8 +947,7 @@ def run_specialist(
     # Fence-protect crit_out too: a phantom `### Probe N` inside a Sketch: fence
     # would otherwise become a block *boundary* for this re.sub, splitting the
     # fence out of its real block and deleting the legitimate content after it
-    # as an "orphan". Restore fences only if the rewrite actually changed
-    # something — an unchanged crit_out keeps its original (unprotected) text.
+    # as an "orphan".
     protected_crit_out, crit_fences = _protect_fences(crit_out)
     deorphaned = re.sub(
         r"^### Probe (\d+)\b.*?(?=^### Probe |\Z)",
@@ -964,9 +957,11 @@ def run_specialist(
     if deorphaned != protected_crit_out:
         dropped = sorted(set(_PROBE_HEADER_RE.findall(protected_crit_out)) - spec_probe_ids, key=int)
         log(f"{pr_id}: critic-{specialist} stripped surplus probe(s) {dropped} not in specialist")
-        crit_out = _restore_fences(deorphaned, crit_fences)
 
-    layered = spec_out + "\n\n---\n\n" + crit_out
+    # The pipeline owns the H2 the aggregator reads; a critic that resolved
+    # every probe but dropped or repeated the header is still a valid critic.
+    crit_body = _restore_fences(_CRITIC_H2_RE.sub("", deorphaned), crit_fences).strip("\n")
+    layered = spec_out + "\n\n---\n\n## Critic counter-arguments\n\n" + crit_body + "\n"
     (spec_agent_dir / "layered.md").write_text(layered)
     _stage_scratch(scratch_path, layered.encode())
     return 0

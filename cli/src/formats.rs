@@ -109,9 +109,6 @@ pub fn check_critic(specialist: &str, critic: &str) -> Result<(), String> {
             ),
         };
     }
-    if !CRITIC_H2.is_match(&crit) {
-        return Err("the '## Critic counter-arguments' heading is missing".into());
-    }
     let answered: Vec<String> = ids(&crit)
         .into_iter()
         .filter(|i| spec_ids.contains(i))
@@ -135,20 +132,25 @@ pub fn check_critic(specialist: &str, critic: &str) -> Result<(), String> {
 }
 
 /// `specialists/<angle>.md`: the specialist's output, `---`, then the
-/// critic's without answers to probes never raised, or `No probes.` when
-/// there was nothing to answer.
+/// critic heading and the critic's answers without those to probes never
+/// raised, or `No probes.` when there was nothing to answer.
 pub fn layer(specialist: &str, critic: Option<&str>) -> String {
     let spec_ids: BTreeSet<String> = probe_ids(specialist).into_iter().collect();
     let critic = match critic {
         Some(c) if !spec_ids.is_empty() => {
             let (p, fences) = protect(c);
+            let p = CRITIC_H2.replace_all(&p, "");
             let (head, blocks) = blocks(&p);
             let kept: String = blocks
                 .iter()
                 .filter(|(id, _)| id.as_ref().is_none_or(|i| spec_ids.contains(i)))
                 .map(|(_, b)| *b)
                 .collect();
-            restore(format!("{head}{kept}"), &fences)
+            let body = restore(format!("{head}{kept}"), &fences);
+            format!(
+                "## Critic counter-arguments\n\n{}",
+                body.trim_start_matches('\n')
+            )
         }
         _ => "No probes.".to_string(),
     };
@@ -283,10 +285,12 @@ mod tests {
         assert!(check_critic(PROBE, ANSWER).is_ok());
         assert!(check_critic("No probes.", "No probes.\n").is_ok());
         assert!(check_critic("No probes.", ANSWER).is_err());
-        assert!(
-            check_critic(PROBE, &ANSWER.replace("## Critic counter-arguments\n", ""))
-                .unwrap_err()
-                .contains("heading")
+        // The heading is layer's to write, so a critic may leave it out.
+        let headless = ANSWER.replace("## Critic counter-arguments\n\n", "");
+        assert!(check_critic(PROBE, &headless).is_ok());
+        assert_eq!(
+            layer(PROBE, Some(&headless)),
+            format!("{PROBE}\n\n---\n\n{ANSWER}")
         );
         assert!(
             check_critic(PROBE, &ANSWER.replace("**Evidence:** e", ""))
