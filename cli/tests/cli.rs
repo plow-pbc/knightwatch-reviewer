@@ -201,7 +201,7 @@ fn merge_skips_gh_merge_when_the_latest_head_has_no_approval() {
     let calls = fs::read_to_string(dir.path().join("calls")).unwrap();
     assert_eq!(
         calls,
-        format!("pr view {URL} --json headRefOid\n").repeat(2)
+        format!("pr view {URL} --json headRefOid,baseRefName\n").repeat(2)
     );
 }
 
@@ -567,6 +567,10 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
         assert_eq!(
             saved.as_object_mut().unwrap().remove("guidance"),
             Some(json!(guidance))
+        );
+        assert_eq!(
+            saved.as_object_mut().unwrap().remove("base"),
+            Some(json!("main"))
         );
         assert_eq!(saved, result);
         println!("{expected} {detail}: {}", reasons[0]);

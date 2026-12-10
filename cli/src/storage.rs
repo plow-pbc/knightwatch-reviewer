@@ -3,6 +3,7 @@
 use crate::complexity::Budget;
 use crate::pr::{self, PrUrl};
 use crate::stage::EarlierReview;
+use crate::target::Target;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
@@ -65,6 +66,8 @@ struct SavedVerdict {
     report: PathBuf,
     #[serde(default)]
     guidance: Option<String>,
+    #[serde(default)]
+    base: Option<String>,
 }
 
 struct SavedReview {
@@ -166,12 +169,15 @@ impl History {
         self.0.iter().rev().find(|r| r.saved.head_sha == head)
     }
 
-    /// The newest review of `head`, if complete and run with `guidance`:
-    /// when it ran, and its folder. Its steps need not run again.
-    pub fn reusable(&self, head: &str, guidance: Option<&str>) -> Option<(String, &Path)> {
-        let review = self.newest_for_head(head)?;
-        (review.complete() && review.saved.guidance.as_deref() == guidance)
-            .then(|| (review.saved.at.clone(), review.folder.as_path()))
+    /// The newest review of `target`'s head, if complete and run with
+    /// `guidance` against its base branch: when it ran, and its folder.
+    pub fn reusable(&self, target: &Target, guidance: Option<&str>) -> Option<(String, &Path)> {
+        let review = self.newest_for_head(&target.head_sha)?;
+        let saved = &review.saved;
+        (review.complete()
+            && saved.guidance.as_deref() == guidance
+            && saved.base.as_deref() == target.base())
+        .then(|| (review.saved.at.clone(), review.folder.as_path()))
     }
 
     fn answer(&self, url: &PrUrl, head: &str) -> Value {
@@ -199,7 +205,7 @@ impl History {
 }
 
 pub fn check(url: &PrUrl) -> Result<Value, String> {
-    let head = pr::head(&pr::gh, url)?;
+    let (head, _) = pr::head(&pr::gh, url)?;
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
     Ok(History::load(Path::new(&home), url)?.answer(url, &head))
 }

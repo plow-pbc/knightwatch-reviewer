@@ -165,12 +165,10 @@ pub fn run(
         drop(wt);
     });
     child::check()?;
-    if let Some(url) = target.pr_url() {
-        // A push since staging would make this verdict about a superseded head.
-        github::confirm_head(gh, url, &target.head_sha)?;
-        // A stop can land while that lookup's output is already in.
-        child::check()?;
-    }
+    // A push or retarget since staging would make this verdict stale.
+    github::confirm_head(gh, target)?;
+    // A stop can land while that lookup's output is already in.
+    child::check()?;
     folder.keep = true;
     Ok(Finished {
         folder: folder.path.clone(),
@@ -333,6 +331,7 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
     let mut saved = result.clone();
     saved["at"] = json!(at);
     saved["guidance"] = json!(plan.guidance);
+    saved["base"] = json!(target.base());
     save(&folder.join("verdict.json"), &format!("{saved}\n"))?;
     // A copy for the reader; the post uses `md` itself.
     if let Some(md) = &md {

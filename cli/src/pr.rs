@@ -145,14 +145,17 @@ pub fn look_up(url: &PrUrl) -> Result<Target, String> {
     })
 }
 
-pub fn head(gh: Gh, url: &PrUrl) -> Result<String, String> {
+/// The PR's head commit and base branch now.
+pub fn head(gh: Gh, url: &PrUrl) -> Result<(String, String), String> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Head {
         head_ref_oid: String,
+        base_ref_name: String,
     }
-    let head: Head = json(&gh(&["pr", "view", &url.url(), "--json", "headRefOid"])?)?;
-    Ok(head.head_ref_oid)
+    let fields = "headRefOid,baseRefName";
+    let now: Head = json(&gh(&["pr", "view", &url.url(), "--json", fields])?)?;
+    Ok((now.head_ref_oid, now.base_ref_name))
 }
 
 pub(crate) fn merge_state(url: &PrUrl) -> Result<String, String> {
