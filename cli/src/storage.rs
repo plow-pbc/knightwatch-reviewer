@@ -16,6 +16,55 @@ pub fn pr_dir(home: &Path, url: &PrUrl) -> PathBuf {
         .join(format!("pr-{}", url.number))
 }
 
+/// A PR's `review.lock` while a review of it runs: the holder's pid and
+/// start time. Dropping it removes the lock and the PR's folders left empty.
+pub struct ReviewLock(PathBuf);
+
+impl ReviewLock {
+    /// Waits while a live process holds the PR's lock, then takes it.
+    pub fn take(home: &Path, url: &PrUrl) -> Result<ReviewLock, String> {
+        let dir = pr_dir(home, url);
+        let fail = |e: std::io::Error| format!("couldn't lock {}: {e}", dir.display());
+        fs::create_dir_all(&dir).map_err(fail)?;
+        let path = dir.join("review.lock");
+        // Linked into place whole, so a reader never sees it empty.
+        let mine = tempfile::NamedTempFile::new_in(&dir).map_err(fail)?;
+        let holder = format!("{} {}", std::process::id(), crate::rounds::utc_now());
+        fs::write(mine.path(), holder).map_err(fail)?;
+        let mut told = false;
+        while let Err(e) = fs::hard_link(mine.path(), &path) {
+            if e.kind() != ErrorKind::AlreadyExists {
+                return Err(fail(e));
+            }
+            let held = fs::read_to_string(&path).unwrap_or_default();
+            let (pid, since) = held.split_once(' ').unwrap_or_default();
+            let kill = std::process::Command::new("kill")
+                .args(["-0", pid])
+                .output();
+            if !kill.is_ok_and(|out| out.status.success()) {
+                // Its holder is gone.
+                let _ = fs::remove_file(&path);
+            } else if !std::mem::replace(&mut told, true) {
+                eprintln!(
+                    "knightwatch: waiting for the review of this PR that pid {pid} started at {since}"
+                );
+            }
+            crate::child::check()?;
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        Ok(ReviewLock(path))
+    }
+}
+
+impl Drop for ReviewLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+        for dir in self.0.ancestors().skip(1).take(3) {
+            let _ = fs::remove_dir(dir);
+        }
+    }
+}
+
 pub struct FrozenIntent {
     pub intent: String,
     pub complexity: Budget,

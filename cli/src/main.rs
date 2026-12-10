@@ -50,9 +50,10 @@ Running it as an agent:
   above; it stops at 60 minutes. Run it in the background, or with a
   10-minute tool timeout. While it runs, stderr gets a line as each step
   is done. Each review spends model tokens: don't --force a commit that
-  has a complete review. One review at a time per PR or branch. Never run
-  merge without the human's explicit OK for that PR; APPROVED is not
-  permission to merge.
+  has a complete review. A review pr of a PR already under review waits
+  for it (stderr names its pid), then answers from it like any repeat.
+  Branch reviews run side by side. Never run merge without the human's
+  explicit OK for that PR; APPROVED is not permission to merge.
 
 Output: one JSON object on stdout.
   review  pr, head_sha, verdict, reasons, pending (leftovers on an
@@ -190,6 +191,14 @@ fn review(target: &Target, guidance: Option<&str>, force: bool, post: bool) -> R
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
     let stop = stop_on_signal()?;
     let pr_url = target.pr_url();
+    // One review of a PR at a time: a second waits, then usually reuses it.
+    let _lock = match pr_url {
+        Some(url) => {
+            let _watch = Watch::new(&stop, None);
+            Some(storage::ReviewLock::take(&home, url)?)
+        }
+        None => None,
+    };
     // A complete review of this head with this guidance is answered again.
     let saved = match pr_url.filter(|_| !force) {
         None => None,

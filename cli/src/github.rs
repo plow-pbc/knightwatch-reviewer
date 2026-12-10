@@ -83,6 +83,11 @@ fn role(gh: Gh, pr: &PrUrl, login: &str) -> Option<String> {
     }
 }
 
+/// The gh login the CLI runs as.
+pub fn current_login(gh: Gh) -> Result<String, String> {
+    Ok(gh(&["api", "user", "--jq", ".login"])?.trim().to_string())
+}
+
 fn can_push(role: &Option<String>) -> bool {
     matches!(role.as_deref(), Some("admin" | "write" | "maintain"))
 }
@@ -92,11 +97,10 @@ fn can_push(role: &Option<String>) -> bool {
 /// (the gh user running the CLI and repo admins) and commenters with push
 /// access only; bots and reviewers' posts dropped.
 pub fn pr_comments(gh: Gh, pr: &PrUrl) -> String {
-    let (Ok(pages), Ok(operator)) = (comments(gh, pr), gh(&["api", "user", "--jq", ".login"]))
-    else {
+    let (Ok(pages), Ok(operator)) = (comments(gh, pr), current_login(gh)) else {
         return COMMENTS_UNAVAILABLE.into();
     };
-    let operator = operator.trim();
+    let operator = operator.as_str();
     let mut roles = std::collections::HashMap::new();
     let mut comments: Vec<Comment> = pages
         .into_iter()
