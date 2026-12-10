@@ -261,7 +261,7 @@ def build(src, errors, now):
     feedback = None
     if bake and "prompt_edits" in src:
         last = {s: e[0][0] for s, e in src["prompt_edits"].items() if e}
-        feedback = {"rows": bake["rows"], "crit": bake["crit"], "loved": bake["loved"],
+        feedback = {"rows": bake["rows"], "crit": bake["crit"], "loved": bake["loved"], "holdup": bake["holdup"],
                     "unaddressed": [c for c in bake["critiques"] if c["ran_at_epoch"] > last.get(c["spec"], 0)]}
     specialists = _specialists(bake, src.get("prompt_edits"), anatomy, now) if bake else None
     gh = ({k: {**src["gh"][k], "red": src["gh"][k]["remaining"] / src["gh"][k]["limit"] < GH_RED}
@@ -313,7 +313,14 @@ def source_bakeoff(db):
             "SELECT specialist, date(ran_at, '-6 days', 'weekday 1'), count(*), sum(edited_after) FROM specialist_runs "
             "WHERE specialist NOT LIKE 'screened-%' AND specialist != 'aggregator' GROUP BY 1, 2 ORDER BY 1, 2"):
         weekly.setdefault(s, []).append([w, n, a])
-    return {"specs": specs, "weekly": weekly, "critiques": critiques, "rows": rows, "crit": crit, "loved": loved}
+    # Blocking hold-up for the eight newest UTC weeks: one row per specialist review whose highest
+    # severity is blocking; edited_after = a later commit touched any file that specialist cited.
+    holdup = [list(r) for r in con.execute(
+        "SELECT date(ran_at, '-6 days', 'weekday 1'), count(*), sum(edited_after), count(*) - sum(edited_after) "
+        "FROM specialist_runs WHERE max_severity = 'blocking' AND ran_at >= date('now', '-6 days', 'weekday 1', '-49 days') "
+        "AND specialist NOT LIKE 'screened-%' AND specialist != 'aggregator' GROUP BY 1 ORDER BY 1 DESC")]
+    return {"specs": specs, "weekly": weekly, "critiques": critiques, "rows": rows, "crit": crit, "loved": loved,
+            "holdup": holdup}
 
 
 def source_prompt_edits(specs):
