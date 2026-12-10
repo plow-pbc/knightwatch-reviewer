@@ -54,7 +54,7 @@ A full review takes about 4 minutes under 500 changed lines, about 7 above.
   knightwatch review pr https://github.com/owner/repo/pull/42 \
     --guidance "start the app with just dev and check the login page"
   ```
-  `--guidance` is the only way the tool runs code. `knightwatch review <PR URL>`, without `pr`, exits 2.
+  `--guidance` is the only way the tool runs code. `knightwatch review <PR URL>`, without `pr`, exits 2. A second `review pr` of a PR that is already under review waits for that review (stderr names its pid), then answers from it as above; a lock left by a process that has gone is taken over.
 
 - **`knightwatch review branch [--head COMMIT] [--base REF] [--description FILE] [--guidance "TEXT"]`**
   An advisory review of one commit of the branch checked out here (`--head`, default `HEAD`), against `--base` (default `origin/<default branch>`), with no PR. It runs in a worktree of its own, so you can keep committing; each run reviews the full diff afresh. `--description` is the future PR description (intent and declared size). It posts nothing, `check` and `merge` never count it, and its JSON has `pr: null` plus `branch`, `base_sha` and `uncommitted_changes`.

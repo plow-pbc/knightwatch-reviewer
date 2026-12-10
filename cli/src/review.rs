@@ -330,8 +330,10 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
     saved["at"] = json!(at);
     saved["guidance"] = json!(plan.guidance);
     save(&folder.join("verdict.json"), &format!("{saved}\n"))?;
-    // A copy for the reader; the post uses `md` itself.
-    let _ = save(&folder.join("comment.md"), &md);
+    // A PR's copy for the reader; the post uses `md` itself.
+    if link.is_some() {
+        let _ = save(&folder.join("comment.md"), &md);
+    }
     Ok((result, md))
 }
 
