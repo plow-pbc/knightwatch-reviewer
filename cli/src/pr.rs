@@ -3,7 +3,7 @@
 use crate::github::Gh;
 use crate::target::{Kind, Target};
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 pub const URL_FORM: &str = "https://github.com/OWNER/REPO/pull/N";
@@ -23,7 +23,8 @@ impl PrUrl {
         let rest = raw.strip_prefix("https://github.com/").ok_or_else(bad)?;
         let parts: Vec<&str> = rest.split('/').collect();
         match parts[..] {
-            [owner, repo, "pull", number, ..] if !owner.is_empty() && !repo.is_empty() => {
+            // Each becomes a path component, so only a GitHub name will do.
+            [owner, repo, "pull", number, ..] if is_name(owner) && is_name(repo) => {
                 let number = number.parse().ok().filter(|n| *n > 0).ok_or_else(bad)?;
                 Ok(PrUrl {
                     owner: owner.into(),
@@ -33,6 +34,12 @@ impl PrUrl {
             }
             _ => Err(bad()),
         }
+    }
+
+    /// `owner/repo` lowercased: GitHub matches names in any case, so one
+    /// PR's lock and saved reviews must not split by how its URL was typed.
+    pub fn dir(&self) -> PathBuf {
+        Path::new(&self.owner.to_lowercase()).join(self.repo.to_lowercase())
     }
 
     pub fn url(&self) -> String {
@@ -51,6 +58,11 @@ impl PrUrl {
     pub fn id(&self) -> String {
         format!("{}/{}#{}", self.owner, self.repo, self.number)
     }
+}
+
+fn is_name(s: &str) -> bool {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+    !s.is_empty() && s != "." && s != ".." && s.chars().all(allowed)
 }
 
 #[derive(Deserialize)]
@@ -223,6 +235,12 @@ mod tests {
         }
         assert_eq!(want.url(), "https://github.com/acme/widgets/pull/7");
         assert_eq!(want.id(), "acme/widgets#7");
+        // Another case of the same names shares the PR's folders.
+        let shouted = PrUrl::parse("https://github.com/ACME/Widgets/pull/7").unwrap();
+        assert_eq!(
+            (shouted.dir(), shouted.url()),
+            (want.dir(), "https://github.com/ACME/Widgets/pull/7".into())
+        );
         for bad in [
             "7",
             "acme/widgets#7",
@@ -231,6 +249,10 @@ mod tests {
             "https://github.com/acme/widgets/pull/x",
             "https://github.com/acme/widgets/pull/0",
             "https://github.com//widgets/pull/7",
+            "https://github.com/../widgets/pull/7",
+            "https://github.com/acme/../pull/7",
+            "https://github.com/acme/./pull/7",
+            "https://github.com/a%2Fb/widgets/pull/7",
         ] {
             assert!(PrUrl::parse(bad).unwrap_err().contains(URL_FORM), "{bad}");
         }

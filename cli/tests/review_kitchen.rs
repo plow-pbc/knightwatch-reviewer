@@ -168,7 +168,7 @@ esac
             &format!(
                 r#"#!/bin/sh
 echo "$*" >> "{k}/gh-calls"
-h=$(cat "{k}/head" 2>/dev/null || echo {head})
+h=$(git -C "{origin}" rev-parse refs/pull/7/head)
 case "$1 $2" in
   "pr view") if [ "$5" != headRefOid ]; then
                printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"%s","baseRefName":"main"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}" "$h"
@@ -194,7 +194,7 @@ case "$1 $2" in
   *) exit 1 ;;
 esac
 "#,
-                head = self.head,
+                origin = self.origin.display(),
                 k = self.kh.display(),
             ),
         );
@@ -776,10 +776,16 @@ fn a_second_review_of_a_pr_under_review_waits_and_answers_from_it() {
         let child = command.spawn().unwrap();
         (KillOnDrop(child.id()), child)
     };
+    // Every run's stderr, for a failure's message.
+    let logs = || {
+        ["first", "second", "running", "queued"]
+            .map(|n| fs::read_to_string(err(n)).unwrap_or_default())
+            .join("\n")
+    };
     let wait_for = |what: &dyn Fn() -> bool| {
         let started = Instant::now();
         while !what() {
-            assert!(started.elapsed() < Duration::from_secs(20));
+            assert!(started.elapsed() < Duration::from_secs(20), "{}", logs());
             std::thread::sleep(Duration::from_millis(50));
         }
     };
@@ -808,7 +814,9 @@ fn a_second_review_of_a_pr_under_review_waits_and_answers_from_it() {
     let posts = fs::read_to_string(fx.kh.join("posts")).unwrap();
     assert_eq!(
         (c1, c2, opens(), posts.lines().count()),
-        (Some(0), Some(0), 1, 1)
+        (Some(0), Some(0), 1, 1),
+        "{}",
+        logs()
     );
     assert_eq!(second["report"], first["report"]);
     assert_eq!(second["comment"], Value::Null);
@@ -825,11 +833,12 @@ fn a_second_review_of_a_pr_under_review_waits_and_answers_from_it() {
     git(&fx.origin, &["commit", "--quiet", "-m", "push"]);
     let pushed = git(&fx.origin, &["rev-parse", "HEAD"]);
     git(&fx.origin, &["update-ref", "refs/pull/7/head", &pushed]);
-    fs::write(fx.kh.join("head"), &pushed).unwrap();
     let [(c1, _), (c2, queued)] = finish([running, queued]);
     assert_eq!(
         (c1, c2, &queued["head_sha"]),
-        (Some(2), Some(0), &json!(pushed))
+        (Some(2), Some(0), &json!(pushed)),
+        "{}",
+        logs()
     );
 }
 
