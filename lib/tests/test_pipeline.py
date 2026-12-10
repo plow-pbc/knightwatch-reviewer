@@ -1414,9 +1414,11 @@ class TestRunSpecialist(unittest.TestCase):
         H2 whether or not the critic wrote it; a critic that resolves every
         probe but drops the header must not abort the review."""
         resolution = "### Probe 1\n- **Answer:** yes\n- **Evidence:** cited\n"
-        for name, crit in [
-            ("critic writes header", "## Critic counter-arguments\n\n" + resolution),
-            ("critic omits header", resolution),
+        fenced = "- **Sketch:**\n```md\n## Critic counter-arguments\n```\n"
+        for name, crit, headers in [
+            ("critic writes header", "## Critic counter-arguments\n\n" + resolution, 1),
+            ("critic omits header", resolution, 1),
+            ("header text inside a fence is kept", resolution + fenced, 2),
         ]:
             with self.subTest(name), patch("pipeline.subprocess.Popen") as mock_popen:
                 mock_popen.side_effect = _make_codex_stub({
@@ -1434,7 +1436,7 @@ class TestRunSpecialist(unittest.TestCase):
                 scratch = (self.repo_dir / ".codex-scratch" / "specialists" / "security.md").read_text()
                 self.assertEqual(layered, scratch)
                 self.assertIn("specialist body", layered)
-                self.assertEqual(layered.count("## Critic counter-arguments"), 1)
+                self.assertEqual(layered.count("## Critic counter-arguments"), headers)
                 self.assertLess(layered.index("## Critic counter-arguments"), layered.index("- **Answer:** yes"))
 
     @patch("pipeline.subprocess.Popen")
