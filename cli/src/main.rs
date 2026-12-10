@@ -51,9 +51,9 @@ Running it as an agent:
   10-minute tool timeout. While it runs, stderr gets a line as each step
   is done. Each review spends model tokens: don't --force a commit that
   has a complete review. A review pr of a PR already under review waits
-  for it (stderr names its pid), then answers from it like any repeat.
-  Branch reviews run side by side. Never run merge without the human's
-  explicit OK for that PR; APPROVED is not permission to merge.
+  for it (stderr says so), then looks the PR up and answers like any
+  repeat. Branch reviews run side by side. Never run merge without the
+  human's explicit OK for that PR; APPROVED is not permission to merge.
 
 Output: one JSON object on stdout.
   review  pr, head_sha, verdict, reasons, pending (leftovers on an
@@ -123,8 +123,10 @@ fn run(args: &[String]) -> Result<i32, String> {
         ["review", "pr", url, ref flags @ ..] => {
             let flags = parse_flags(flags, &["--guidance"], &["--force", "--no-post"])
                 .ok_or_else(|| unrecognized(&args))?;
+            let url = PrUrl::parse(url)?;
             review(
-                &pr::look_up(&PrUrl::parse(url)?)?,
+                || pr::look_up(&url),
+                Some(&url),
                 flags.get("--guidance").copied(),
                 flags.contains_key("--force"),
                 !flags.contains_key("--no-post"),
@@ -134,14 +136,11 @@ fn run(args: &[String]) -> Result<i32, String> {
             let valued = ["--head", "--base", "--description", "--guidance"];
             let flags = parse_flags(flags, &valued, &[]).ok_or_else(|| unrecognized(&args))?;
             let value = |name| flags.get(name).copied();
-            let target = branch::look_up(
-                Path::new("."),
-                value("--head"),
-                value("--base"),
-                value("--description"),
-                &pr::gh,
-            )?;
-            review(&target, value("--guidance"), false, false)
+            let target = || {
+                let (head, base) = (value("--head"), value("--base"));
+                branch::look_up(Path::new("."), head, base, value("--description"), &pr::gh)
+            };
+            review(target, None, value("--guidance"), false, false)
         }
         ["review", ..] => Err(format!(
             "say which review: knightwatch review pr <PR URL> [--guidance TEXT] [--force] [--no-post], \
@@ -186,19 +185,23 @@ fn parse_flags<'a>(
     Some(flags)
 }
 
-/// Only a PR review is reused or posted.
-fn review(target: &Target, guidance: Option<&str>, force: bool, post: bool) -> Result<i32, String> {
+/// Only a PR review is reused or posted, and only one of a PR runs at a time.
+fn review(
+    look_up: impl FnOnce() -> Result<Target, String>,
+    pr: Option<&PrUrl>,
+    guidance: Option<&str>,
+    force: bool,
+    post: bool,
+) -> Result<i32, String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
     let stop = stop_on_signal()?;
+    // Held through the result; the head is looked up once it is held, so a
+    // push while waiting is reviewed rather than refused.
+    let watch = Watch::new(&stop, None);
+    let _lock = pr.map(|url| storage::lock_pr(&home, url)).transpose()?;
+    let target = &look_up()?;
+    drop(watch);
     let pr_url = target.pr_url();
-    // One review of a PR at a time: a second waits, then usually reuses it.
-    let _lock = match pr_url {
-        Some(url) => {
-            let _watch = Watch::new(&stop, None);
-            Some(storage::ReviewLock::take(&home, url)?)
-        }
-        None => None,
-    };
     // A complete review of this head with this guidance is answered again.
     let saved = match pr_url.filter(|_| !force) {
         None => None,
