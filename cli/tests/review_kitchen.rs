@@ -91,9 +91,10 @@ impl Fx {
         let (home, kh) = (root.join("home"), root.join("kitchen"));
         fs::create_dir(&home).unwrap();
         fs::create_dir(&kh).unwrap();
-        let k = kh.display();
+        let (k, bin) = (kh.display(), root.join("bin"));
+        fs::create_dir(&bin).unwrap();
         script(
-            &root.join("kitchen-bin"),
+            &bin.join("kitchen"),
             &format!(
                 r#"#!/bin/sh
 echo "$(pwd -P)|$KITCHEN_INSTANCE|$*" >> "{k}/calls"
@@ -116,53 +117,6 @@ esac
 "#
             ),
         );
-        Fx {
-            _root: tmp,
-            root,
-            origin,
-            home,
-            kh,
-            head,
-        }
-    }
-
-    fn pr(&self) -> Target {
-        common::pr(&self.head, &format!("file://{}", self.origin.display()))
-    }
-
-    fn kitchen(&self) -> Kitchen {
-        Kitchen {
-            program: self.root.join("kitchen-bin"),
-            root: self.kh.clone(),
-        }
-    }
-
-    fn run(&self, deadline: Duration, stop: &Arc<AtomicBool>) -> Result<review::Finished, String> {
-        review::run(
-            &self.pr(),
-            &self.home,
-            &head_only_gh(&self.head),
-            &self.kitchen(),
-            review::Options {
-                guidance: None,
-                deadline,
-            },
-            stop,
-        )
-    }
-
-    fn calls(&self) -> Vec<String> {
-        fs::read_to_string(self.kh.join("calls"))
-            .unwrap_or_default()
-            .lines()
-            .map(|l| l.splitn(3, '|').nth(2).unwrap().to_string())
-            .collect()
-    }
-
-    fn command(&self) -> Command {
-        let bin = self.root.join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        fs::copy(self.root.join("kitchen-bin"), bin.join("kitchen")).unwrap();
         script(
             &bin.join("gh"),
             &format!(
@@ -194,10 +148,54 @@ case "$1 $2" in
   *) exit 1 ;;
 esac
 "#,
-                origin = self.origin.display(),
-                k = self.kh.display(),
+                origin = origin.display(),
             ),
         );
+        Fx {
+            _root: tmp,
+            root,
+            origin,
+            home,
+            kh,
+            head,
+        }
+    }
+
+    fn pr(&self) -> Target {
+        common::pr(&self.head, &format!("file://{}", self.origin.display()))
+    }
+
+    fn kitchen(&self) -> Kitchen {
+        Kitchen {
+            program: self.root.join("bin/kitchen"),
+            root: self.kh.clone(),
+        }
+    }
+
+    fn run(&self, deadline: Duration, stop: &Arc<AtomicBool>) -> Result<review::Finished, String> {
+        review::run(
+            &self.pr(),
+            &self.home,
+            &head_only_gh(&self.head),
+            &self.kitchen(),
+            review::Options {
+                guidance: None,
+                deadline,
+            },
+            stop,
+        )
+    }
+
+    fn calls(&self) -> Vec<String> {
+        fs::read_to_string(self.kh.join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| l.splitn(3, '|').nth(2).unwrap().to_string())
+            .collect()
+    }
+
+    fn command(&self) -> Command {
+        let bin = self.root.join("bin");
         let mut command = Command::new(env!("CARGO_BIN_EXE_knightwatch"));
         command
             .env(
@@ -737,7 +735,7 @@ fn a_failed_open_still_closes_the_kitchen_it_left() {
 fn an_old_kitchen_stops_the_review_before_anything_is_made() {
     let fx = Fx::new();
     script(
-        &fx.root.join("kitchen-bin"),
+        &fx.root.join("bin/kitchen"),
         "#!/bin/sh\necho 'kitchen 0.1.0 (22)'\n",
     );
     let err = fx.run(review::DEADLINE, &Arc::default()).unwrap_err();
