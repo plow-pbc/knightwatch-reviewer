@@ -138,7 +138,7 @@ def run(pr, age, repo="o/r", total=450, finished=True, span=None, queued=None, l
 
 def src(runs, **over):
     base = {"snapshot": {"collected_at": NOW, "accounts": [], "queue": {"specs": []}, "runs": runs,
-                         "image": {"os": "Debian GNU/Linux 12 (bookworm)", "models": ["gpt-6.1-sol", "gpt-6-luna"]}},
+                         "image": {"os": "Debian GNU/Linux 12 (bookworm)", "models": ["gpt-6.2-sol", "gpt-6-luna"]}},
             "bakeoff": {"specs": {"security": {"n": 10, "pub": 4, "after": 3}}, "weekly": {}, "critiques": [], "rows": 10, "crit": 0, "loved": 0},
             "prompt_edits": {"security": [[NOW - 86400, "tune security"]]},
             "gh": {"core": {"limit": 5000, "remaining": 900, "reset": NOW + 60}, "graphql": {"limit": 5000, "remaining": 4998, "reset": NOW + 60}},
