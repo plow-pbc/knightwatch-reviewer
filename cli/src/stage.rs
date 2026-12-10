@@ -96,9 +96,7 @@ pub fn stage(
         Kind::Branch(b) => ("", b.policy_sha.as_deref()),
     };
     let pr = target.pr_url();
-    if let Some(url) = pr {
-        github::confirm_head(gh, url, head)?;
-    }
+    github::confirm_head(gh, target)?;
     let loc_trend = rounds::loc_trend(dir, base, head, earlier);
     let listed = at_policy(dir, policy, ".knightwatch/siblings");
     let own = format!("{}/{}", target.owner, target.repo);

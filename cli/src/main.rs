@@ -202,17 +202,17 @@ fn review(
     let target = &look_up()?;
     drop(watch);
     let pr_url = target.pr_url();
-    // A complete review of this head with this guidance is answered again.
+    // A complete review of this head, base and guidance is answered again.
     let saved = match pr_url.filter(|_| !force) {
         None => None,
         Some(url) => storage::History::load(&home, url)?
-            .reusable(&target.head_sha, guidance)
-            .map(|(at, folder)| (url, at, folder.to_path_buf())),
+            .reusable(target, guidance)
+            .map(|(at, folder)| (at, folder.to_path_buf())),
     };
     let (folder, at) = match saved {
-        Some((url, at, folder)) => {
+        Some((at, folder)) => {
             let _watch = Watch::new(&stop, None);
-            github::confirm_head(&pr::gh, url, &target.head_sha)?;
+            github::confirm_head(&pr::gh, target)?;
             (folder, at)
         }
         None => {

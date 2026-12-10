@@ -36,7 +36,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// A `gh` that knows only the PR's head: CI reads as unreadable.
 fn head_only_gh(head: &str) -> impl Fn(&[&str]) -> Result<String, String> + '_ {
     move |args| match args[..2] {
-        ["pr", "view"] => Ok(format!(r#"{{"headRefOid":"{head}"}}"#)),
+        ["pr", "view"] => Ok(format!(r#"{{"headRefOid":"{head}","baseRefName":"main"}}"#)),
         _ => Err("no gh in this test".into()),
     }
 }
@@ -123,14 +123,16 @@ esac
                 r#"#!/bin/sh
 echo "$*" >> "{k}/gh-calls"
 h=$(git -C "{origin}" rev-parse refs/pull/7/head)
+b=$(cat "{k}/base" 2>/dev/null || echo main)
 case "$1 $2" in
-  "pr view") if [ "$5" != headRefOid ]; then
-               printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"%s","baseRefName":"main"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}" "$h"
-             elif [ -f "{k}/push-after-kitchen" ] && [ -s "{k}/cwd" ] &&
-                  [ -f "$(cat "{k}/cwd")/result.json" ]; then
-               printf '{{"headRefOid":"%s"}}\n' "$(cat "{k}/push-after-kitchen")"
+  "pr view") if [ "$5" != headRefOid,baseRefName ]; then
+               printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"%s","baseRefName":"%s"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}" "$h" "$b"
              else
-               printf '{{"headRefOid":"%s"}}\n' "$h"
+               if [ -f "{k}/push-after-kitchen" ] && [ -s "{k}/cwd" ] &&
+                  [ -f "$(cat "{k}/cwd")/result.json" ]; then
+                 h=$(cat "{k}/push-after-kitchen")
+               fi
+               printf '{{"headRefOid":"%s","baseRefName":"%s"}}\n' "$h" "$b"
              fi ;;
   "repo view") printf '{{"visibility":"PRIVATE","defaultBranchRef":{{"name":"%s"}}}}\n' "$(cat "{k}/default" 2>/dev/null || echo main)" ;;
   # A red check, which knightwatch must never read.
@@ -449,6 +451,16 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
         Value::Null
     );
     assert_eq!(count(&fx), 3);
+    // The same head retargeted at another base is reviewed again.
+    git(&fx.origin, &["branch", "next", "main"]);
+    fs::write(fx.kh.join("base"), "next").unwrap();
+    let opened = opens(&fx);
+    let retargeted = fx.answer(&["review", "pr", &url, "--no-post"], "Adds b.");
+    assert_eq!(
+        (opens(&fx), &retargeted["verdict"]),
+        (opened + 1, &json!("APPROVED"))
+    );
+    fs::remove_file(fx.kh.join("base")).unwrap();
     let folder = Path::new(first["report"].as_str().unwrap())
         .parent()
         .unwrap();
@@ -470,7 +482,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let out = fx.command().args(["check", &url]).output().unwrap();
     let checked: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(plain["report"], checked["reviews"][0]["report"]);
-    assert_eq!((&checked["verdict"], opens(&fx)), (&plain["verdict"], 5));
+    assert_eq!((&checked["verdict"], opens(&fx)), (&plain["verdict"], 6));
     let first_head = fx.head.clone();
     println!(
         "review and check exit 0 with {} for {first_head}",

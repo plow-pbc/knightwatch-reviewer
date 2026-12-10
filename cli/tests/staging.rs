@@ -141,7 +141,7 @@ impl Fx {
         let wt = self.worktree(head)?;
         // The PR's head is still `head` when staging confirms it.
         let gh = |args: &[&str]| match args[..2] {
-            ["pr", "view"] => Ok(format!(r#"{{"headRefOid":"{head}"}}"#)),
+            ["pr", "view"] => Ok(format!(r#"{{"headRefOid":"{head}","baseRefName":"main"}}"#)),
             _ => gh(args),
         };
         let staged = stage(&self.pr(head), &wt, earlier, &self.home, &gh)?;
