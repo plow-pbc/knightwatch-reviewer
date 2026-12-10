@@ -318,7 +318,7 @@ def source_bakeoff(db):
     holdup = [list(r) for r in con.execute(
         "SELECT date(ran_at, '-6 days', 'weekday 1'), count(*), sum(edited_after), sum(critiqued AND NOT edited_after) "
         "FROM specialist_runs WHERE max_severity = 'blocking' AND ran_at > datetime('now','-56 days') "
-        "AND specialist NOT LIKE 'screened-%' AND specialist != 'aggregator' GROUP BY 1 ORDER BY 1 DESC")]
+        "AND specialist NOT LIKE 'screened-%' AND specialist != 'aggregator' GROUP BY 1 ORDER BY 1 DESC LIMIT 8")]
     return {"specs": specs, "weekly": weekly, "critiques": critiques, "rows": rows, "crit": crit, "loved": loved,
             "holdup": holdup}
 
