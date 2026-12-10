@@ -2,7 +2,9 @@
 import fcntl
 import json
 import os
+import sqlite3
 import subprocess
+import tempfile
 import sys
 import time
 import unittest
@@ -139,7 +141,7 @@ def run(pr, age, repo="o/r", total=450, finished=True, span=None, queued=None, l
 def src(runs, **over):
     base = {"snapshot": {"collected_at": NOW, "accounts": [], "queue": {"specs": []}, "runs": runs,
                          "image": {"os": "Debian GNU/Linux 12 (bookworm)", "models": ["gpt-6.2-sol", "gpt-6-luna"]}},
-            "bakeoff": {"specs": {"security": {"n": 10, "pub": 4, "after": 3}}, "weekly": {}, "critiques": [], "rows": 10, "crit": 0, "loved": 0},
+            "bakeoff": {"specs": {"security": {"n": 10, "pub": 4, "after": 3}}, "weekly": {}, "critiques": [], "rows": 10, "crit": 0, "loved": 0, "holdup": []},
             "prompt_edits": {"security": [[NOW - 86400, "tune security"]]},
             "gh": {"core": {"limit": 5000, "remaining": 900, "reset": NOW + 60}, "graphql": {"limit": 5000, "remaining": 4998, "reset": NOW + 60}},
             "repos": []}
@@ -233,6 +235,24 @@ class TestBuild(unittest.TestCase):
                           {"repo": "o/r", "pr": 2, "spec": "security", "ran_at_epoch": NOW - 2 * 86400}]
         m = status_page.build(src([], bakeoff=b), {}, NOW)
         self.assertEqual([c["pr"] for c in m["feedback"]["unaddressed"]], [1])
+
+    def test_blocking_holdup_counts_addressed_and_not_per_week(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = f"{d}/bakeoff.db"
+            subprocess.run(["bash", "-c", '. "$1"; store_init "$2"', "bash",
+                            str(status_page.LIB / "bakeoff-store.sh"), db], check=True)
+            con = sqlite3.connect(db)
+            # (comment_id, specialist, severity, edited_after, offset from this week's Monday)
+            for cid, spec, sev, ed, off in [(1, "security", "blocking", 1, "+0 days"), (2, "security", "blocking", 0, "+0 days"),
+                                            (3, "tests", "blocking", 0, "+0 days"), (4, "tests", "blocking", 1, "+0 days"),
+                                            (5, "tests", "medium", 1, "+0 days"), (6, "aggregator", "blocking", 1, "+0 days"),
+                                            (7, "tests", "blocking", 1, "-50 days")]:   # the ninth week back: outside the table
+                con.execute("INSERT INTO specialist_runs (repo, comment_id, specialist, pr_number, ran_at, edited_after, max_severity, "
+                            "last_walked_at) VALUES ('o/r', ?, ?, 1, datetime('now', '-6 days', 'weekday 1', ?), ?, ?, '')",
+                            (cid, spec, off, ed, sev))
+            con.commit()
+            [(_, n, addressed, not_addressed)] = status_page.source_bakeoff(db)["holdup"]
+        self.assertEqual((n, addressed, not_addressed), (4, 2, 2))
 
     def test_red_rules(self):
         s = src([run(3, 120), run(4, 1400, finished=False, live=True)],
