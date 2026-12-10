@@ -242,13 +242,14 @@ class TestBuild(unittest.TestCase):
             subprocess.run(["bash", "-c", '. "$1"; store_init "$2"', "bash",
                             str(status_page.LIB / "bakeoff-store.sh"), db], check=True)
             con = sqlite3.connect(db)
-            # (comment_id, specialist, severity, edited_after)
-            for cid, spec, sev, ed in [(1, "security", "blocking", 1), (2, "security", "blocking", 0),
-                                       (3, "tests", "blocking", 0), (4, "tests", "blocking", 1),
-                                       (5, "tests", "medium", 1), (6, "aggregator", "blocking", 1)]:
-                con.execute("INSERT INTO specialist_runs (repo, comment_id, specialist, pr_number, ran_at, edited_after, "
-                            "max_severity, last_walked_at) VALUES ('o/r', ?, ?, 1, datetime('now'), ?, ?, '')",
-                            (cid, spec, ed, sev))
+            # (comment_id, specialist, severity, edited_after, offset from this week's Monday)
+            for cid, spec, sev, ed, off in [(1, "security", "blocking", 1, "+0 days"), (2, "security", "blocking", 0, "+0 days"),
+                                            (3, "tests", "blocking", 0, "+0 days"), (4, "tests", "blocking", 1, "+0 days"),
+                                            (5, "tests", "medium", 1, "+0 days"), (6, "aggregator", "blocking", 1, "+0 days"),
+                                            (7, "tests", "blocking", 1, "-50 days")]:   # the ninth week back: outside the table
+                con.execute("INSERT INTO specialist_runs (repo, comment_id, specialist, pr_number, ran_at, edited_after, max_severity, "
+                            "last_walked_at) VALUES ('o/r', ?, ?, 1, datetime('now', '-6 days', 'weekday 1', ?), ?, ?, '')",
+                            (cid, spec, off, ed, sev))
             con.commit()
             [(_, n, addressed, not_addressed)] = status_page.source_bakeoff(db)["holdup"]
         self.assertEqual((n, addressed, not_addressed), (4, 2, 2))
