@@ -287,27 +287,31 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
         &models,
     );
     fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
-    let mut steps = Vec::new();
-    // The final review is already shown, and the guided run's report, which
-    // may print anything the commands did, stays local.
-    for step in plan
-        .steps()
-        .into_iter()
-        .filter(|s| s != "aggregator" && s != "guidance")
-    {
-        if let Some(text) = accepted(&step)? {
-            steps.push((step, text));
+    // A PR's comment. The final review is already shown, and the guided
+    // run's report, which may print anything the commands did, stays local.
+    let md = if link.is_some() {
+        let mut steps = Vec::new();
+        for step in plan
+            .steps()
+            .into_iter()
+            .filter(|s| s != "aggregator" && s != "guidance")
+        {
+            if let Some(text) = accepted(&step)? {
+                steps.push((step, text));
+            }
         }
-    }
-    let md = report::markdown(
-        &target.head_sha,
-        verdict,
-        &reasons,
-        &about,
-        guided,
-        aggregator.as_deref(),
-        &steps,
-    );
+        Some(report::markdown(
+            &target.head_sha,
+            verdict,
+            &reasons,
+            &about,
+            guided,
+            aggregator.as_deref(),
+            &steps,
+        ))
+    } else {
+        None
+    };
     let mut size = json!(size);
     if let (Some(fields), Some(b)) = (size.as_object_mut(), &budget) {
         let limit = complexity::limit(b.expected);
@@ -330,11 +334,11 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
     saved["at"] = json!(at);
     saved["guidance"] = json!(plan.guidance);
     save(&folder.join("verdict.json"), &format!("{saved}\n"))?;
-    // A PR's copy for the reader; the post uses `md` itself.
-    if link.is_some() {
-        let _ = save(&folder.join("comment.md"), &md);
+    // A copy for the reader; the post uses `md` itself.
+    if let Some(md) = &md {
+        let _ = save(&folder.join("comment.md"), md);
     }
-    Ok((result, md))
+    Ok((result, md.unwrap_or_default()))
 }
 
 /// Writes `text` to `path` whole or not at all: a temp file beside it,

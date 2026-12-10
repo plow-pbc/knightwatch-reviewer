@@ -11,22 +11,23 @@ use std::path::{Path, PathBuf};
 
 pub fn pr_dir(home: &Path, url: &PrUrl) -> PathBuf {
     home.join(".knightwatch/repos")
-        .join(&url.owner)
-        .join(&url.repo)
+        .join(url.dir())
         .join(format!("pr-{}", url.number))
 }
 
 /// Waits while another process holds the PR's review lock, then holds it
 /// until the returned file is closed; the kernel releases it on any exit.
 pub fn lock_pr(home: &Path, url: &PrUrl) -> Result<fs::File, String> {
-    let dir = home
-        .join(".knightwatch/locks")
-        .join(&url.owner)
-        .join(&url.repo);
+    let dir = home.join(".knightwatch/locks").join(url.dir());
     let path = dir.join(format!("pr-{}.lock", url.number));
     let fail = |e: std::io::Error| format!("couldn't lock {}: {e}", path.display());
     fs::create_dir_all(&dir).map_err(fail)?;
-    let file = fs::File::create(&path).map_err(fail)?;
+    let open = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&path);
+    let file = open.map_err(fail)?;
     let mut told = false;
     loop {
         match file.try_lock() {
