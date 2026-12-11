@@ -42,6 +42,14 @@ impl Target {
         }
     }
 
+    /// A PR's base branch.
+    pub fn base(&self) -> Option<&str> {
+        match &self.kind {
+            Kind::Pr { base_branch, .. } => Some(base_branch),
+            Kind::Branch(_) => None,
+        }
+    }
+
     pub fn branch(&self) -> Option<&Branch> {
         match &self.kind {
             Kind::Branch(b) => Some(b),

@@ -2,7 +2,7 @@
 //! base, with no PR.
 
 use crate::git;
-use crate::github::Gh;
+use crate::github::{self, Gh};
 use crate::pr;
 use crate::target::{Kind, Target};
 use std::fs;
@@ -81,7 +81,7 @@ pub fn look_up(
     let base_sha = base_sha.ok_or_else(|| {
         format!("the base {base} doesn't exist in this repository; run git fetch, or pass another --base")
     })?;
-    let author = gh(&["api", "user", "--jq", ".login"])?.trim().to_string();
+    let author = github::current_login(gh)?;
     let (owner, repo_name) = slug.split_once('/').unwrap();
     Ok(Target {
         owner: owner.into(),

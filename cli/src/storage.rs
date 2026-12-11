@@ -3,6 +3,7 @@
 use crate::complexity::Budget;
 use crate::pr::{self, PrUrl};
 use crate::stage::EarlierReview;
+use crate::target::Target;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
@@ -11,9 +12,36 @@ use std::path::{Path, PathBuf};
 
 pub fn pr_dir(home: &Path, url: &PrUrl) -> PathBuf {
     home.join(".knightwatch/repos")
-        .join(&url.owner)
-        .join(&url.repo)
+        .join(url.dir())
         .join(format!("pr-{}", url.number))
+}
+
+/// Waits while another process holds the PR's review lock, then holds it
+/// until the returned file is closed; the kernel releases it on any exit.
+pub fn lock_pr(home: &Path, url: &PrUrl) -> Result<fs::File, String> {
+    let dir = home.join(".knightwatch/locks").join(url.dir());
+    let path = dir.join(format!("pr-{}.lock", url.number));
+    let fail = |e: std::io::Error| format!("couldn't lock {}: {e}", path.display());
+    fs::create_dir_all(&dir).map_err(fail)?;
+    let open = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&path);
+    let file = open.map_err(fail)?;
+    let mut told = false;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::Error(e)) => return Err(fail(e)),
+            Err(fs::TryLockError::WouldBlock) if !std::mem::replace(&mut told, true) => {
+                eprintln!("knightwatch: waiting for the review of this PR already running");
+            }
+            Err(fs::TryLockError::WouldBlock) => {}
+        }
+        crate::child::check()?;
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
 }
 
 pub struct FrozenIntent {
@@ -38,6 +66,8 @@ struct SavedVerdict {
     report: PathBuf,
     #[serde(default)]
     guidance: Option<String>,
+    #[serde(default)]
+    base: Option<String>,
 }
 
 struct SavedReview {
@@ -110,6 +140,7 @@ impl History {
             {
                 earlier.push(EarlierReview {
                     sha: review.saved.head_sha.clone(),
+                    base: review.saved.base.clone(),
                     approved: review.saved.verdict == Verdict::Approved,
                     at: review.saved.at.clone(),
                     aggregator,
@@ -134,21 +165,23 @@ impl History {
         Ok(None)
     }
 
-    /// The record `check` and `merge` answer from, and the only one reused.
-    fn newest_for_head(&self, head: &str) -> Option<&SavedReview> {
-        self.0.iter().rev().find(|r| r.saved.head_sha == head)
+    /// The newest review of `head`, if it was of the PR against `base`: the
+    /// record `check` and `merge` answer from, and the only one reused.
+    fn current(&self, head: &str, base: &str) -> Option<&SavedReview> {
+        let newest = self.0.iter().rev().find(|r| r.saved.head_sha == head);
+        newest.filter(|r| r.saved.base.as_deref() == Some(base))
     }
 
-    /// The newest review of `head`, if complete and run with `guidance`:
-    /// when it ran, and its folder. Its steps need not run again.
-    pub fn reusable(&self, head: &str, guidance: Option<&str>) -> Option<(String, &Path)> {
-        let review = self.newest_for_head(head)?;
+    /// The current review of `target`, if complete and run with `guidance`:
+    /// when it ran, and its folder.
+    pub fn reusable(&self, target: &Target, guidance: Option<&str>) -> Option<(String, &Path)> {
+        let review = self.current(&target.head_sha, target.base()?)?;
         (review.complete() && review.saved.guidance.as_deref() == guidance)
             .then(|| (review.saved.at.clone(), review.folder.as_path()))
     }
 
-    fn answer(&self, url: &PrUrl, head: &str) -> Value {
-        let current = self.newest_for_head(head);
+    fn answer(&self, url: &PrUrl, head: &str, base: &str) -> Value {
+        let current = self.current(head, base);
         let reviews = self.0.iter().rev().map(|r| &r.saved);
         let (verdict, reasons) = match current {
             Some(r) => (r.saved.verdict, r.saved.reasons.clone()),
@@ -172,9 +205,9 @@ impl History {
 }
 
 pub fn check(url: &PrUrl) -> Result<Value, String> {
-    let head = pr::head(&pr::gh, url)?;
+    let (head, base) = pr::head(&pr::gh, url)?;
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
-    Ok(History::load(Path::new(&home), url)?.answer(url, &head))
+    Ok(History::load(Path::new(&home), url)?.answer(url, &head, &base))
 }
 
 /// The verdict this review last posted to the PR, from `posted.json`.
