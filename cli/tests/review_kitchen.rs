@@ -454,6 +454,16 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     // The same head retargeted at another base is reviewed again.
     git(&fx.origin, &["branch", "next", "main"]);
     fs::write(fx.kh.join("base"), "next").unwrap();
+    // Until then, check and merge have no current review to answer from.
+    for args in [vec!["check", &url], vec!["merge", &url, "--", "--squash"]] {
+        let out = fx.command().args(&args).output().unwrap();
+        let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{answer}");
+        assert_eq!(answer["reasons"][0]["code"], "no_review", "{answer}");
+        assert_eq!(answer["reviews"].as_array().unwrap().len(), 3);
+    }
+    let gh_calls = fs::read_to_string(fx.kh.join("gh-calls")).unwrap();
+    assert!(!gh_calls.contains("pr merge"), "{gh_calls}");
     let opened = opens(&fx);
     let retargeted = fx.answer(&["review", "pr", &url, "--no-post"], "Adds b.");
     assert_eq!(
