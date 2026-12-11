@@ -3,7 +3,7 @@ use knightwatch::kitchen::Kitchen;
 use knightwatch::pr::{self, PrUrl};
 use knightwatch::prompts;
 use knightwatch::target::Target;
-use knightwatch::{branch, github, merge, print_error, print_result, review, storage};
+use knightwatch::{branch, github, merge, print_error, print_result, review, status, storage};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -43,6 +43,12 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
   knightwatch merge URL [-- gh pr merge options]
       Merge with your gh login, pinned to the latest commit, only if it is
       APPROVED: knightwatch merge URL -- --squash (--auto is refused).
+  knightwatch status URL [URL...]
+      Read-only: whether each PR is ready to merge, and if not, why. Only
+      hosted knightwatch's approval of the head counts; a CLI review shows
+      as cli but never makes a PR ready. GitHub still decides the merge: a
+      required human review or an out-of-date branch can still block it.
+      Sign in with gh to run status.
 
 Running it as an agent:
   A review runs in a private kitchen of its own (yours gets no tickets or
@@ -66,9 +72,15 @@ Output: one JSON object on stdout.
   check   pr, head_sha, verdict, reasons, findings, reviews (newest
           first: sha, verdict, at, report)
   merge   check's fields, plus merged
-  Exit 0: approved (merge: merged). Exit 1: not approved (merge: nothing
-  merged). Exit 2: anything else, with a last \"knightwatch: ...\" stderr
-  line saying why.
+  status  prs: one row per URL, in order: url, title, state, head, base,
+          labels, ci (state, failing, pending), hosted (APPROVED, NOT
+          APPROVED, PENDING, or null), cli,
+          ready_to_merge, not_ready (the reasons), error (null, or code
+          and message).
+  For review, check, and merge, exit 0 means approved or merged. Exit 1
+  means not approved. Status exits 0 whenever it prints JSON, including
+  rows with errors. Exit 2: anything else, with a last
+  \"knightwatch: ...\" stderr line saying why.
 
 Reasons, each {\"code\", \"message\"}, and what to do:
   needs_changes      The final editor requested changes. Read its review,
@@ -81,7 +93,7 @@ Reasons, each {\"code\", \"message\"}, and what to do:
   no_review          (check, merge) The latest commit needs a review against
                      the current base branch. Run review pr.
   Exit 2 asking to trust the review folder: ask the human to trust
-  ~/.knightwatch once (see Needs).
+  ~/.knightwatch once (see Review requirements).
 
 Results: ~/.knightwatch/repos/OWNER/REPO/pr-N (or branch)/SHA/REVIEW-ID/
   report.html             the report; give its path to the human
@@ -93,7 +105,8 @@ Results: ~/.knightwatch/repos/OWNER/REPO/pr-N (or branch)/SHA/REVIEW-ID/
   posted.json             the verdict last posted to the PR, and its comment
   Don't edit anything there: later reviews build on it.
 
-Needs: gh signed in; kitchen release 29 or newer; Codex signed in (it runs
+Review requirements:
+gh signed in; kitchen release 29 or newer; Codex signed in (it runs
 every review step); Claude Code signed in (it runs the review kitchen) and
 trusting ~/.knightwatch, once: run
   mkdir -p ~/.knightwatch && cd ~/.knightwatch && claude
@@ -112,7 +125,7 @@ fn main() {
 fn run(args: &[String]) -> Result<i32, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
-        [] | ["-h" | "--help" | "help"] => {
+        [] | ["-h" | "--help" | "help"] | ["status", "-h" | "--help"] => {
             print!("{HELP}");
             Ok(0)
         }
@@ -146,6 +159,11 @@ fn run(args: &[String]) -> Result<i32, String> {
             "say which review: knightwatch review pr <PR URL> [--guidance TEXT] [--force] [--no-post], \
              or knightwatch review branch [--head COMMIT] [--base REF] [--description FILE] [--guidance TEXT]; got {args:?}"
         )),
+        ["status", ref urls @ ..] if !urls.is_empty() => {
+            let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+            println!("{}", status::run(urls, Path::new(&home))?);
+            Ok(0)
+        }
         ["check", url] => Ok(print_result(&storage::check(&PrUrl::parse(url)?)?)),
         ["merge", url] => merge(url, &[]),
         ["merge", url, "--", ref options @ ..] => merge(url, options),

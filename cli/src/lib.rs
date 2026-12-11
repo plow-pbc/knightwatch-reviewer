@@ -21,6 +21,7 @@ pub mod rounds;
 pub mod siblings;
 pub mod size;
 pub mod stage;
+pub mod status;
 pub mod storage;
 pub mod target;
 pub mod worktree;
