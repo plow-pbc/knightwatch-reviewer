@@ -180,6 +180,12 @@ impl History {
             .then(|| (review.saved.at.clone(), review.folder.as_path()))
     }
 
+    /// Whether the current review approved, as `check` would answer.
+    pub fn approved(&self, head: &str, base: &str) -> Option<bool> {
+        self.current(head, base)
+            .map(|r| r.saved.verdict == Verdict::Approved)
+    }
+
     fn answer(&self, url: &PrUrl, head: &str, base: &str) -> Value {
         let current = self.current(head, base);
         let reviews = self.0.iter().rev().map(|r| &r.saved);

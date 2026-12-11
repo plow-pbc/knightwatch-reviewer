@@ -180,6 +180,15 @@ pub fn gh(args: &[&str]) -> Result<String, String> {
 }
 
 pub(crate) fn gh_output(args: &[&str], dir: Option<&Path>) -> Result<Output, String> {
+    let out = gh_raw(args, dir)?;
+    if out.status.success() {
+        return Ok(out);
+    }
+    Err(gh_failure(args, &out))
+}
+
+/// Runs `gh`, whatever it exits with: some failures still print data.
+pub(crate) fn gh_raw(args: &[&str], dir: Option<&Path>) -> Result<Output, String> {
     crate::child::check()?;
     let mut command = Command::new("gh");
     if let Some(dir) = dir {
@@ -192,21 +201,20 @@ pub(crate) fn gh_output(args: &[&str], dir: Option<&Path>) -> Result<Output, Str
             .stdin(Stdio::null()),
     )?
     .map_err(|e| format!("couldn't run gh, the GitHub CLI: {e}"))?;
-    if out.status.success() {
-        return Ok(out);
+    Ok(out)
+}
+
+pub(crate) fn gh_failure(args: &[&str], out: &Output) -> String {
+    let text = gh_message(out);
+    if out.status.code() == Some(4) || text.contains("gh auth login") {
+        "gh isn't signed in to GitHub; run gh auth login".to_string()
+    } else if args.first() != Some(&"api")
+        && (text.contains("Could not resolve to a") || text.contains("HTTP 404"))
+    {
+        "GitHub has no such PR, or your gh login can't see it".to_string()
+    } else {
+        format!("gh failed: {}", text.replace('\n', " "))
     }
-    let text = gh_message(&out);
-    Err(
-        if out.status.code() == Some(4) || text.contains("gh auth login") {
-            "gh isn't signed in to GitHub; run gh auth login".to_string()
-        } else if args.first() != Some(&"api")
-            && (text.contains("Could not resolve to a") || text.contains("HTTP 404"))
-        {
-            "GitHub has no such PR, or your gh login can't see it".to_string()
-        } else {
-            format!("gh failed: {}", text.replace('\n', " "))
-        },
-    )
 }
 
 pub(crate) fn gh_message(out: &Output) -> String {
