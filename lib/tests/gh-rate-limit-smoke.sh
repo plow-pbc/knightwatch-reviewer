@@ -168,6 +168,21 @@ printf '%s\n' "$(( $(date +%s) - 1 ))" > "$(gh_pause_file)"
 reset_state
 ! gh_pause_active || fail "scenario 6: gh_pause_active true with no pause file"
 
+# --- 6b. a finished review waits the pause out instead of being discarded ---
+# gh_retry refuses every call while paused, so a review that finished inside a
+# pause failed its label + post and the next tick paid for the whole review again.
+echo "  scenario 6b: gh_pause_wait returns once the pause lifts, fails at its deadline..."
+printf '%s\n' "$(( $(date +%s) + 2 ))" > "$(gh_pause_file)"
+GH_PAUSE_WAIT_POLL_SECS=1 gh_pause_wait "$(( $(date +%s) + 30 ))" \
+    || fail "scenario 6b: gh_pause_wait gave up on a pause that lifted before its deadline"
+! gh_pause_active || fail "scenario 6b: gh_pause_wait returned while still paused"
+printf '%s\n' "$(( $(date +%s) + 300 ))" > "$(gh_pause_file)"
+! GH_PAUSE_WAIT_POLL_SECS=1 gh_pause_wait "$(( $(date +%s) + 2 ))" \
+    || fail "scenario 6b: gh_pause_wait reported clear while the pause outlived its deadline"
+reset_state
+grep -B3 'gh label create needs-owner-ok' "$PROJECT_ROOT/lib/review-one-pr.sh" | grep -q 'gh_pause_wait' \
+    || fail "scenario 6b: review-one-pr.sh does not wait out the pause before its label + post writes"
+
 # --- 7. fleet-wide, not per-account ---
 # The whole point: all containers share one PAT. If this file were namespaced
 # under pool/<WORKER_ID>/ the container that noticed would pause alone.
