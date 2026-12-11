@@ -113,7 +113,7 @@ All of these must hold on the PR's **latest commit**:
 ## Requirements
 
 - `gh` signed in
-- `kitchen` (release 23 or newer)
+- `kitchen` (release 29 or newer)
 - Claude Code signed in (it runs each review's coordinator) and Codex signed in (it runs every review step, as in the hosted reviewer)
 - Claude Code trusting `~/.knightwatch`, once: `mkdir -p ~/.knightwatch && cd ~/.knightwatch && claude`, then answer yes (each review's kitchen starts there)
 - A local clone at `~/plow-pbc/<repo>` (otherwise `knightwatch` makes its own clone under `~/.knightwatch/work/`, which Claude asks you to trust once)

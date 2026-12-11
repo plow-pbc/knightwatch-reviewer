@@ -9,7 +9,35 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub const MIN_RELEASE: u32 = 23;
+pub const MIN_RELEASE: u32 = 29;
+
+/// The review kitchen's `.kitchen.json`, keeping review agents closer to
+/// hosted's. The sous loses the plow and switchboard plugins, MCP servers of
+/// those names, and claude.ai connectors. The Codex cooks lose only the two
+/// plugins: Codex has no list of denied servers, and an `mcp_servers` entry
+/// naming a server the user hasn't registered stops the cook's hire.
+pub const AGENT_SETTINGS: &str = r#"{
+  "sous": {
+    "claude": {
+      "settings": {
+        "enabledPlugins": { "plow@plow": false, "switchboard@switchboard": false },
+        "deniedMcpServers": [{ "serverName": "plow" }, { "serverName": "switchboard" }],
+        "disableClaudeAiConnectors": true
+      }
+    }
+  },
+  "cooks": {
+    "codex": {
+      "config": {
+        "plugins": {
+          "plow@plow": { "enabled": false },
+          "switchboard@switchboard": { "enabled": false }
+        }
+      }
+    }
+  }
+}
+"#;
 
 pub struct Kitchen {
     pub program: PathBuf,
@@ -58,7 +86,7 @@ impl Kitchen {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
-    /// `kitchen --version` prints `kitchen 0.1.0 (23)`; the release is in
+    /// `kitchen --version` prints `kitchen 0.1.0 (29)`; the release is in
     /// the parentheses.
     pub fn check_version(&self) -> Result<(), String> {
         let out = self.run(None, &["--version"])?;
@@ -88,6 +116,9 @@ impl Kitchen {
 
     /// Opens a detached kitchen in `folder` and finds its ID.
     pub fn open(&self, folder: &Path) -> Result<Session<'_>, String> {
+        let settings = folder.join(".kitchen.json");
+        fs::write(&settings, AGENT_SETTINGS)
+            .map_err(|e| format!("couldn't write {}: {e}", settings.display()))?;
         let opened = self.run(Some(folder), &["open", "--detach"]);
         // A failed open can still leave a kitchen running in the folder;
         // finding it lets the session close it, even after a stop.
