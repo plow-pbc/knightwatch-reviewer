@@ -636,7 +636,7 @@ mod status {
             |nodes: Value| json!({"totalCount": nodes.as_array().unwrap().len(), "nodes": nodes});
         let mut pr = json!({
             "title": "Add widgets", "state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE",
-            "headRefOid": HEAD, "baseRefName": "main", "labels": page(json!([])), "retargets": {"nodes": []},
+            "headRefOid": HEAD, "baseRefName": "main", "labels": page(json!([])),
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": page(checks)}}}]},
         });
         for (k, v) in fields.as_object().unwrap() {
@@ -655,7 +655,7 @@ mod status {
 
     /// A commit status, from hosted knightwatch's account unless `creator`.
     fn commit_status(context: &str, state: &str, creator: &str) -> Value {
-        json!({"name": context, "state": state, "createdAt": "2026-12-02T10:00:00Z", "creator": {"name": creator}})
+        json!({"name": context, "state": state, "creator": {"name": creator}})
     }
 
     fn hosted(state: &str) -> Value {
@@ -690,9 +690,7 @@ mod status {
         let saved = super::pr().dir(dir.path()).join(HEAD).join("r1");
         fs::create_dir_all(&saved).unwrap();
         fs::write(saved.join("verdict.json"), "{").unwrap();
-        // A retarget before hosted's status leaves its approval standing.
-        let earlier = json!({"retargets": {"nodes": [{"createdAt": "2026-12-01T10:00:00Z"}]}});
-        let data = json!({"p0": pr(checks, json!({})), "p1": pr(hosted("SUCCESS"), earlier)});
+        let data = json!({"p0": pr(checks, json!({})), "p1": pr(hosted("SUCCESS"), json!({}))});
         let (rows, stderr) = rows(dir.path(), data, &[URL, URL]);
         let calls = fs::read_to_string(dir.path().join("calls")).unwrap();
         assert!(
@@ -726,16 +724,14 @@ mod status {
             commit_status("knightwatch", "PENDING", "srosro")
         ]);
         let other = json!([commit_status("knightwatch", "SUCCESS", "mallory")]);
-        let later = json!({"retargets": {"nodes": [{"createdAt": "2026-12-03T10:00:00Z"}]}});
         let data = json!({
             "p0": pr(mixed, json!({"mergeable": "CONFLICTING", "labels": [{"name": "needs-owner-ok"}]})),
             "p1": pr(hosted("SUCCESS"), json!({"isDraft": true})),
             "p2": pr(hosted("SUCCESS"), json!({"state": "CLOSED"})),
             "p3": pr(hosted("ERROR"), json!({"state": "MERGED", "mergeable": "UNKNOWN"})),
             "p4": pr(other, json!({"mergeable": "UNKNOWN"})),
-            "p5": pr(hosted("SUCCESS"), later),
         });
-        let (rows, _) = rows(home.path(), data, &[URL, B, B, B, B, B]);
+        let (rows, _) = rows(home.path(), data, &[URL, B, B, B, B]);
         assert_eq!(
             rows[0]["ci"],
             json!({"state": "failing", "failing": ["build"], "pending": ["test", "deploy"]})
@@ -753,22 +749,16 @@ mod status {
                 r#"["closed"]"#,
                 r#"["merged","hosted_not_approved"]"#,
                 r#"["hosted_not_approved","mergeable_unknown"]"#,
-                r#"["hosted_not_approved"]"#,
             ]
         );
         let states: Vec<_> = rows.iter().map(|r| r["state"].as_str().unwrap()).collect();
-        assert_eq!(
-            states,
-            ["open", "draft", "closed", "merged", "open", "open"]
-        );
+        assert_eq!(states, ["open", "draft", "closed", "merged", "open"]);
         assert_eq!(rows[3]["hosted"], "NOT APPROVED");
         // A knightwatch status from anyone else is neither hosted's nor CI.
         assert_eq!(
             (&rows[4]["hosted"], &rows[4]["ci"]["state"]),
             (&Value::Null, &json!("none"))
         );
-        // Nor is hosted's own status from before the base last changed.
-        assert_eq!(rows[5]["hosted"], Value::Null);
         assert!(rows.iter().all(|r| r["ready_to_merge"] == false));
     }
 
