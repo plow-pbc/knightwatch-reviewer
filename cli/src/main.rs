@@ -93,7 +93,7 @@ Results: ~/.knightwatch/repos/OWNER/REPO/pr-N (or branch)/SHA/REVIEW-ID/
   posted.json             the verdict last posted to the PR, and its comment
   Don't edit anything there: later reviews build on it.
 
-Needs: gh signed in; kitchen release 23 or newer; Codex signed in (it runs
+Needs: gh signed in; kitchen release 29 or newer; Codex signed in (it runs
 every review step); Claude Code signed in (it runs the review kitchen) and
 trusting ~/.knightwatch, once: run
   mkdir -p ~/.knightwatch && cd ~/.knightwatch && claude

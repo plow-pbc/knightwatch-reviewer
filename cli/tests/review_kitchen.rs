@@ -99,8 +99,8 @@ impl Fx {
                 r#"#!/bin/sh
 echo "$(pwd -P)|$KITCHEN_INSTANCE|$*" >> "{k}/calls"
 case "$1" in
-  --version) echo "kitchen 0.1.0 (23)" ;;
-  open) pwd -P > "{k}/cwd"; mkdir -p "{k}/wiki/rev" "{k}/locks"; : > "{k}/locks/rev.lock"
+  --version) echo "kitchen 0.1.0 (29)" ;;
+  open) pwd -P > "{k}/cwd"; cp .kitchen.json "{k}/opened-with.json"; mkdir -p "{k}/wiki/rev" "{k}/locks"; : > "{k}/locks/rev.lock"
         if [ "$(cat "{k}/stall" 2>/dev/null)" = open ]; then exec sleep 30; fi
         if [ -f "{k}/open-fails" ]; then echo "ERR_KITCHEN sous can't take tickets" >&2; exit 1; fi
         echo '{{"agent":"sous","wiki_created":"{k}/wiki/rev"}}' ;;
@@ -642,6 +642,21 @@ fn a_finished_review_keeps_its_planned_folder() {
     assert_eq!(folder.parent().unwrap(), fx.pr_folder().join(&fx.head));
     let calls = fx.calls();
     assert_eq!(&calls[..2], ["--version", "open --detach"]);
+    // The agents' settings were in the folder when the kitchen opened.
+    let opened_with: Value =
+        serde_json::from_slice(&fs::read(fx.kh.join("opened-with.json")).unwrap()).unwrap();
+    let sous = &opened_with["sous"]["claude"]["settings"];
+    assert_eq!(
+        (
+            &sous["enabledPlugins"]["plow@plow"],
+            &sous["disableClaudeAiConnectors"]
+        ),
+        (&json!(false), &json!(true))
+    );
+    assert_eq!(sous["deniedMcpServers"][1]["serverName"], "switchboard");
+    let codex = &opened_with["cooks"]["codex"]["config"]["plugins"];
+    assert_eq!(codex["switchboard@switchboard"]["enabled"], false);
+    assert!(opened_with["cooks"].get("claude").is_none());
     // Opened in the review folder, which is in no repository: kitchen names
     // its wiki after that folder, not after the reviewed repo.
     assert_eq!(ran_in(&fx, 1), folder);
@@ -758,10 +773,10 @@ fn an_old_kitchen_stops_the_review_before_anything_is_made() {
     let fx = Fx::new();
     script(
         &fx.root.join("bin/kitchen"),
-        "#!/bin/sh\necho 'kitchen 0.1.0 (22)'\n",
+        "#!/bin/sh\necho 'kitchen 0.1.0 (28)'\n",
     );
     let err = fx.run(review::DEADLINE, &Arc::default()).unwrap_err();
-    assert!(err.contains("release 23 or newer"), "{err}");
+    assert!(err.contains("release 29 or newer"), "{err}");
     assert!(!fx.home.join(".knightwatch").exists());
 }
 
