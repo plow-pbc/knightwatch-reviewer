@@ -8,6 +8,8 @@ use std::process::{Command, Output, Stdio};
 
 pub const URL_FORM: &str = "https://github.com/OWNER/REPO/pull/N";
 
+pub(crate) const PR_NOT_FOUND: &str = "GitHub has no such PR, or your gh login can't see it";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrUrl {
     pub owner: String,
@@ -211,7 +213,7 @@ pub(crate) fn gh_failure(args: &[&str], out: &Output) -> String {
     } else if args.first() != Some(&"api")
         && (text.contains("Could not resolve to a") || text.contains("HTTP 404"))
     {
-        "GitHub has no such PR, or your gh login can't see it".to_string()
+        PR_NOT_FOUND.to_string()
     } else {
         format!("gh failed: {}", text.replace('\n', " "))
     }
