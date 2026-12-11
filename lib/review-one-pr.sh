@@ -2013,6 +2013,10 @@ log "$PR_ID: $(jq -r --arg specialists "${BAKEOFF_SPECIALISTS%,aggregator}" '
 # needs-owner-ok follows the budget each round: added while over, cleared once back
 # under. Reconciled BEFORE the post and fatal on failure: a posted review marks
 # this SHA reviewed, so a label miss after it would never be retried.
+# gh_retry refuses every call during a fleet pause; a pause lasts minutes and the
+# review is already paid for, so wait it out (2 min short of the worker timeout).
+gh_pause_active && log "$PR_ID: GitHub rate-limit pause — waiting to post"
+gh_pause_wait "$(( ${WORKER_DEADLINE_EPOCH:-$(date +%s)} - 120 ))" || true
 if [ "$COMPLEXITY_OVER" = true ]; then
     gh label create needs-owner-ok --repo "$REPO" --force --color B60205 \
             --description "Over its complexity budget: waits for the PR author's OK" >/dev/null \
