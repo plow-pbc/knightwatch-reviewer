@@ -78,8 +78,8 @@ Reasons, each {\"code\", \"message\"}, and what to do:
                      commit), review.
   review_incomplete  A reviewer's output never passed its format checks.
                      Run review again.
-  no_review          (check, merge) The latest commit has no saved review.
-                     Run review pr.
+  no_review          (check, merge) The latest commit needs a review against
+                     the current base branch. Run review pr.
   Exit 2 asking to trust the review folder: ask the human to trust
   ~/.knightwatch once (see Needs).
 

@@ -188,7 +188,7 @@ impl History {
             None => (
                 Verdict::NotApproved,
                 vec![
-                    json!({"code": "no_review", "message": "The latest commit has no saved review."}),
+                    json!({"code": "no_review", "message": "The latest commit needs a review against the current base branch."}),
                 ],
             ),
         };
