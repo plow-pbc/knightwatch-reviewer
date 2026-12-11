@@ -1,21 +1,33 @@
 //! What staging reads from GitHub besides the PR itself: that its head
-//! hasn't moved, and the comment thread for `pr-comments.md`; and the
+//! and base haven't moved, and the comment thread for `pr-comments.md`; and the
 //! review's own comment on the PR.
 
 use crate::pr::PrUrl;
+use crate::target::{Kind, Target};
 use serde::Deserialize;
 
 /// Runs `gh` with these arguments and returns its stdout; `pr::gh` in use,
 /// a fake in tests.
 pub type Gh<'a> = &'a dyn Fn(&[&str]) -> Result<String, String>;
 
-/// Fails if the PR's head is no longer `head`.
-pub fn confirm_head(gh: Gh, pr: &PrUrl, head: &str) -> Result<(), String> {
-    let now = crate::pr::head(gh, pr)?;
-    if now != head {
-        return Err(format!(
-            "the PR's head moved from {head} to {now} during the review; review it again"
-        ));
+/// Fails if a PR's head or base branch is no longer the one it was looked
+/// up with: a verdict is about that head against that base.
+pub fn confirm_head(gh: Gh, target: &Target) -> Result<(), String> {
+    let Kind::Pr {
+        url, base_branch, ..
+    } = &target.kind
+    else {
+        return Ok(());
+    };
+    let (head, base) = crate::pr::head(gh, url)?;
+    let moved = |what, from, to| {
+        format!("the PR's {what} moved from {from} to {to} during the review; review it again")
+    };
+    if head != target.head_sha {
+        return Err(moved("head", &target.head_sha, &head));
+    }
+    if base != *base_branch {
+        return Err(moved("base", base_branch, &base));
     }
     Ok(())
 }
@@ -83,6 +95,11 @@ fn role(gh: Gh, pr: &PrUrl, login: &str) -> Option<String> {
     }
 }
 
+/// The gh login the CLI runs as.
+pub fn current_login(gh: Gh) -> Result<String, String> {
+    Ok(gh(&["api", "user", "--jq", ".login"])?.trim().to_string())
+}
+
 fn can_push(role: &Option<String>) -> bool {
     matches!(role.as_deref(), Some("admin" | "write" | "maintain"))
 }
@@ -92,11 +109,10 @@ fn can_push(role: &Option<String>) -> bool {
 /// (the gh user running the CLI and repo admins) and commenters with push
 /// access only; bots and reviewers' posts dropped.
 pub fn pr_comments(gh: Gh, pr: &PrUrl) -> String {
-    let (Ok(pages), Ok(operator)) = (comments(gh, pr), gh(&["api", "user", "--jq", ".login"]))
-    else {
+    let (Ok(pages), Ok(operator)) = (comments(gh, pr), current_login(gh)) else {
         return COMMENTS_UNAVAILABLE.into();
     };
-    let operator = operator.trim();
+    let operator = operator.as_str();
     let mut roles = std::collections::HashMap::new();
     let mut comments: Vec<Comment> = pages
         .into_iter()

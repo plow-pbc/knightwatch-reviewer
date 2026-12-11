@@ -213,6 +213,7 @@ mod tests {
     fn review(at: &str, aggregator: &str) -> EarlierReview {
         EarlierReview {
             sha: "a".into(),
+            base: None,
             approved: false,
             at: at.into(),
             aggregator: aggregator.into(),

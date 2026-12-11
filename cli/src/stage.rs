@@ -23,6 +23,8 @@ const DIFF_FLAGS: [&str; 2] = ["--no-ext-diff", "--no-color"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EarlierReview {
     pub sha: String,
+    /// The PR's base branch then; none for a review saved before it was kept.
+    pub base: Option<String>,
     pub approved: bool,
     /// When it ran, `YYYY-MM-DDTHH:MM:SSZ`.
     pub at: String,
@@ -72,7 +74,8 @@ pub fn stage(
     let (base, head) = (&wt.base_sha, &wt.head_sha);
     let full_range = format!("{base}...{head}");
     let latest = earlier.last();
-    let scope = scope(dir, latest.map(|e| e.sha.as_str()), head);
+    let known = latest.map(|e| (e.sha.as_str(), e.base.as_deref()));
+    let scope = scope(dir, known, target.base(), head);
     let range = match &scope {
         Scope::Incremental { known } => format!("{known}..{head}"),
         _ => full_range.clone(),
@@ -96,9 +99,7 @@ pub fn stage(
         Kind::Branch(b) => ("", b.policy_sha.as_deref()),
     };
     let pr = target.pr_url();
-    if let Some(url) = pr {
-        github::confirm_head(gh, url, head)?;
-    }
+    github::confirm_head(gh, target)?;
     let loc_trend = rounds::loc_trend(dir, base, head, earlier);
     let listed = at_policy(dir, policy, ".knightwatch/siblings");
     let own = format!("{}/{}", target.owner, target.repo);
@@ -213,15 +214,19 @@ fn diff(dir: &Path, extra: &[&str], range: &str) -> Result<String, String> {
     git::run(dir, &args).map(|s| trim(&s).to_string())
 }
 
-fn scope(dir: &Path, known: Option<&str>, head: &str) -> Scope {
-    let Some(known) = known else {
+/// From the latest earlier review's commit and base branch. A new base can
+/// change what the PR adds outside `known..head`, so only the same base
+/// gives an incremental review.
+fn scope(dir: &Path, known: Option<(&str, Option<&str>)>, base: Option<&str>, head: &str) -> Scope {
+    let Some((known, known_base)) = known else {
         return Scope::First;
     };
     let range = format!("{known}..{head}");
     let known = known.to_string();
     if known == head {
         Scope::Whole { known }
-    } else if git::ok(dir, &["merge-base", "--is-ancestor", &known, head])
+    } else if known_base == base
+        && git::ok(dir, &["merge-base", "--is-ancestor", &known, head])
         && git::run(dir, &["log", "--merges", "--pretty=format:%H", &range])
             .is_ok_and(|s| s.trim().is_empty())
     {

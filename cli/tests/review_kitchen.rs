@@ -36,7 +36,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// A `gh` that knows only the PR's head: CI reads as unreadable.
 fn head_only_gh(head: &str) -> impl Fn(&[&str]) -> Result<String, String> + '_ {
     move |args| match args[..2] {
-        ["pr", "view"] => Ok(format!(r#"{{"headRefOid":"{head}"}}"#)),
+        ["pr", "view"] => Ok(format!(r#"{{"headRefOid":"{head}","baseRefName":"main"}}"#)),
         _ => Err("no gh in this test".into()),
     }
 }
@@ -91,9 +91,10 @@ impl Fx {
         let (home, kh) = (root.join("home"), root.join("kitchen"));
         fs::create_dir(&home).unwrap();
         fs::create_dir(&kh).unwrap();
-        let k = kh.display();
+        let (k, bin) = (kh.display(), root.join("bin"));
+        fs::create_dir(&bin).unwrap();
         script(
-            &root.join("kitchen-bin"),
+            &bin.join("kitchen"),
             &format!(
                 r#"#!/bin/sh
 echo "$(pwd -P)|$KITCHEN_INSTANCE|$*" >> "{k}/calls"
@@ -116,6 +117,42 @@ esac
 "#
             ),
         );
+        script(
+            &bin.join("gh"),
+            &format!(
+                r#"#!/bin/sh
+echo "$*" >> "{k}/gh-calls"
+h=$(git -C "{origin}" rev-parse refs/pull/7/head)
+b=$(cat "{k}/base" 2>/dev/null || echo main)
+case "$1 $2" in
+  "pr view") if [ "$5" != headRefOid,baseRefName ]; then
+               printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"%s","baseRefName":"%s"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}" "$h" "$b"
+             else
+               if [ -f "{k}/push-after-kitchen" ] && [ -s "{k}/cwd" ] &&
+                  [ -f "$(cat "{k}/cwd")/result.json" ]; then
+                 h=$(cat "{k}/push-after-kitchen")
+               fi
+               printf '{{"headRefOid":"%s","baseRefName":"%s"}}\n' "$h" "$b"
+             fi ;;
+  "repo view") printf '{{"visibility":"PRIVATE","defaultBranchRef":{{"name":"%s"}}}}\n' "$(cat "{k}/default" 2>/dev/null || echo main)" ;;
+  # A red check, which knightwatch must never read.
+  "pr checks") touch "{k}/checks-read"
+               echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]' ;;
+  "api --paginate") cat "{k}/comments" 2>/dev/null || echo '[[]]' ;;
+  "api user") echo me ;;
+  # As gh answers for a user who is no collaborator.
+  "api repos/acme/widgets/collaborators/stranger/permission") echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+  "api -X")
+    if [ -f "{k}/post-fails" ]; then echo 'HTTP 403: Resource not accessible' >&2; exit 1; fi
+    printf '%s\n' "$*" > "{k}/posted"
+    echo "$3 $4" >> "{k}/posts"
+    echo https://github.com/acme/widgets/pull/7#issuecomment-5 ;;
+  *) exit 1 ;;
+esac
+"#,
+                origin = origin.display(),
+            ),
+        );
         Fx {
             _root: tmp,
             root,
@@ -132,7 +169,7 @@ esac
 
     fn kitchen(&self) -> Kitchen {
         Kitchen {
-            program: self.root.join("kitchen-bin"),
+            program: self.root.join("bin/kitchen"),
             root: self.kh.clone(),
         }
     }
@@ -161,42 +198,6 @@ esac
 
     fn command(&self) -> Command {
         let bin = self.root.join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        fs::copy(self.root.join("kitchen-bin"), bin.join("kitchen")).unwrap();
-        script(
-            &bin.join("gh"),
-            &format!(
-                r#"#!/bin/sh
-echo "$*" >> "{k}/gh-calls"
-case "$1 $2" in
-  "pr view") if [ "$5" != headRefOid ]; then
-               printf '{{"title":"Add b","body":"%s","author":{{"login":"octo"}},"headRefOid":"{head}","baseRefName":"main"}}\n' "${{KW_FIXTURE_PR_BODY:-Adds b.}}"
-             elif [ -f "{k}/push-after-kitchen" ] && [ -s "{k}/cwd" ] &&
-                  [ -f "$(cat "{k}/cwd")/result.json" ]; then
-               printf '{{"headRefOid":"%s"}}\n' "$(cat "{k}/push-after-kitchen")"
-             else
-               printf '{{"headRefOid":"{head}"}}\n'
-             fi ;;
-  "repo view") printf '{{"visibility":"PRIVATE","defaultBranchRef":{{"name":"%s"}}}}\n' "$(cat "{k}/default" 2>/dev/null || echo main)" ;;
-  # A red check, which knightwatch must never read.
-  "pr checks") touch "{k}/checks-read"
-               echo '[{{"name":"test","state":"FAILURE","bucket":"fail"}}]' ;;
-  "api --paginate") cat "{k}/comments" 2>/dev/null || echo '[[]]' ;;
-  "api user") echo me ;;
-  # As gh answers for a user who is no collaborator.
-  "api repos/acme/widgets/collaborators/stranger/permission") echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
-  "api -X")
-    if [ -f "{k}/post-fails" ]; then echo 'HTTP 403: Resource not accessible' >&2; exit 1; fi
-    printf '%s\n' "$*" > "{k}/posted"
-    echo "$3 $4" >> "{k}/posts"
-    echo https://github.com/acme/widgets/pull/7#issuecomment-5 ;;
-  *) exit 1 ;;
-esac
-"#,
-                head = self.head,
-                k = self.kh.display(),
-            ),
-        );
         let mut command = Command::new(env!("CARGO_BIN_EXE_knightwatch"));
         command
             .env(
@@ -450,6 +451,26 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
         Value::Null
     );
     assert_eq!(count(&fx), 3);
+    // The same head retargeted at another base is reviewed again.
+    git(&fx.origin, &["branch", "next", "main"]);
+    fs::write(fx.kh.join("base"), "next").unwrap();
+    // Until then, check and merge have no current review to answer from.
+    for args in [vec!["check", &url], vec!["merge", &url, "--", "--squash"]] {
+        let out = fx.command().args(&args).output().unwrap();
+        let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{answer}");
+        assert_eq!(answer["reasons"][0]["code"], "no_review", "{answer}");
+        assert_eq!(answer["reviews"].as_array().unwrap().len(), 3);
+    }
+    let gh_calls = fs::read_to_string(fx.kh.join("gh-calls")).unwrap();
+    assert!(!gh_calls.contains("pr merge"), "{gh_calls}");
+    let opened = opens(&fx);
+    let retargeted = fx.answer(&["review", "pr", &url, "--no-post"], "Adds b.");
+    assert_eq!(
+        (opens(&fx), &retargeted["verdict"]),
+        (opened + 1, &json!("APPROVED"))
+    );
+    fs::remove_file(fx.kh.join("base")).unwrap();
     let folder = Path::new(first["report"].as_str().unwrap())
         .parent()
         .unwrap();
@@ -471,7 +492,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let out = fx.command().args(["check", &url]).output().unwrap();
     let checked: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(plain["report"], checked["reviews"][0]["report"]);
-    assert_eq!((&checked["verdict"], opens(&fx)), (&plain["verdict"], 5));
+    assert_eq!((&checked["verdict"], opens(&fx)), (&plain["verdict"], 6));
     let first_head = fx.head.clone();
     println!(
         "review and check exit 0 with {} for {first_head}",
@@ -736,7 +757,7 @@ fn a_failed_open_still_closes_the_kitchen_it_left() {
 fn an_old_kitchen_stops_the_review_before_anything_is_made() {
     let fx = Fx::new();
     script(
-        &fx.root.join("kitchen-bin"),
+        &fx.root.join("bin/kitchen"),
         "#!/bin/sh\necho 'kitchen 0.1.0 (22)'\n",
     );
     let err = fx.run(review::DEADLINE, &Arc::default()).unwrap_err();
@@ -755,6 +776,90 @@ impl Drop for KillOnDrop {
             .stderr(Stdio::null())
             .status();
     }
+}
+
+#[test]
+fn a_second_review_of_a_pr_under_review_waits_and_answers_from_it() {
+    let fx = Fx::new();
+    fx.install_approving_sous();
+    let (k, err) = (fx.kh.display(), |n: &str| fx.root.join(format!("{n}.err")));
+    let hold = format!(
+        "#!/bin/sh\nfor _ in $(seq 300); do [ -f '{k}/release' ] && exit; sleep 0.1; done\n"
+    );
+    script(&fx.kh.join("during"), &hold);
+    let review = |name: &str, force: &[&str]| {
+        let mut command = fx.command();
+        command.args(["review", "pr", URL]).args(force);
+        command
+            .stdout(Stdio::piped())
+            .stderr(fs::File::create(err(name)).unwrap());
+        let child = command.spawn().unwrap();
+        (KillOnDrop(child.id()), child)
+    };
+    // Every run's stderr, for a failure's message.
+    let logs = || {
+        ["first", "second", "running", "queued"]
+            .map(|n| fs::read_to_string(err(n)).unwrap_or_default())
+            .join("\n")
+    };
+    let wait_for = |what: &dyn Fn() -> bool| {
+        let started = Instant::now();
+        while !what() {
+            assert!(started.elapsed() < Duration::from_secs(20), "{}", logs());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let opens = || fx.calls().iter().filter(|c| *c == "open --detach").count();
+    let waits = |name: &str| {
+        fs::read_to_string(err(name))
+            .unwrap()
+            .contains("waiting for")
+    };
+    // Each review's exit code and JSON, its guard dropped once it is reaped.
+    let finish = |runs: [(KillOnDrop, std::process::Child); 2]| -> [(Option<i32>, Value); 2] {
+        fs::write(fx.kh.join("release"), "").unwrap();
+        runs.map(|(guard, child)| {
+            let out = child.wait_with_output().unwrap();
+            std::mem::forget(guard);
+            let json = serde_json::from_slice(&out.stdout).unwrap_or_default();
+            (out.status.code(), json)
+        })
+    };
+    let first = review("first", &[]);
+    wait_for(&|| opens() == 1);
+    let second = review("second", &[]);
+    wait_for(&|| waits("second"));
+    let [(c1, first), (c2, second)] = finish([first, second]);
+    // One kitchen and one comment: the second answered from the first.
+    let posts = fs::read_to_string(fx.kh.join("posts")).unwrap();
+    assert_eq!(
+        (c1, c2, opens(), posts.lines().count()),
+        (Some(0), Some(0), 1, 1),
+        "{}",
+        logs()
+    );
+    assert_eq!(second["report"], first["report"]);
+    assert_eq!(second["comment"], Value::Null);
+    assert!(!waits("first"));
+    // A push while one waits is what it reviews; the running review refuses.
+    fs::remove_file(fx.kh.join("release")).unwrap();
+    let running = review("running", &["--force"]);
+    wait_for(&|| opens() == 2);
+    let queued = review("queued", &[]);
+    wait_for(&|| waits("queued"));
+    git(&fx.origin, &["switch", "--quiet", "--detach", &fx.head]);
+    fs::write(fx.origin.join("c.txt"), "pushed\n").unwrap();
+    git(&fx.origin, &["add", "c.txt"]);
+    git(&fx.origin, &["commit", "--quiet", "-m", "push"]);
+    let pushed = git(&fx.origin, &["rev-parse", "HEAD"]);
+    git(&fx.origin, &["update-ref", "refs/pull/7/head", &pushed]);
+    let [(c1, _), (c2, queued)] = finish([running, queued]);
+    assert_eq!(
+        (c1, c2, &queued["head_sha"]),
+        (Some(2), Some(0), &json!(pushed)),
+        "{}",
+        logs()
+    );
 }
 
 /// Ctrl-C on the real binary, started from inside another kitchen.
@@ -873,6 +978,8 @@ fn a_branch_review_is_pinned_advisory_and_asks_github_only_twice() {
         .parent()
         .unwrap();
     assert!(folder.to_str().unwrap().contains("/acme/widgets/branch/"));
+    // Nothing is posted, so there is no comment to keep.
+    assert!(!folder.join("comment.md").exists());
     let html = fs::read_to_string(folder.join("report.html")).unwrap();
     assert!(html.contains("Advisory branch review of kw/a;b against"));
     let diff = fs::read_to_string(folder.join("staged/diff.patch")).unwrap();

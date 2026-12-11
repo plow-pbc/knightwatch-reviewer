@@ -29,7 +29,7 @@ GitHub PR ──▶ git worktree ──▶ private review kitchen ──▶ verd
 ```
 
 1. Looks up the PR with `gh` and creates a git worktree of your local clone at the PR's head commit.
-2. Gathers the review material: diff, author's intent, earlier reviews, PR comments (yours and those from people who can push to the repo), and file history. Like the hosted reviewer, it doesn't read the PR's GitHub checks: the only test results the reviewers see are those of a `--guidance` run.
+2. Gathers the review material: diff, author's intent, earlier reviews, PR comments (yours and those from people who can push to the repo; only when the CLI has an earlier completed review of the PR), and file history. Like the hosted reviewer, it doesn't read the PR's GitHub checks: the only test results the reviewers see are those of a `--guidance` run.
 3. Opens a private `kitchen` just for that review. Its lead agent (Claude Code) follows a short written playbook to run these steps, each on Codex as in the hosted reviewer, with the models its `lib/pipeline.py` pins (`CRITIC_MODEL` for critics, `DEFAULT_MODEL` for every other step), read from that file when the CLI is built:
    - an intent reader and a dead-code search,
    - eight specialist reviewers,
@@ -46,7 +46,7 @@ A full review takes about 4 minutes under 500 changed lines, about 7 above.
 `knightwatch --help` is the complete guide for people and AI agents: commands, how long a review takes and how to run one, the JSON output, every reason a commit isn't approved and what to do about it, and where results are kept.
 
 - **`knightwatch review pr <PR URL> [--guidance "TEXT"] [--force] [--no-post]`**
-  Runs a full review of the PR's latest commit, posts the result to the PR, and prints the verdict. While it runs, it prints a progress line on stderr as each step is done (`knightwatch: 6/18 steps done (2m10s)`). If that commit's latest review is complete and ran with the same guidance, it answers from that review in seconds, without starting a kitchen, and posts it only if that verdict isn't on the PR yet (it never posted); `--force` runs a new review anyway. `--no-post` makes no GitHub write at all: `comment` is `null`, and `report.html` and `comment.md` are still saved. `--guidance` is free text—for example:
+  Runs a full review of the PR's latest commit, posts the result to the PR, and prints the verdict. While it runs, it prints a progress line on stderr as each step is done (`knightwatch: 6/18 steps done (2m10s)`). If that commit's latest review is complete, ran against the PR's current base branch and with the same guidance, it answers from that review in seconds, without starting a kitchen, and posts it only if that verdict isn't on the PR yet (it never posted); `--force` runs a new review anyway. `--no-post` makes no GitHub write at all: `comment` is `null`, and `report.html` and `comment.md` are still saved. `--guidance` is free text—for example:
   ```bash
   knightwatch review pr https://github.com/owner/repo/pull/42 \
     --guidance "run just test"
@@ -54,13 +54,13 @@ A full review takes about 4 minutes under 500 changed lines, about 7 above.
   knightwatch review pr https://github.com/owner/repo/pull/42 \
     --guidance "start the app with just dev and check the login page"
   ```
-  `--guidance` is the only way the tool runs code. `knightwatch review <PR URL>`, without `pr`, exits 2.
+  `--guidance` is the only way the tool runs code. `knightwatch review <PR URL>`, without `pr`, exits 2. A second `review pr` of a PR that is already under review waits for that review (stderr says so), then looks the PR up and answers as above.
 
 - **`knightwatch review branch [--head COMMIT] [--base REF] [--description FILE] [--guidance "TEXT"]`**
   An advisory review of one commit of the branch checked out here (`--head`, default `HEAD`), against `--base` (default `origin/<default branch>`), with no PR. It runs in a worktree of its own, so you can keep committing; each run reviews the full diff afresh. `--description` is the future PR description (intent and declared size). It posts nothing, `check` and `merge` never count it, and its JSON has `pr: null` plus `branch`, `base_sha` and `uncommitted_changes`.
 
 - **`knightwatch check <PR URL>`**
-  Returns `APPROVED` or `NOT APPROVED` for the PR's latest commit from saved reviews, along with the PR's review history. Does not start a review.
+  Returns `APPROVED` or `NOT APPROVED` for the PR's latest commit from its latest saved review, if that ran against the PR's current base branch, along with the PR's review history. Does not start a review.
 
 - **`knightwatch merge <PR URL> [-- extra gh merge options]`**
   Merges the PR using your own `gh` login, only if the latest commit is `APPROVED`. Pins the merge to that exact commit (`gh pr merge --match-head-commit`), so a push after approval can't sneak in. `--auto` is refused, since it could merge a later, unreviewed commit.
