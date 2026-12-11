@@ -391,6 +391,14 @@ gh_pause_active() {
     [ "$(date +%s)" -lt "${until:-0}" ]
 }
 
+# Block until the fleet pause lifts (0) or epoch $1 passes while paused (1).
+gh_pause_wait() {
+    while gh_pause_active; do
+        [ "$(date +%s)" -lt "$1" ] || return 1
+        sleep "${GH_PAUSE_WAIT_POLL_SECS:-15}"
+    done
+}
+
 # Producer side: called by gh_api_retry when a `gh api` failure carries GitHub's
 # rate-limit signature. Emits the diagnostic the fleet previously had none of,
 # and stamps the fleet-wide pause.
