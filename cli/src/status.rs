@@ -1,7 +1,7 @@
 //! `status`: whether each PR is ready to merge, from one GitHub GraphQL call.
 //! Read-only; hosted knightwatch's commit status is the approval that counts.
 
-use crate::pr::{self, PrUrl};
+use crate::pr::{self, Name, PrUrl};
 use crate::storage::History;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,12 +39,6 @@ impl<T> Page<T> {
     }
 }
 
-/// A label, or a commit status's creator (the query names its login).
-#[derive(Deserialize, Default)]
-struct Name {
-    name: String,
-}
-
 /// A check run (`status`, `conclusion`), or a commit status (`state`).
 #[derive(Deserialize, Default)]
 struct Check {
@@ -52,6 +46,7 @@ struct Check {
     status: Option<String>,
     conclusion: Option<String>,
     state: Option<String>,
+    /// Its login, which the query names `name`.
     creator: Option<Name>,
 }
 

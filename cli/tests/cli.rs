@@ -56,7 +56,7 @@ case "$1 $2" in
       queued) echo 'Added pull request to merge queue' >&2 ;;
       stalled) printf '%s\n' "$$" > "{merge_pid}"; exec sleep 30 ;;
     esac ;;
-  "api graphql") cat "{graphql}"; [ ! -f "{graphql}-fails" ] ;;
+  "api graphql") cat "{graphql}"; [ "{mode}" != graphql-fail ] ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
 esac
 "#,
@@ -665,11 +665,8 @@ mod status {
     /// status of `urls` with `HOME` at `dir`; gh prints `response`, and
     /// fails if `fails`.
     fn status(dir: &Path, response: &Value, fails: bool, urls: &[&str]) -> (Run, Value) {
-        fake_gh(dir, "ok");
+        fake_gh(dir, if fails { "graphql-fail" } else { "ok" });
         fs::write(dir.join("graphql"), response.to_string()).unwrap();
-        if fails {
-            fs::write(dir.join("graphql-fails"), "").unwrap();
-        }
         let run = invoke(&bin(), dir, HEAD, &[&["status"], urls].concat());
         let out = serde_json::from_str(&run.stdout).unwrap_or(Value::Null);
         (run, out)
