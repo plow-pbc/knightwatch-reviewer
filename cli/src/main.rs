@@ -10,20 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-/// `status`'s usage, in the root help and in `status --help`.
-macro_rules! status_usage {
-    () => {
-        "  knightwatch status URL [URL...]
-      Read-only: whether each PR is ready to merge, and if not, why. Only
-      hosted knightwatch's approval of the head counts; a CLI review shows
-      as cli but never makes a PR ready. GitHub still decides the merge: a
-      required human review or an out-of-date branch can still block it.
-"
-    };
-}
-
-const HELP: &str = concat!(
-    "\
+const HELP: &str = "\
 knightwatch reviews code on this machine with the hosted knightwatch
 reviewer's prompts, and answers APPROVED or NOT APPROVED: a GitHub pull
 request's latest pushed commit, posting the result as a new PR comment with
@@ -56,9 +43,11 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
   knightwatch merge URL [-- gh pr merge options]
       Merge with your gh login, pinned to the latest commit, only if it is
       APPROVED: knightwatch merge URL -- --squash (--auto is refused).
-",
-    status_usage!(),
-    "
+  knightwatch status URL [URL...]
+      Read-only: whether each PR is ready to merge, and if not, why. Only
+      hosted knightwatch's approval of the head counts; a CLI review shows
+      as cli but never makes a PR ready. GitHub still decides the merge: a
+      required human review or an out-of-date branch can still block it.
 
 Running it as an agent:
   A review runs in a private kitchen of its own (yours gets no tickets or
@@ -119,8 +108,7 @@ trusting ~/.knightwatch, once: run
   mkdir -p ~/.knightwatch && cd ~/.knightwatch && claude
 and answer yes; a clone at ~/plow-pbc/REPO (else one is made under
 ~/.knightwatch/work/, also trusted once).
-"
-);
+";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -133,7 +121,7 @@ fn main() {
 fn run(args: &[String]) -> Result<i32, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
-        [] | ["-h" | "--help" | "help"] => {
+        [] | ["-h" | "--help" | "help"] | ["status", "-h" | "--help"] => {
             print!("{HELP}");
             Ok(0)
         }
@@ -167,10 +155,6 @@ fn run(args: &[String]) -> Result<i32, String> {
             "say which review: knightwatch review pr <PR URL> [--guidance TEXT] [--force] [--no-post], \
              or knightwatch review branch [--head COMMIT] [--base REF] [--description FILE] [--guidance TEXT]; got {args:?}"
         )),
-        ["status", "-h" | "--help"] => {
-            print!("{}", status_usage!());
-            Ok(0)
-        }
         ["status", ref urls @ ..] if !urls.is_empty() => {
             let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
             println!("{}", status::run(urls, Path::new(&home))?);
