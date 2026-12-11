@@ -123,8 +123,7 @@ fn row(
 ) -> Result<Value, (&'static str, String)> {
     let unreadable = |m: String| ("github_unreadable", m);
     if found.is_null() && errors.iter().all(|e| e["type"] == "NOT_FOUND") {
-        let message = "GitHub has no such PR, or your gh login can't see it";
-        return Err(("not_found", message.into()));
+        return Err(("not_found", pr::PR_NOT_FOUND.into()));
     }
     if !errors.is_empty() {
         let messages: Vec<&str> = errors
