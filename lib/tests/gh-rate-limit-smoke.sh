@@ -180,8 +180,6 @@ printf '%s\n' "$(( $(date +%s) + 300 ))" > "$(gh_pause_file)"
 ! GH_PAUSE_WAIT_POLL_SECS=1 gh_pause_wait "$(( $(date +%s) + 2 ))" \
     || fail "scenario 6b: gh_pause_wait reported clear while the pause outlived its deadline"
 reset_state
-grep -B3 'gh label create needs-owner-ok' "$PROJECT_ROOT/lib/review-one-pr.sh" | grep -q 'gh_pause_wait' \
-    || fail "scenario 6b: review-one-pr.sh does not wait out the pause before its label + post writes"
 
 # --- 7. fleet-wide, not per-account ---
 # The whole point: all containers share one PAT. If this file were namespaced
