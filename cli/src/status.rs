@@ -7,8 +7,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
 
-/// The commit status hosted knightwatch sets on the head it reviewed.
+/// The commit status hosted knightwatch sets on the head it reviewed, and
+/// the account it sets it as.
 const HOSTED: &str = "knightwatch";
+const HOSTED_ACCOUNT: &str = "srosro";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +21,7 @@ struct Pr {
     mergeable: String,
     head_ref_oid: String,
     base_ref_name: String,
-    labels: Page<Label>,
+    labels: Page<Name>,
     commits: Value,
 }
 
@@ -37,8 +39,9 @@ impl<T> Page<T> {
     }
 }
 
-#[derive(Deserialize)]
-struct Label {
+/// A label, or a commit status's creator (the query names its login).
+#[derive(Deserialize, Default)]
+struct Name {
     name: String,
 }
 
@@ -49,12 +52,13 @@ struct Check {
     status: Option<String>,
     conclusion: Option<String>,
     state: Option<String>,
+    creator: Option<Name>,
 }
 
 const FIELDS: &str = "title state isDraft mergeable headRefOid baseRefName \
     labels(first:100){totalCount nodes{name}} \
     commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount \
-    nodes{...on CheckRun{name status conclusion} ...on StatusContext{name:context state}}}}}}}";
+    nodes{...on CheckRun{name status conclusion} ...on StatusContext{name:context state creator{name:login}}}}}}}}";
 
 /// `{"prs": [...]}`, one row per URL in order; an error only when GitHub
 /// answered for none of them.
@@ -138,7 +142,7 @@ fn row(
     if pr.labels.cut() || checks.cut() {
         return Err(unreadable("more than 100 labels or checks".into()));
     }
-    let (mut hosted, mut failing, mut pending) = (Value::Null, vec![], vec![]);
+    let (mut hosted, mut failing, mut pending, mut ran) = (None, vec![], vec![], 0);
     for c in &checks.nodes {
         let outcome = match (
             c.state.as_deref(),
@@ -153,12 +157,18 @@ fn row(
             (_, _, None) => "PENDING",
         };
         if c.state.is_some() && c.name == HOSTED {
-            hosted = json!(match outcome {
-                "SUCCESS" => "APPROVED",
-                "PENDING" => "REVIEWING",
-                _ => "NOT_APPROVED",
-            });
-        } else if outcome == "PENDING" {
+            // Anyone who can push can set a status of this name.
+            if c.creator.as_ref().is_some_and(|c| c.name == HOSTED_ACCOUNT) {
+                hosted = Some(match outcome {
+                    "SUCCESS" => "APPROVED",
+                    "PENDING" => "REVIEWING",
+                    _ => "NOT APPROVED",
+                });
+            }
+            continue;
+        }
+        ran += 1;
+        if outcome == "PENDING" {
             pending.push(&c.name);
         } else if outcome != "SUCCESS" {
             failing.push(&c.name);
@@ -168,7 +178,7 @@ fn row(
         "failing"
     } else if !pending.is_empty() {
         "pending"
-    } else if checks.nodes.len() > usize::from(!hosted.is_null()) {
+    } else if ran > 0 {
         "passing"
     } else {
         "none"
@@ -177,23 +187,26 @@ fn row(
     // A CLI verdict never makes a row ready, so an unreadable one is only
     // reported, not allowed to hide GitHub's answer.
     let cli = match History::load(home, url) {
-        Ok(history) => history.approved(&pr.head_ref_oid, &pr.base_ref_name),
+        Ok(history) => history.current_verdict(&pr.head_ref_oid, &pr.base_ref_name),
         Err(e) => {
             eprintln!("knightwatch: {}: {}", url.url(), e.replace('\n', " "));
             None
         }
-    }
-    .map(|a| if a { "APPROVED" } else { "NOT_APPROVED" });
+    };
     let reasons = [
         ("draft", pr.is_draft),
         ("closed", pr.state == "CLOSED"),
         ("merged", pr.state == "MERGED"),
         ("ci_failing", !failing.is_empty()),
         ("ci_pending", !pending.is_empty()),
-        ("hosted_not_approved", hosted != "APPROVED"),
+        ("hosted_not_approved", hosted != Some("APPROVED")),
         ("needs_owner_ok", labels.contains(&"needs-owner-ok")),
         ("conflict", pr.mergeable == "CONFLICTING"),
-        ("mergeable_unknown", pr.mergeable == "UNKNOWN"),
+        // Merged and closed PRs are UNKNOWN too, which says nothing.
+        (
+            "mergeable_unknown",
+            pr.state == "OPEN" && pr.mergeable == "UNKNOWN",
+        ),
     ];
     let not_ready: Vec<&str> = reasons.iter().filter(|r| r.1).map(|r| r.0).collect();
     let state = match pr.state.as_str() {
