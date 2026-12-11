@@ -275,13 +275,18 @@ if [ -f "$folder/prompts/intent.md" ]; then
   printf 'Inferred intent: Add b.\nMinimal fix estimate: 3 net LOC\nSmaller fix sketch: Add the file.\n' > "$folder/out/intent-a1.md"
   "$kw" accept "$folder" intent
 fi
+# A test's step whose cook never starts.
+skip=$(cat "{k}/never-starts" 2>/dev/null || true)
+if [ -n "$skip" ]; then
+  mkdir -p "$folder/ended"
+  for a in 1 2; do
+    echo 'tmux: create window failed: fork failed' > "$folder/ended/$skip-a$a.txt"
+    "$kw" accept "$folder" "$skip" --ended $a || true
+  done
+  "$kw" accept "$folder" "$skip" --gave-up
+fi
 for step in contract-drift copy data-integrity security shape tests; do
-  if [ "$step" = copy ] && [ -f "{k}/copy-never-starts" ]; then
-    for a in 1 2; do
-      "$kw" accept "$folder" copy --ended 'tmux: create window failed: fork failed' || true
-    done
-    "$kw" accept "$folder" copy --gave-up
-  elif [ -f "$folder/prompts/$step.md" ]; then
+  if [ "$step" != "$skip" ] && [ -f "$folder/prompts/$step.md" ]; then
     echo 'No probes.' > "$folder/out/$step-a1.md"
     "$kw" accept "$folder" "$step"
   fi
@@ -637,34 +642,45 @@ fn a_push_during_the_review_saves_and_posts_nothing() {
 }
 
 #[test]
-fn a_reviewer_that_never_ran_posts_nothing_and_is_not_reused() {
+fn a_step_that_ended_without_output_posts_nothing_and_is_not_reused() {
     let fx = Fx::new();
     fx.install_approving_sous();
-    fs::write(fx.kh.join("copy-never-starts"), "").unwrap();
     let url = URL.to_string();
-    let out = fx.command().args(["review", "pr", &url]).output().unwrap();
-    assert_eq!(
-        out.status.code(),
-        Some(1),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(
-        (&result["verdict"], &result["comment"], &result["reasons"]),
-        (
-            &json!("NOT APPROVED"),
-            &Value::Null,
-            &json!([{"code": "review_infra_failed",
-                "message": "These reviewers never ran: copy (tmux: create window failed: fork failed)."}])
-        )
-    );
-    assert!(!fx.kh.join("posts").exists());
-    // Once cooks start again, the next review runs afresh.
-    fs::remove_file(fx.kh.join("copy-never-starts")).unwrap();
+    // A specialist the verdict needs, and a pre-pass it doesn't.
+    for step in ["copy", "dead-code-search"] {
+        fs::write(fx.kh.join("never-starts"), step).unwrap();
+        let out = fx.command().args(["review", "pr", &url]).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            (&result["verdict"], &result["comment"], &result["reasons"]),
+            (
+                &json!("NOT APPROVED"),
+                &Value::Null,
+                &json!([{"code": "review_infra_failed",
+                    "message": format!("Review steps ended without output: {step} (tmux: create window failed: fork failed).")}])
+            )
+        );
+        assert!(!fx.kh.join("posts").exists());
+    }
+    // Once cooks start again, the next review runs afresh, with an intent
+    // and budget of its own.
+    fs::remove_file(fx.kh.join("never-starts")).unwrap();
     let again = fx.answer(&["review", "pr", &url, "--no-post"], "Adds b.");
     assert_eq!(again["verdict"], "APPROVED");
-    println!("launch failure: exit 1, review_infra_failed, nothing posted; rerun APPROVED");
+    let folder = Path::new(again["report"].as_str().unwrap())
+        .parent()
+        .unwrap();
+    let plan: Value = serde_json::from_slice(&fs::read(folder.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(plan["frozen_intent"], Value::Null);
+    println!(
+        "ended without output: exit 1, review_infra_failed, nothing posted; rerun APPROVED, unfrozen"
+    );
 }
 
 #[test]

@@ -29,7 +29,7 @@ For attempt 2 after a `retry`, end the ticket with: `Your previous attempt was r
 3. When a cook reports, acknowledge the report and run `KW accept FOLDER <step>`. It prints one line:
    - `ok` or `ok: no critic needed`: the step is accepted and has ended.
    - `retry: <reason>` or `ended: <reason>`: after attempt 1, hire attempt 2 as Cooks says. After attempt 2, run `KW accept FOLDER <step> --gave-up`; the step has ended, given up.
-   A cook whose hire or ticket is rejected, or whose ticket ends without its report (interrupted, blocked, failed, or it is gone), counts as reported: clock it out if it is still hired, then run `KW accept FOLDER <step> --ended "<kitchen's report text or error>"` and act on its line the same way.
+   A cook whose hire or ticket is rejected, or whose ticket ends without its report (interrupted, blocked, failed, or it is gone), counts as reported: clock it out if it is still hired, write kitchen's report text (or the error) to `FOLDER/ended/<step>-a<N>.txt` with your file tool, never through a shell command, then run `KW accept FOLDER <step> --ended <N>` and act on its line the same way.
 4. When a specialist's accept prints plain `ok`, hire `critic-<specialist>`.
 5. If intent is given up, hire nothing more; once every hired cook has ended, go to step 7.
 6. When every other step has ended, hire `aggregator` and accept it the same way.

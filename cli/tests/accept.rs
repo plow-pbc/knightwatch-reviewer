@@ -208,29 +208,34 @@ fn a_given_up_critic_unstages_its_specialist() {
 fn a_cook_that_ended_without_output_carries_kitchens_reason() {
     let r = Review::new();
     let why = "tmux: create window failed: fork failed: Device not configured";
+    let ended = |step: &str, n: u32, text: &str| {
+        fs::create_dir_all(r.folder.join("ended")).unwrap();
+        fs::write(r.folder.join(format!("ended/{step}-a{n}.txt")), text).unwrap();
+        r.accept(&[step, "--ended", &n.to_string()])
+    };
+    // Attempt 1's rejected output doesn't stand in for an attempt 2 that
+    // never started.
+    r.out("copy-a1.md", "no format\n");
+    retry(r.accept(&["copy"]));
     assert_eq!(
-        r.accept(&["copy", "--ended", &format!("{why}\nClock out and rehire.")]),
+        ended("copy", 2, &format!("{why}\nClock out and rehire.\n")),
         (1, format!("ended: {why} Clock out and rehire.\n"))
     );
     assert_eq!(r.accept(&["copy", "--gave-up"]), (0, "gave up\n".into()));
     // An attempt that then ran and failed its checks is no launch failure.
-    r.accept(&["shape", "--ended", "interrupted"]);
+    ended("shape", 1, "interrupted");
     r.out("shape-a2.md", "no format\n");
     retry(r.accept(&["shape"]));
     r.accept(&["shape", "--gave-up"]);
     // Output written before the cook ended is checked as usual.
     r.out("intent-a1.md", INTENT);
-    assert_eq!(
-        r.accept(&["intent", "--ended", "interrupted"]),
-        (0, "ok\n".into())
-    );
+    assert_eq!(ended("intent", 1, "interrupted"), (0, "ok\n".into()));
     let ended = knightwatch::accept::ended(&r.folder);
     assert_eq!(ended.keys().collect::<Vec<_>>(), ["copy"]);
-    assert_eq!(ended["copy"], format!("{why} Clock out and rehire."));
     assert_eq!(
-        r.log()[..2],
+        r.log()[1..3],
         [
-            format!("copy - ended: {why} Clock out and rehire."),
+            format!("copy a2 ended: {why} Clock out and rehire."),
             "copy - gave up".into()
         ]
     );

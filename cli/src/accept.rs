@@ -5,7 +5,7 @@
 use crate::complexity;
 use crate::plan::{Plan, put};
 use crate::{formats, guidance, prompts};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -44,12 +44,13 @@ impl Outcome {
 const DEAD_CODE_FAILED: &str =
     "(dead-code pre-pass failed: gave up after two attempts — no evidence available)\n";
 
-/// `ended` is kitchen's word on a cook that stopped without reporting.
+/// `ended` is the attempt whose cook stopped without reporting; kitchen's
+/// reason is in `ended/<step>-a<N>.txt`.
 pub fn accept(
     folder: &Path,
     step: &str,
     gave_up: bool,
-    ended: Option<&str>,
+    ended: Option<u32>,
 ) -> Result<Outcome, String> {
     let plan = Plan::read(folder)?;
     if !plan.steps().iter().any(|s| s == step) {
@@ -69,15 +70,26 @@ pub fn accept(
         }
         (None, Outcome::GaveUp)
     } else {
-        match newest_attempt(folder, step)? {
-            None => (
+        let output = match ended {
+            Some(n) => {
+                let path = folder.join("out").join(format!("{step}-a{n}.md"));
+                path.is_file().then_some((n, path))
+            }
+            None => newest_attempt(folder, step)?,
+        };
+        match (output, ended) {
+            (None, Some(n)) => {
+                let why = fs::read_to_string(folder.join("ended").join(format!("{step}-a{n}.txt")))
+                    .unwrap_or_default();
+                let why = Some(why.trim()).filter(|w| !w.is_empty());
+                let why = why.unwrap_or("kitchen gave no reason").into();
+                (Some(n), Outcome::Ended(why))
+            }
+            (None, None) => (
                 None,
-                match ended {
-                    Some(why) => Outcome::Ended(why.trim().into()),
-                    None => Outcome::Retry(format!("no output file for {step} in out/")),
-                },
+                Outcome::Retry(format!("no output file for {step} in out/")),
             ),
-            Some((n, path)) => {
+            (Some((n, path)), _) => {
                 crate::models::record(folder, &plan, step, n)?;
                 let text = fs::read_to_string(&path)
                     .map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
@@ -186,9 +198,9 @@ fn newest_attempt(folder: &Path, step: &str) -> Result<Option<(u32, PathBuf)>, S
 
 /// Each step whose last attempt before any giving up ended without running,
 /// with kitchen's reason.
-pub fn ended(folder: &Path) -> HashMap<String, String> {
+pub fn ended(folder: &Path) -> BTreeMap<String, String> {
     let log = fs::read_to_string(folder.join("accept.log")).unwrap_or_default();
-    let mut ended = HashMap::new();
+    let mut ended = BTreeMap::new();
     for line in log.lines() {
         // `<time> <step> <attempt> <outcome>`
         let mut parts = line.splitn(4, ' ').skip(1);

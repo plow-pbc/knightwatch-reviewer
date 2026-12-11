@@ -176,7 +176,7 @@ pub fn run(
     })
 }
 
-/// A reviewer never ran; such a review is never posted or reused.
+/// A step ended without output; such a review is never posted or reused.
 pub const INFRA_FAILED: &str = "review_infra_failed";
 
 #[derive(Serialize)]
@@ -248,17 +248,17 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
     } else {
         None
     };
+    // Any step, needed or not, whose cook ended without output.
     let ended = crate::accept::ended(&folder);
-    let (never_ran, missing): (Vec<_>, Vec<_>) =
-        missing.into_iter().partition(|s| ended.contains_key(s));
-    if !never_ran.is_empty() {
-        let why: Vec<_> = never_ran
+    missing.retain(|s| !ended.contains_key(s));
+    if !ended.is_empty() {
+        let why: Vec<_> = ended
             .iter()
-            .map(|s| format!("{s} ({})", ended[s]))
+            .map(|(s, why)| format!("{s} ({why})"))
             .collect();
         reasons.push(Reason::new(
             INFRA_FAILED,
-            format!("These reviewers never ran: {}.", why.join("; ")),
+            format!("Review steps ended without output: {}.", why.join("; ")),
         ));
     }
     if !missing.is_empty() {
