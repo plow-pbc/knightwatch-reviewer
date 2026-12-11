@@ -35,7 +35,7 @@ fn pr(checks: Value, fields: Value) -> Value {
 }
 
 /// Runs status with `HOME` at `dir`, where the fake `gh` prints `response`
-/// and exits with `code`.
+/// and exits with `code`; status's stderr is left in `dir/stderr`.
 fn run(dir: &Path, response: &Value, code: i32, urls: &[&str]) -> (i32, Value) {
     fs::write(dir.join("out"), response.to_string()).unwrap();
     let gh = dir.join("gh");
@@ -53,6 +53,7 @@ fn run(dir: &Path, response: &Value, code: i32, urls: &[&str]) -> (i32, Value) {
         .env("HOME", dir)
         .output()
         .unwrap();
+    fs::write(dir.join("stderr"), &out.stderr).unwrap();
     let json = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
     (out.status.code().unwrap(), json)
 }
@@ -69,7 +70,7 @@ fn check(name: &str, status: &str, conclusion: Value) -> Value {
 }
 
 fn status(context: &str, state: &str) -> Value {
-    json!({"name": context, "conclusion": state})
+    json!({"name": context, "state": state})
 }
 
 /// Hosted knightwatch's commit status alone.
@@ -84,12 +85,24 @@ fn a_hosted_approval_with_passing_ci_is_ready_and_hosted_is_not_ci() {
         check("lint", "COMPLETED", json!("SKIPPED")),
         status("knightwatch", "SUCCESS")
     ]);
-    let unknown = pr(hosted("SUCCESS"), json!({"mergeable": "UNKNOWN"}));
+    // An unreadable saved review leaves cli null and the row as GitHub has it.
     let dir = tempfile::tempdir().unwrap();
+    let saved = dir
+        .path()
+        .join(".knightwatch/repos/acme/widgets/pr-7")
+        .join(HEAD)
+        .join("r1");
+    fs::create_dir_all(&saved).unwrap();
+    fs::write(saved.join("verdict.json"), "{").unwrap();
     let rows = rows(
         dir.path(),
-        json!({"p0": pr(checks, json!({})), "p1": unknown}),
+        json!({"p0": pr(checks, json!({})), "p1": pr(hosted("SUCCESS"), json!({}))}),
         &[A, A],
+    );
+    let stderr = fs::read_to_string(dir.path().join("stderr")).unwrap();
+    assert!(
+        stderr.starts_with("knightwatch: https://github.com/acme/widgets/pull/7: couldn't parse"),
+        "{stderr}"
     );
     assert_eq!(
         rows[0],
@@ -97,7 +110,7 @@ fn a_hosted_approval_with_passing_ci_is_ready_and_hosted_is_not_ci() {
             "labels": [], "ci": {"state": "passing", "failing": [], "pending": []},
             "hosted": "APPROVED", "cli": null, "ready_to_merge": true, "not_ready": [], "error": null})
     );
-    // The hosted status alone is no CI, and an unknown mergeable state is no reason.
+    // The hosted status alone is no CI.
     assert_eq!(rows[1]["ci"]["state"], "none");
     assert_eq!(rows[1]["ready_to_merge"], true);
 }
@@ -118,7 +131,7 @@ fn every_reason_is_listed_in_order_and_a_cli_approval_never_counts() {
         "p0": pr(mixed, json!({"mergeable": "CONFLICTING", "labels": [{"name": "needs-owner-ok"}]})),
         "p1": pr(hosted("SUCCESS"), json!({"isDraft": true})),
         "p2": pr(hosted("SUCCESS"), json!({"state": "CLOSED"})),
-        "p3": pr(hosted("ERROR"), json!({"state": "MERGED"})),
+        "p3": pr(hosted("ERROR"), json!({"state": "MERGED", "mergeable": "UNKNOWN"})),
     });
     let rows = rows(home.path(), data, &[A, B, B, B]);
     assert_eq!(
@@ -136,7 +149,7 @@ fn every_reason_is_listed_in_order_and_a_cli_approval_never_counts() {
             r#"["ci_failing","ci_pending","hosted_not_approved","needs_owner_ok","conflict"]"#,
             r#"["draft"]"#,
             r#"["closed"]"#,
-            r#"["merged","hosted_not_approved"]"#,
+            r#"["merged","hosted_not_approved","mergeable_unknown"]"#,
         ]
     );
     let states: Vec<_> = rows.iter().map(|r| r["state"].as_str().unwrap()).collect();

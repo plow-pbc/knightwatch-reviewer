@@ -42,19 +42,19 @@ struct Label {
     name: String,
 }
 
-/// A check run, or a commit status (which has no `status`, and whose state
-/// the query names `conclusion`).
+/// A check run (`status`, `conclusion`), or a commit status (`state`).
 #[derive(Deserialize, Default)]
 struct Check {
     name: String,
     status: Option<String>,
     conclusion: Option<String>,
+    state: Option<String>,
 }
 
 const FIELDS: &str = "title state isDraft mergeable headRefOid baseRefName \
     labels(first:100){totalCount nodes{name}} \
     commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount \
-    nodes{...on CheckRun{name status conclusion} ...on StatusContext{name:context conclusion:state}}}}}}}";
+    nodes{...on CheckRun{name status conclusion} ...on StatusContext{name:context state}}}}}}}";
 
 /// `{"prs": [...]}`, one row per URL in order; an error only when GitHub
 /// answered for none of them.
@@ -140,13 +140,19 @@ fn row(
     }
     let (mut hosted, mut failing, mut pending) = (Value::Null, vec![], vec![]);
     for c in &checks.nodes {
-        let outcome = match (c.status.as_deref(), c.conclusion.as_deref()) {
-            (Some(s), _) if s != "COMPLETED" => "PENDING",
-            (_, Some("NEUTRAL" | "SKIPPED")) => "SUCCESS",
-            (_, Some("EXPECTED") | None) => "PENDING",
-            (_, Some(o)) => o,
+        let outcome = match (
+            c.state.as_deref(),
+            c.status.as_deref(),
+            c.conclusion.as_deref(),
+        ) {
+            (Some("EXPECTED"), ..) => "PENDING",
+            (Some(state), ..) => state,
+            (_, Some(s), _) if s != "COMPLETED" => "PENDING",
+            (_, _, Some("NEUTRAL" | "SKIPPED")) => "SUCCESS",
+            (_, _, Some(o)) => o,
+            (_, _, None) => "PENDING",
         };
-        if c.status.is_none() && c.name == HOSTED {
+        if c.state.is_some() && c.name == HOSTED {
             hosted = json!(match outcome {
                 "SUCCESS" => "APPROVED",
                 "PENDING" => "REVIEWING",
@@ -168,10 +174,16 @@ fn row(
         "none"
     };
     let labels: Vec<&str> = pr.labels.nodes.iter().map(|l| l.name.as_str()).collect();
-    let cli = History::load(home, url)
-        .map_err(|e| ("history_unreadable", e))?
-        .approved(&pr.head_ref_oid, &pr.base_ref_name)
-        .map(|a| if a { "APPROVED" } else { "NOT_APPROVED" });
+    // A CLI verdict never makes a row ready, so an unreadable one is only
+    // reported, not allowed to hide GitHub's answer.
+    let cli = match History::load(home, url) {
+        Ok(history) => history.approved(&pr.head_ref_oid, &pr.base_ref_name),
+        Err(e) => {
+            eprintln!("knightwatch: {}: {}", url.url(), e.replace('\n', " "));
+            None
+        }
+    }
+    .map(|a| if a { "APPROVED" } else { "NOT_APPROVED" });
     let reasons = [
         ("draft", pr.is_draft),
         ("closed", pr.state == "CLOSED"),
@@ -181,6 +193,7 @@ fn row(
         ("hosted_not_approved", hosted != "APPROVED"),
         ("needs_owner_ok", labels.contains(&"needs-owner-ok")),
         ("conflict", pr.mergeable == "CONFLICTING"),
+        ("mergeable_unknown", pr.mergeable == "UNKNOWN"),
     ];
     let not_ready: Vec<&str> = reasons.iter().filter(|r| r.1).map(|r| r.0).collect();
     let state = match pr.state.as_str() {
