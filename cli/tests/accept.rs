@@ -106,7 +106,7 @@ fn intent_stages_its_line_and_the_budget() {
     // stand in for an attempt 2 that reported without writing any.
     assert_eq!(
         retry(r.accept(&["intent", "2"])),
-        "no output file for intent in out/"
+        "no output file out/intent-a2.md"
     );
     r.out("intent-a2.md", INTENT);
     assert_eq!(r.accept(&["intent", "2"]), (0, "ok\n".into()));
@@ -133,7 +133,7 @@ fn intent_stages_its_line_and_the_budget() {
         r.log(),
         [
             "intent a1 retry: there must be exactly one 'Minimal fix estimate: ' line and one 'Smaller fix sketch: ' line",
-            "intent a2 retry: no output file for intent in out/",
+            "intent a2 retry: no output file out/intent-a2.md",
             "intent a2 ok",
         ]
     );
