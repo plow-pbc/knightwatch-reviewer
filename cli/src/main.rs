@@ -90,10 +90,9 @@ Reasons, each {\"code\", \"message\"}, and what to do:
                      commit), review.
   review_incomplete  A reviewer's output never passed its format checks.
                      Run review again.
-  review_infra_failed  A reviewer's cook stopped before writing anything
-                     (the message has kitchen's reason, e.g. a tmux
-                     window that couldn't open). Nothing is posted. Fix
-                     the cause (free terminals, sign in) and review again.
+  review_infra_failed  A review step ended without output. Nothing is
+                     posted. Fix the cause described in the message and
+                     run review again.
   no_review          (check, merge) The latest commit needs a review against
                      the current base branch. Run review pr.
   Exit 2 asking to trust the review folder: ask the human to trust
@@ -174,7 +173,12 @@ fn run(args: &[String]) -> Result<i32, String> {
         ["merge", url, "--", ref options @ ..] => merge(url, options),
         ["accept", folder, step] => accept(folder, step, false, None),
         ["accept", folder, step, "--gave-up"] => accept(folder, step, true, None),
-        ["accept", folder, step, "--ended", why] => accept(folder, step, false, Some(why)),
+        ["accept", folder, step, "--ended", n] => {
+            let n = n
+                .parse()
+                .map_err(|_| format!("--ended takes an attempt number; got {n:?}"))?;
+            accept(folder, step, false, Some(n))
+        }
         // Prints a step's assembled prompt for a PR; for development.
         ["prompt", step, url] => {
             let target = pr::look_up(&PrUrl::parse(url)?)?;
@@ -296,7 +300,7 @@ fn stop_on_signal() -> Result<Arc<AtomicBool>, String> {
 }
 
 /// For the review kitchen's sous: checks and stages a step's output.
-fn accept(folder: &str, step: &str, gave_up: bool, ended: Option<&str>) -> Result<i32, String> {
+fn accept(folder: &str, step: &str, gave_up: bool, ended: Option<u32>) -> Result<i32, String> {
     let outcome = knightwatch::accept::accept(Path::new(folder), step, gave_up, ended)?;
     println!("{}", outcome.line());
     Ok(outcome.exit_code())
