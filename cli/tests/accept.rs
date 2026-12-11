@@ -205,6 +205,38 @@ fn a_given_up_critic_unstages_its_specialist() {
 }
 
 #[test]
+fn a_cook_that_ended_without_output_carries_kitchens_reason() {
+    let r = Review::new();
+    let why = "tmux: create window failed: fork failed: Device not configured";
+    assert_eq!(
+        r.accept(&["copy", "--ended", &format!("{why}\nClock out and rehire.")]),
+        (1, format!("ended: {why} Clock out and rehire.\n"))
+    );
+    assert_eq!(r.accept(&["copy", "--gave-up"]), (0, "gave up\n".into()));
+    // An attempt that then ran and failed its checks is no launch failure.
+    r.accept(&["shape", "--ended", "interrupted"]);
+    r.out("shape-a2.md", "no format\n");
+    retry(r.accept(&["shape"]));
+    r.accept(&["shape", "--gave-up"]);
+    // Output written before the cook ended is checked as usual.
+    r.out("intent-a1.md", INTENT);
+    assert_eq!(
+        r.accept(&["intent", "--ended", "interrupted"]),
+        (0, "ok\n".into())
+    );
+    let ended = knightwatch::accept::ended(&r.folder);
+    assert_eq!(ended.keys().collect::<Vec<_>>(), ["copy"]);
+    assert_eq!(ended["copy"], format!("{why} Clock out and rehire."));
+    assert_eq!(
+        r.log()[..2],
+        [
+            format!("copy - ended: {why} Clock out and rehire."),
+            "copy - gave up".into()
+        ]
+    );
+}
+
+#[test]
 fn dead_code_and_momentum_need_any_output() {
     let r = Review::new();
     for (step, staged) in [

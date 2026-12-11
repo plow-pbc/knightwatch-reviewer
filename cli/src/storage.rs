@@ -82,7 +82,7 @@ impl SavedReview {
             .saved
             .reasons
             .iter()
-            .any(|r| r["code"] == "review_incomplete")
+            .any(|r| r["code"] == "review_incomplete" || r["code"] == crate::review::INFRA_FAILED)
     }
 
     /// Beside the saved report, so the path matches the one review printed.

@@ -176,6 +176,9 @@ pub fn run(
     })
 }
 
+/// A reviewer never ran; such a review is never posted or reused.
+pub const INFRA_FAILED: &str = "review_infra_failed";
+
 #[derive(Serialize)]
 pub(crate) struct Reason {
     code: &'static str,
@@ -245,6 +248,19 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
     } else {
         None
     };
+    let ended = crate::accept::ended(&folder);
+    let (never_ran, missing): (Vec<_>, Vec<_>) =
+        missing.into_iter().partition(|s| ended.contains_key(s));
+    if !never_ran.is_empty() {
+        let why: Vec<_> = never_ran
+            .iter()
+            .map(|s| format!("{s} ({})", ended[s]))
+            .collect();
+        reasons.push(Reason::new(
+            INFRA_FAILED,
+            format!("These reviewers never ran: {}.", why.join("; ")),
+        ));
+    }
     if !missing.is_empty() {
         reasons.push(Reason::new(
             "review_incomplete",

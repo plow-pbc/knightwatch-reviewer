@@ -90,6 +90,10 @@ Reasons, each {\"code\", \"message\"}, and what to do:
                      commit), review.
   review_incomplete  A reviewer's output never passed its format checks.
                      Run review again.
+  review_infra_failed  A reviewer's cook stopped before writing anything
+                     (the message has kitchen's reason, e.g. a tmux
+                     window that couldn't open). Nothing is posted. Fix
+                     the cause (free terminals, sign in) and review again.
   no_review          (check, merge) The latest commit needs a review against
                      the current base branch. Run review pr.
   Exit 2 asking to trust the review folder: ask the human to trust
@@ -99,7 +103,8 @@ Results: ~/.knightwatch/repos/OWNER/REPO/pr-N (or branch)/SHA/REVIEW-ID/
   report.html             the report; give its path to the human
   accepted/aggregator.md  the final editor's review: what to act on
   accepted/STEP.md        each other reviewer's accepted output
-  accept.log              each output check: ok, retry (and why), gave up
+  accept.log              each output check: ok, retry or ended (and why),
+                          gave up
   models.json             each step's model and effort, as its cook ran
   verdict.json            the saved verdict
   posted.json             the verdict last posted to the PR, and its comment
@@ -167,8 +172,9 @@ fn run(args: &[String]) -> Result<i32, String> {
         ["check", url] => Ok(print_result(&storage::check(&PrUrl::parse(url)?)?)),
         ["merge", url] => merge(url, &[]),
         ["merge", url, "--", ref options @ ..] => merge(url, options),
-        ["accept", folder, step] => accept(folder, step, false),
-        ["accept", folder, step, "--gave-up"] => accept(folder, step, true),
+        ["accept", folder, step] => accept(folder, step, false, None),
+        ["accept", folder, step, "--gave-up"] => accept(folder, step, true, None),
+        ["accept", folder, step, "--ended", why] => accept(folder, step, false, Some(why)),
         // Prints a step's assembled prompt for a PR; for development.
         ["prompt", step, url] => {
             let target = pr::look_up(&PrUrl::parse(url)?)?;
@@ -250,8 +256,13 @@ fn review(
     };
     let (mut result, body) = review::finalize(target, &folder, &at)?;
     let _watch = Watch::new(&stop, None);
-    // Posted unless this verdict of the review is already on the PR.
-    let post = post && storage::posted_verdict(&folder).as_deref() != result["verdict"].as_str();
+    // Posted unless this verdict of the review is already on the PR, or
+    // the machine, not the code, kept a reviewer from running.
+    let infra = result["reasons"]
+        .as_array()
+        .is_some_and(|rs| rs.iter().any(|r| r["code"] == review::INFRA_FAILED));
+    let post =
+        post && !infra && storage::posted_verdict(&folder).as_deref() != result["verdict"].as_str();
     let to = pr_url.filter(|_| post);
     result["comment"] = match to.map(|url| github::post_review(&pr::gh, url, &body)) {
         Some(Ok(url)) => {
@@ -285,8 +296,8 @@ fn stop_on_signal() -> Result<Arc<AtomicBool>, String> {
 }
 
 /// For the review kitchen's sous: checks and stages a step's output.
-fn accept(folder: &str, step: &str, gave_up: bool) -> Result<i32, String> {
-    let outcome = knightwatch::accept::accept(Path::new(folder), step, gave_up)?;
+fn accept(folder: &str, step: &str, gave_up: bool, ended: Option<&str>) -> Result<i32, String> {
+    let outcome = knightwatch::accept::accept(Path::new(folder), step, gave_up, ended)?;
     println!("{}", outcome.line());
     Ok(outcome.exit_code())
 }
