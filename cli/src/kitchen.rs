@@ -11,11 +11,11 @@ use std::process::{Command, Stdio};
 
 pub const MIN_RELEASE: u32 = 29;
 
-/// The review kitchen's `.kitchen.json`: like hosted's agents, the sous
-/// and its Codex cooks get none of the user's plow or switchboard plugins,
-/// their MCP servers, or claude.ai connectors. Codex has no list of denied
-/// servers, and an `mcp_servers` entry for a server the user lacks stops the
-/// hire, so the Codex cooks lose the plugins alone.
+/// The review kitchen's `.kitchen.json`, keeping review agents closer to
+/// hosted's. The sous loses the plow and switchboard plugins, MCP servers of
+/// those names, and claude.ai connectors. The Codex cooks lose only the two
+/// plugins: Codex has no list of denied servers, and an `mcp_servers` entry
+/// naming a server the user hasn't registered stops the cook's hire.
 pub const AGENT_SETTINGS: &str = r#"{
   "sous": {
     "claude": {
