@@ -74,10 +74,11 @@ Output: one JSON object on stdout.
   status  prs: one row per URL, in order: url, title, state, head, base,
           labels, ci (state, failing, pending), hosted, cli,
           ready_to_merge, not_ready (the reasons), error (null, or code
-          and message). Exit 0 whenever it prints, ready or not.
-  Exit 0: approved (merge: merged). Exit 1: not approved (merge: nothing
-  merged). Exit 2: anything else, with a last \"knightwatch: ...\" stderr
-  line saying why.
+          and message).
+  For review, check, and merge, exit 0 means approved or merged. Exit 1
+  means not approved. Status exits 0 whenever it prints JSON, including
+  rows with errors. Exit 2: anything else, with a last
+  \"knightwatch: ...\" stderr line saying why.
 
 Reasons, each {\"code\", \"message\"}, and what to do:
   needs_changes      The final editor requested changes. Read its review,
