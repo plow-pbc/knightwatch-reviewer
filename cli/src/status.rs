@@ -1,0 +1,195 @@
+//! `status`: whether each PR is ready to merge, from one GitHub GraphQL call.
+//! Read-only; hosted knightwatch's commit status is the approval that counts.
+
+use crate::pr::{self, PrUrl};
+use crate::storage::History;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::path::Path;
+
+/// The commit status hosted knightwatch sets on the head it reviewed.
+const HOSTED: &str = "knightwatch";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pr {
+    title: String,
+    state: String,
+    is_draft: bool,
+    mergeable: String,
+    head_ref_oid: String,
+    base_ref_name: String,
+    labels: Page<Label>,
+    commits: Value,
+}
+
+/// A connection's first page; more than it holds means it was cut short.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct Page<T> {
+    total_count: usize,
+    nodes: Vec<T>,
+}
+
+impl<T> Page<T> {
+    fn cut(&self) -> bool {
+        self.total_count > self.nodes.len()
+    }
+}
+
+#[derive(Deserialize)]
+struct Label {
+    name: String,
+}
+
+/// A check run, or a commit status (which has no `status`, and whose state
+/// the query names `conclusion`).
+#[derive(Deserialize, Default)]
+struct Check {
+    name: String,
+    status: Option<String>,
+    conclusion: Option<String>,
+}
+
+const FIELDS: &str = "title state isDraft mergeable headRefOid baseRefName \
+    labels(first:100){totalCount nodes{name}} \
+    commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount \
+    nodes{...on CheckRun{name status conclusion} ...on StatusContext{name:context conclusion:state}}}}}}}";
+
+/// `{"prs": [...]}`, one row per URL in order; an error only when GitHub
+/// answered for none of them.
+pub fn run(raw: &[&str], home: &Path) -> Result<Value, String> {
+    let urls = raw
+        .iter()
+        .map(|u| PrUrl::parse(u))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Names are GitHub names, so they need no escaping in the query.
+    let query: String = urls
+        .iter()
+        .enumerate()
+        .map(|(i, u)| {
+            format!(
+                "p{i}:repository(owner:\"{}\",name:\"{}\"){{pullRequest(number:{}){{{FIELDS}}}}} ",
+                u.owner, u.repo, u.number
+            )
+        })
+        .collect();
+    let args = ["api", "graphql", "-f", &format!("query={{{query}}}")];
+    let out = pr::gh_raw(&args, None)?;
+    let answer: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let data = &answer["data"];
+    if !(0..urls.len()).any(|i| data.get(format!("p{i}")).is_some()) {
+        return Err(if out.status.success() {
+            "gh's answer wasn't what knightwatch expected".into()
+        } else {
+            pr::gh_failure(&args, &out)
+        });
+    }
+    let rows = urls.iter().enumerate().map(|(i, url)| {
+        let alias = format!("p{i}");
+        let errors: Vec<&Value> = answer["errors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| e["path"][0] == alias.as_str())
+            .collect();
+        match row(&data[&alias]["pullRequest"], &errors, url, home) {
+            Ok(mut row) => {
+                row["url"] = json!(raw[i]);
+                row["error"] = Value::Null;
+                row
+            }
+            Err((code, message)) => json!({
+                "url": raw[i], "title": null, "state": null, "head": null, "base": null,
+                "labels": [], "ci": null, "hosted": null, "cli": null,
+                "ready_to_merge": false, "not_ready": [],
+                "error": {"code": code, "message": message},
+            }),
+        }
+    });
+    Ok(json!({"prs": rows.collect::<Vec<_>>()}))
+}
+
+/// A row without its url and error, or the error that replaces it.
+fn row(
+    found: &Value,
+    errors: &[&Value],
+    url: &PrUrl,
+    home: &Path,
+) -> Result<Value, (&'static str, String)> {
+    let unreadable = |m: String| ("github_unreadable", m);
+    if found.is_null() && errors.iter().all(|e| e["type"] == "NOT_FOUND") {
+        let message = "GitHub has no such PR, or your gh login can't see it";
+        return Err(("not_found", message.into()));
+    }
+    if !errors.is_empty() {
+        let messages: Vec<&str> = errors
+            .iter()
+            .filter_map(|e| e["message"].as_str())
+            .collect();
+        return Err(unreadable(messages.join("; ")));
+    }
+    let unexpected = |e: serde_json::Error| unreadable(format!("unexpected answer: {e}"));
+    let pr = Pr::deserialize(found).map_err(unexpected)?;
+    let rollup = &pr.commits["nodes"][0]["commit"]["statusCheckRollup"]["contexts"];
+    let checks = Option::<Page<Check>>::deserialize(rollup)
+        .map_err(unexpected)?
+        .unwrap_or_default();
+    if pr.labels.cut() || checks.cut() {
+        return Err(unreadable("more than 100 labels or checks".into()));
+    }
+    let (mut hosted, mut failing, mut pending) = (Value::Null, vec![], vec![]);
+    for c in &checks.nodes {
+        let outcome = match (c.status.as_deref(), c.conclusion.as_deref()) {
+            (Some(s), _) if s != "COMPLETED" => "PENDING",
+            (_, Some("NEUTRAL" | "SKIPPED")) => "SUCCESS",
+            (_, Some("EXPECTED") | None) => "PENDING",
+            (_, Some(o)) => o,
+        };
+        if c.status.is_none() && c.name == HOSTED {
+            hosted = json!(match outcome {
+                "SUCCESS" => "APPROVED",
+                "PENDING" => "REVIEWING",
+                _ => "NOT_APPROVED",
+            });
+        } else if outcome == "PENDING" {
+            pending.push(&c.name);
+        } else if outcome != "SUCCESS" {
+            failing.push(&c.name);
+        }
+    }
+    let ci = if !failing.is_empty() {
+        "failing"
+    } else if !pending.is_empty() {
+        "pending"
+    } else if checks.nodes.len() > usize::from(!hosted.is_null()) {
+        "passing"
+    } else {
+        "none"
+    };
+    let labels: Vec<&str> = pr.labels.nodes.iter().map(|l| l.name.as_str()).collect();
+    let cli = History::load(home, url)
+        .map_err(|e| ("history_unreadable", e))?
+        .approved(&pr.head_ref_oid, &pr.base_ref_name)
+        .map(|a| if a { "APPROVED" } else { "NOT_APPROVED" });
+    let reasons = [
+        ("draft", pr.is_draft),
+        ("closed", pr.state == "CLOSED"),
+        ("merged", pr.state == "MERGED"),
+        ("ci_failing", !failing.is_empty()),
+        ("ci_pending", !pending.is_empty()),
+        ("hosted_not_approved", hosted != "APPROVED"),
+        ("needs_owner_ok", labels.contains(&"needs-owner-ok")),
+        ("conflict", pr.mergeable == "CONFLICTING"),
+    ];
+    let not_ready: Vec<&str> = reasons.iter().filter(|r| r.1).map(|r| r.0).collect();
+    let state = match pr.state.as_str() {
+        "OPEN" if pr.is_draft => "draft".into(),
+        s => s.to_lowercase(),
+    };
+    Ok(json!({
+        "title": pr.title, "state": state, "head": pr.head_ref_oid, "base": pr.base_ref_name,
+        "labels": labels, "ci": {"state": ci, "failing": failing, "pending": pending},
+        "hosted": hosted, "cli": cli, "ready_to_merge": not_ready.is_empty(), "not_ready": not_ready,
+    }))
+}

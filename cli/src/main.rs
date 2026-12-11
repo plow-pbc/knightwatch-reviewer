@@ -3,14 +3,27 @@ use knightwatch::kitchen::Kitchen;
 use knightwatch::pr::{self, PrUrl};
 use knightwatch::prompts;
 use knightwatch::target::Target;
-use knightwatch::{branch, github, merge, print_error, print_result, review, storage};
+use knightwatch::{branch, github, merge, print_error, print_result, review, status, storage};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-const HELP: &str = "\
+/// `status`'s usage, in the root help and in `status --help`.
+macro_rules! status_usage {
+    () => {
+        "  knightwatch status URL [URL...]
+      Read-only: whether each PR is ready to merge, and if not, why. Only
+      hosted knightwatch's approval of the head counts; a CLI review shows
+      as cli but never makes a PR ready. GitHub still decides the merge: a
+      required human review or an out-of-date branch can still block it.
+"
+    };
+}
+
+const HELP: &str = concat!(
+    "\
 knightwatch reviews code on this machine with the hosted knightwatch
 reviewer's prompts, and answers APPROVED or NOT APPROVED: a GitHub pull
 request's latest pushed commit, posting the result as a new PR comment with
@@ -43,6 +56,9 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
   knightwatch merge URL [-- gh pr merge options]
       Merge with your gh login, pinned to the latest commit, only if it is
       APPROVED: knightwatch merge URL -- --squash (--auto is refused).
+",
+    status_usage!(),
+    "
 
 Running it as an agent:
   A review runs in a private kitchen of its own (yours gets no tickets or
@@ -66,6 +82,10 @@ Output: one JSON object on stdout.
   check   pr, head_sha, verdict, reasons, findings, reviews (newest
           first: sha, verdict, at, report)
   merge   check's fields, plus merged
+  status  prs: one row per URL, in order: url, title, state, head, base,
+          labels, ci (state, failing, pending), hosted, cli,
+          ready_to_merge, not_ready (the reasons), error (null, or code
+          and message). Exit 0 whenever it prints, ready or not.
   Exit 0: approved (merge: merged). Exit 1: not approved (merge: nothing
   merged). Exit 2: anything else, with a last \"knightwatch: ...\" stderr
   line saying why.
@@ -99,7 +119,8 @@ trusting ~/.knightwatch, once: run
   mkdir -p ~/.knightwatch && cd ~/.knightwatch && claude
 and answer yes; a clone at ~/plow-pbc/REPO (else one is made under
 ~/.knightwatch/work/, also trusted once).
-";
+"
+);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -146,6 +167,15 @@ fn run(args: &[String]) -> Result<i32, String> {
             "say which review: knightwatch review pr <PR URL> [--guidance TEXT] [--force] [--no-post], \
              or knightwatch review branch [--head COMMIT] [--base REF] [--description FILE] [--guidance TEXT]; got {args:?}"
         )),
+        ["status", "-h" | "--help"] => {
+            print!("{}", status_usage!());
+            Ok(0)
+        }
+        ["status", ref urls @ ..] if !urls.is_empty() => {
+            let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+            println!("{}", status::run(urls, Path::new(&home))?);
+            Ok(0)
+        }
         ["check", url] => Ok(print_result(&storage::check(&PrUrl::parse(url)?)?)),
         ["merge", url] => merge(url, &[]),
         ["merge", url, "--", ref options @ ..] => merge(url, options),

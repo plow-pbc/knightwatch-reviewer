@@ -20,6 +20,7 @@ Review a pull request, check whether its latest commit is approved, and merge it
 knightwatch review pr https://github.com/owner/repo/pull/42
 knightwatch check  https://github.com/owner/repo/pull/42
 knightwatch merge  https://github.com/owner/repo/pull/42 -- --squash
+knightwatch status https://github.com/owner/repo/pull/42 https://github.com/owner/repo/pull/43
 ```
 
 ## How a review works
@@ -65,13 +66,16 @@ A full review takes about 4 minutes under 500 changed lines, about 7 above.
 - **`knightwatch merge <PR URL> [-- extra gh merge options]`**
   Merges the PR using your own `gh` login, only if the latest commit is `APPROVED`. Pins the merge to that exact commit (`gh pr merge --match-head-commit`), so a push after approval can't sneak in. `--auto` is refused, since it could merge a later, unreviewed commit.
 
+- **`knightwatch status <PR URL> [<PR URL>...]`**
+  Read-only: for each PR, in one GitHub call, whether it is ready to merge and, if not, every reason why (`draft`, `closed`, `merged`, `ci_failing`, `ci_pending`, `hosted_not_approved`, `needs_owner_ok`, `conflict`). Only hosted knightwatch's `knightwatch` commit status on the head counts as approval; a CLI review is shown as `cli` but never makes a PR ready. GitHub still decides the merge itself. Prints `{"prs": [...]}`, one row per URL, and exits 0 whenever it prints, ready or not; a PR GitHub can't answer for fully gets an `error` row instead.
+
 ## Output and exit codes
 
 Every command prints one JSON object on stdout.
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | Approved (or merged) |
+| `0` | Approved (or merged); for `status`, any printed answer |
 | `1` | Not approved |
 | `2` | Anything else (with a one-line reason on stderr) |
 
