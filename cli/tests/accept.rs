@@ -97,18 +97,19 @@ fn retry(r: (i32, String)) -> String {
 #[test]
 fn intent_stages_its_line_and_the_budget() {
     let r = Review::new();
-    assert_eq!(
-        retry(r.accept(&["intent"])),
-        "no output file for intent in out/"
-    );
     r.out(
         "intent-a1.md",
         &INTENT.replace("Minimal fix estimate: +20 net LOC\n", ""),
     );
-    assert!(retry(r.accept(&["intent"])).contains("Minimal fix estimate"));
-    // The newest attempt is the one checked.
+    assert!(retry(r.accept(&["intent", "1"])).contains("Minimal fix estimate"));
+    // Only the named attempt is checked: attempt 1's rejected output doesn't
+    // stand in for an attempt 2 that reported without writing any.
+    assert_eq!(
+        retry(r.accept(&["intent", "2"])),
+        "no output file for intent in out/"
+    );
     r.out("intent-a2.md", INTENT);
-    assert_eq!(r.accept(&["intent"]), (0, "ok\n".into()));
+    assert_eq!(r.accept(&["intent", "2"]), (0, "ok\n".into()));
     assert_eq!(
         r.read("inferred-intent.md"),
         "Inferred intent: It appears to add b.\n"
@@ -131,8 +132,8 @@ fn intent_stages_its_line_and_the_budget() {
     assert_eq!(
         r.log(),
         [
-            "intent - retry: no output file for intent in out/",
             "intent a1 retry: there must be exactly one 'Minimal fix estimate: ' line and one 'Smaller fix sketch: ' line",
+            "intent a2 retry: no output file for intent in out/",
             "intent a2 ok",
         ]
     );
@@ -144,9 +145,9 @@ fn a_re_review_checks_its_intent_but_keeps_the_frozen_line_and_budget() {
     let r = Review::with_frozen_intent(Some(frozen));
     fs::write(r.scratch.join("inferred-intent.md"), format!("{frozen}\n")).unwrap();
     r.out("intent-a1.md", "Inferred intent: none here\n");
-    assert!(retry(r.accept(&["intent"])).contains("Minimal fix estimate"));
+    assert!(retry(r.accept(&["intent", "1"])).contains("Minimal fix estimate"));
     r.out("intent-a2.md", INTENT);
-    assert_eq!(r.accept(&["intent"]), (0, "ok\n".into()));
+    assert_eq!(r.accept(&["intent", "2"]), (0, "ok\n".into()));
     assert_eq!(r.read("inferred-intent.md"), format!("{frozen}\n"));
     assert!(!r.folder.join("complexity.json").exists());
     assert!(!r.scratch.join("complexity.md").exists());
@@ -159,19 +160,19 @@ fn a_specialist_with_probes_waits_for_its_critic() {
         "shape-a1.md",
         "### Probe 1\n```\n### Probe 1\n```\n### Probe 1\n",
     );
-    assert!(retry(r.accept(&["shape"])).contains("duplicate probe IDs"));
+    assert!(retry(r.accept(&["shape", "1"])).contains("duplicate probe IDs"));
     r.out("shape-a2.md", PROBE);
-    assert_eq!(r.accept(&["shape"]), (0, "ok\n".into()));
+    assert_eq!(r.accept(&["shape", "2"]), (0, "ok\n".into()));
     assert_eq!(r.read("specialists/shape.md"), PROBE);
 
     r.out(
         "critic-shape-a1.md",
         &CRITIC.replace("**Evidence:** grep\n", ""),
     );
-    assert!(retry(r.accept(&["critic-shape"])).contains("Evidence"));
+    assert!(retry(r.accept(&["critic-shape", "1"])).contains("Evidence"));
     let stale = format!("{CRITIC}### Probe 9\n**Answer:** yes\n**Evidence:** old\n");
     r.out("critic-shape-a2.md", &stale);
-    assert_eq!(r.accept(&["critic-shape"]), (0, "ok\n".into()));
+    assert_eq!(r.accept(&["critic-shape", "2"]), (0, "ok\n".into()));
     assert_eq!(
         r.read("specialists/shape.md"),
         format!("{PROBE}\n\n---\n\n{CRITIC}")
@@ -182,9 +183,12 @@ fn a_specialist_with_probes_waits_for_its_critic() {
 fn a_specialist_without_probes_needs_no_critic() {
     let r = Review::new();
     r.out("copy-a1.md", "I looked around.\n");
-    assert!(retry(r.accept(&["copy"])).contains("No probes."));
+    assert!(retry(r.accept(&["copy", "1"])).contains("No probes."));
     r.out("copy-a2.md", NO_PROBES);
-    assert_eq!(r.accept(&["copy"]), (0, "ok: no critic needed\n".into()));
+    assert_eq!(
+        r.accept(&["copy", "2"]),
+        (0, "ok: no critic needed\n".into())
+    );
     assert_eq!(
         r.read("specialists/copy.md"),
         format!("{NO_PROBES}\n\n---\n\nNo probes.")
@@ -195,7 +199,7 @@ fn a_specialist_without_probes_needs_no_critic() {
 fn a_given_up_critic_unstages_its_specialist() {
     let r = Review::new();
     r.out("shape-a1.md", PROBE);
-    r.accept(&["shape"]);
+    r.accept(&["shape", "1"]);
     assert_eq!(
         r.accept(&["critic-shape", "--gave-up"]),
         (0, "gave up\n".into())
@@ -209,14 +213,13 @@ fn a_cook_that_ended_without_output_carries_kitchens_reason() {
     let r = Review::new();
     let why = "tmux: create window failed: fork failed: Device not configured";
     let ended = |step: &str, n: u32, text: &str| {
-        fs::create_dir_all(r.folder.join("ended")).unwrap();
-        fs::write(r.folder.join(format!("ended/{step}-a{n}.txt")), text).unwrap();
-        r.accept(&[step, "--ended", &n.to_string()])
+        r.out(&format!("{step}-a{n}.ended.txt"), text);
+        r.accept(&[step, &n.to_string(), "--ended"])
     };
     // Attempt 1's rejected output doesn't stand in for an attempt 2 that
     // never started.
     r.out("copy-a1.md", "no format\n");
-    retry(r.accept(&["copy"]));
+    retry(r.accept(&["copy", "1"]));
     assert_eq!(
         ended("copy", 2, &format!("{why}\nClock out and rehire.\n")),
         (1, format!("ended: {why} Clock out and rehire.\n"))
@@ -225,7 +228,7 @@ fn a_cook_that_ended_without_output_carries_kitchens_reason() {
     // An attempt that then ran and failed its checks is no launch failure.
     ended("shape", 1, "interrupted");
     r.out("shape-a2.md", "no format\n");
-    retry(r.accept(&["shape"]));
+    retry(r.accept(&["shape", "2"]));
     r.accept(&["shape", "--gave-up"]);
     // Output written before the cook ended is checked as usual.
     r.out("intent-a1.md", INTENT);
@@ -249,9 +252,9 @@ fn dead_code_and_momentum_need_any_output() {
         ("momentum", "momentum.md"),
     ] {
         r.out(&format!("{step}-a1.md"), " \n\n");
-        assert_eq!(retry(r.accept(&[step])), "the output is empty");
+        assert_eq!(retry(r.accept(&[step, "1"])), "the output is empty");
         r.out(&format!("{step}-a2.md"), "found things\n");
-        assert_eq!(r.accept(&[step]), (0, "ok\n".into()));
+        assert_eq!(r.accept(&[step, "2"]), (0, "ok\n".into()));
         assert_eq!(r.read(staged), "found things\n");
     }
     assert_eq!(
@@ -268,14 +271,14 @@ fn dead_code_and_momentum_need_any_output() {
 fn the_aggregator_ends_with_a_verdict_line() {
     let r = Review::new();
     r.out("aggregator-a1.md", "Review.\n\nVERDICT: LGTM\n");
-    assert!(retry(r.accept(&["aggregator"])).contains("VERDICT: APPROVE"));
+    assert!(retry(r.accept(&["aggregator", "1"])).contains("VERDICT: APPROVE"));
     for good in [
         "VERDICT: APPROVE",
         "VERDICT: APPROVE — pending: docs",
         "VERDICT: COMMENT",
     ] {
         r.out("aggregator-a2.md", &format!("Review.\n\n{good}\n\n"));
-        assert_eq!(r.accept(&["aggregator"]), (0, "ok\n".into()), "{good}");
+        assert_eq!(r.accept(&["aggregator", "2"]), (0, "ok\n".into()), "{good}");
     }
 }
 
@@ -286,7 +289,7 @@ fn a_step_outside_the_plan_is_an_error() {
         let out = Command::new(env!("CARGO_BIN_EXE_knightwatch"))
             .arg("accept")
             .arg(&r.folder)
-            .arg(step)
+            .args([step, "1"])
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(2), "{step}");

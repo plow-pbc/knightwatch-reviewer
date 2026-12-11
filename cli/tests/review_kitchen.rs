@@ -242,10 +242,10 @@ folder="$1"
 kw="{}"
 if [ -f "$folder/prompts/guidance.md" ]; then
   echo 'Tests passed.' > "$folder/out/guidance-a1.md"
-  if retry=$("$kw" accept "$folder" guidance); then exit 1; else [ "$?" -eq 1 ]; fi
+  if retry=$("$kw" accept "$folder" guidance 1); then exit 1; else [ "$?" -eq 1 ]; fi
   case "$retry" in 'retry: '*RESULT*) ;; *) exit 1 ;; esac
   printf 'Tests passed.\nRESULT: PASSED\n' > "$folder/out/guidance-a2.md"
-  "$kw" accept "$folder" guidance
+  "$kw" accept "$folder" guidance 2
 fi
 # Codex sessions as the cooks left them: by the worktree they ran in and
 # the output file their ticket named.
@@ -273,26 +273,25 @@ touch -t 202001010000 "$sessions/rollout-copy-a1-$(basename "$worktree").jsonl"
 echo '{{"agents":[{{"name":"shape-a2","model":null,"effort":null}},{{"name":"shape-a1","model":"gpt-6.1-sol","effort":"medium"}}]}}' > "{k}/status"
 if [ -f "$folder/prompts/intent.md" ]; then
   printf 'Inferred intent: Add b.\nMinimal fix estimate: 3 net LOC\nSmaller fix sketch: Add the file.\n' > "$folder/out/intent-a1.md"
-  "$kw" accept "$folder" intent
+  "$kw" accept "$folder" intent 1
 fi
 # A test's step whose cook never starts.
 skip=$(cat "{k}/never-starts" 2>/dev/null || true)
 if [ -n "$skip" ]; then
-  mkdir -p "$folder/ended"
   for a in 1 2; do
-    echo 'tmux: create window failed: fork failed' > "$folder/ended/$skip-a$a.txt"
-    "$kw" accept "$folder" "$skip" --ended $a || true
+    echo 'tmux: create window failed: fork failed' > "$folder/out/$skip-a$a.ended.txt"
+    "$kw" accept "$folder" "$skip" $a --ended || true
   done
   "$kw" accept "$folder" "$skip" --gave-up
 fi
 for step in contract-drift copy data-integrity security shape tests; do
   if [ "$step" != "$skip" ] && [ -f "$folder/prompts/$step.md" ]; then
     echo 'No probes.' > "$folder/out/$step-a1.md"
-    "$kw" accept "$folder" "$step"
+    "$kw" accept "$folder" "$step" 1
   fi
 done
 printf 'The change is ready.\n\nVERDICT: APPROVE\n' > "$folder/out/aggregator-a1.md"
-"$kw" accept "$folder" aggregator
+"$kw" accept "$folder" aggregator 1
 echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"
 "#,
                 env!("CARGO_BIN_EXE_knightwatch"),

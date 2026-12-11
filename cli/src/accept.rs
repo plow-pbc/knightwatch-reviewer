@@ -1,5 +1,6 @@
-//! `knightwatch accept <review-folder> <step> [--gave-up]` (§3.4): checks a
-//! step's newest attempt as `lib/pipeline.py` does, then stages it. Only the
+//! `knightwatch accept <review-folder> <step> <attempt> [--ended]` or
+//! `... <step> --gave-up` (§3.4): checks an attempt's output as
+//! `lib/pipeline.py` does, then stages it. Only the
 //! review kitchen's sous runs it.
 
 use crate::complexity;
@@ -44,64 +45,63 @@ impl Outcome {
 const DEAD_CODE_FAILED: &str =
     "(dead-code pre-pass failed: gave up after two attempts — no evidence available)\n";
 
-/// `ended` is the attempt whose cook stopped without reporting; kitchen's
-/// reason is in `ended/<step>-a<N>.txt`.
-pub fn accept(
-    folder: &Path,
-    step: &str,
-    gave_up: bool,
-    ended: Option<u32>,
-) -> Result<Outcome, String> {
+/// What the sous saw of a step's attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Report {
+    /// Attempt N reported.
+    Done(u32),
+    /// Attempt N's cook stopped without reporting; kitchen's reason is in
+    /// `out/<step>-a<N>.ended.txt`.
+    Ended(u32),
+    GaveUp,
+}
+
+pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, String> {
     let plan = Plan::read(folder)?;
     if !plan.steps().iter().any(|s| s == step) {
         return Err(format!("{step:?} is not a step of this review's plan"));
     }
     let scratch = plan.scratch();
-    let (attempt, outcome) = if gave_up {
-        match step {
-            "dead-code-search" => put(&scratch.join("dead-code.md"), DEAD_CODE_FAILED)?,
-            "guidance" => guidance::stage(&scratch, "incomplete", "The guidance cook gave up.")?,
-            // An uncritiqued specialist must not reach the aggregator as a
-            // finished angle.
-            s if s.starts_with("critic-") => {
-                let _ = fs::remove_file(specialist_file(&scratch, &s["critic-".len()..]));
-            }
-            _ => {}
-        }
-        (None, Outcome::GaveUp)
-    } else {
-        let output = match ended {
-            Some(n) => {
-                let path = folder.join("out").join(format!("{step}-a{n}.md"));
-                path.is_file().then_some((n, path))
-            }
-            None => newest_attempt(folder, step)?,
-        };
-        match (output, ended) {
-            (None, Some(n)) => {
-                let why = fs::read_to_string(folder.join("ended").join(format!("{step}-a{n}.txt")))
-                    .unwrap_or_default();
-                let why = Some(why.trim()).filter(|w| !w.is_empty());
-                let why = why.unwrap_or("kitchen gave no reason").into();
-                (Some(n), Outcome::Ended(why))
-            }
-            (None, None) => (
-                None,
-                Outcome::Retry(format!("no output file for {step} in out/")),
-            ),
-            (Some((n, path)), _) => {
-                crate::models::record(folder, &plan, step, n)?;
-                let text = fs::read_to_string(&path)
-                    .map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
-                let outcome = check_and_stage(&plan, folder, step, &text)?;
-                if !matches!(outcome, Outcome::Retry(_)) {
-                    put(&folder.join("accepted").join(format!("{step}.md")), &text)?;
+    let (n, ended) = match report {
+        Report::Done(n) => (n, false),
+        Report::Ended(n) => (n, true),
+        Report::GaveUp => {
+            match step {
+                "dead-code-search" => put(&scratch.join("dead-code.md"), DEAD_CODE_FAILED)?,
+                "guidance" => {
+                    guidance::stage(&scratch, "incomplete", "The guidance cook gave up.")?
                 }
-                (Some(n), outcome)
+                // An uncritiqued specialist must not reach the aggregator as a
+                // finished angle.
+                s if s.starts_with("critic-") => {
+                    let _ = fs::remove_file(specialist_file(&scratch, &s["critic-".len()..]));
+                }
+                _ => {}
             }
+            log(folder, step, None, &Outcome::GaveUp)?;
+            return Ok(Outcome::GaveUp);
         }
     };
-    log(folder, step, attempt, &outcome)?;
+    let out = folder.join("out");
+    let path = out.join(format!("{step}-a{n}.md"));
+    let outcome = if path.is_file() {
+        crate::models::record(folder, &plan, step, n)?;
+        let text = fs::read_to_string(&path)
+            .map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+        let outcome = check_and_stage(&plan, folder, step, &text)?;
+        if !matches!(outcome, Outcome::Retry(_)) {
+            put(&folder.join("accepted").join(format!("{step}.md")), &text)?;
+        }
+        outcome
+    } else if ended {
+        let why =
+            fs::read_to_string(out.join(format!("{step}-a{n}.ended.txt"))).unwrap_or_default();
+        let why = Some(why.trim()).filter(|w| !w.is_empty());
+        Outcome::Ended(why.unwrap_or("kitchen gave no reason").into())
+    } else {
+        Outcome::Retry(format!("no output file for {step} in out/"))
+    };
+    log(folder, step, Some(n), &outcome)?;
     Ok(outcome)
 }
 
@@ -178,22 +178,6 @@ fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result
 
 fn specialist_file(scratch: &Path, angle: &str) -> PathBuf {
     scratch.join("specialists").join(format!("{angle}.md"))
-}
-
-/// `out/<step>-a<N>.md` with the highest N.
-fn newest_attempt(folder: &Path, step: &str) -> Result<Option<(u32, PathBuf)>, String> {
-    let out = folder.join("out");
-    let Ok(entries) = fs::read_dir(&out) else {
-        return Ok(None);
-    };
-    Ok(entries
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let (s, n) = name.strip_suffix(".md")?.rsplit_once("-a")?;
-            (s == step).then(|| n.parse::<u32>().ok().map(|n| (n, e.path())))?
-        })
-        .max_by_key(|(n, _)| *n))
 }
 
 /// Each step whose last attempt before any giving up ended without running,

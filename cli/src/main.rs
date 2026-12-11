@@ -1,3 +1,4 @@
+use knightwatch::accept::Report;
 use knightwatch::child::Watch;
 use knightwatch::kitchen::Kitchen;
 use knightwatch::pr::{self, PrUrl};
@@ -171,14 +172,9 @@ fn run(args: &[String]) -> Result<i32, String> {
         ["check", url] => Ok(print_result(&storage::check(&PrUrl::parse(url)?)?)),
         ["merge", url] => merge(url, &[]),
         ["merge", url, "--", ref options @ ..] => merge(url, options),
-        ["accept", folder, step] => accept(folder, step, false, None),
-        ["accept", folder, step, "--gave-up"] => accept(folder, step, true, None),
-        ["accept", folder, step, "--ended", n] => {
-            let n = n
-                .parse()
-                .map_err(|_| format!("--ended takes an attempt number; got {n:?}"))?;
-            accept(folder, step, false, Some(n))
-        }
+        ["accept", folder, step, "--gave-up"] => accept(folder, step, Report::GaveUp),
+        ["accept", folder, step, n] => accept(folder, step, Report::Done(attempt(n)?)),
+        ["accept", folder, step, n, "--ended"] => accept(folder, step, Report::Ended(attempt(n)?)),
         // Prints a step's assembled prompt for a PR; for development.
         ["prompt", step, url] => {
             let target = pr::look_up(&PrUrl::parse(url)?)?;
@@ -300,8 +296,13 @@ fn stop_on_signal() -> Result<Arc<AtomicBool>, String> {
 }
 
 /// For the review kitchen's sous: checks and stages a step's output.
-fn accept(folder: &str, step: &str, gave_up: bool, ended: Option<u32>) -> Result<i32, String> {
-    let outcome = knightwatch::accept::accept(Path::new(folder), step, gave_up, ended)?;
+fn attempt(n: &str) -> Result<u32, String> {
+    n.parse()
+        .map_err(|_| format!("the attempt must be a number; got {n:?}"))
+}
+
+fn accept(folder: &str, step: &str, report: Report) -> Result<i32, String> {
+    let outcome = knightwatch::accept::accept(Path::new(folder), step, report)?;
     println!("{}", outcome.line());
     Ok(outcome.exit_code())
 }
