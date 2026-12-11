@@ -188,6 +188,7 @@ fn no_comments(args: &[&str]) -> Result<String, String> {
 fn earlier(sha: &str) -> Vec<EarlierReview> {
     vec![EarlierReview {
         sha: sha.into(),
+        base: Some("main".into()),
         approved: false,
         at: "2026-12-01T10:00:00Z".into(),
         aggregator: "_Intent: add widgets._\n\nLooks close.\n\nVERDICT: COMMENT\n".into(),
@@ -232,6 +233,7 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
         earlier,
         [EarlierReview {
             sha: c1.clone(),
+            base: Some("main".into()),
             approved: true,
             at: AT.into(),
             aggregator: aggregator.clone(),
@@ -434,6 +436,14 @@ fn first_clean_increment_same_head_and_rebase_scopes() {
         &gone[..7]
     )));
     assert!(task.contains("merged origin/main between then and now"));
+
+    // So is a descendant once the PR was retargeted: the new base can
+    // expose changes outside the incremental range.
+    let mut retargeted = earlier(&c1);
+    retargeted[0].base = Some("next".into());
+    let (moved, diff, whole, _) = run(&retargeted);
+    assert_eq!(moved.scope, Scope::Fallback { known: c1.clone() });
+    assert_eq!((&diff, whole.as_ref()), (&full, Some(&full)));
 
     // A merge from the base since the earlier review is a fallback too.
     let base2 = fx.commit(&[BASE[0], BASE[1], ("NEWS", "n\n")], &[&base], "base moves");

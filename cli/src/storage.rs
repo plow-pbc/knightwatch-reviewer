@@ -140,6 +140,7 @@ impl History {
             {
                 earlier.push(EarlierReview {
                     sha: review.saved.head_sha.clone(),
+                    base: review.saved.base.clone(),
                     approved: review.saved.verdict == Verdict::Approved,
                     at: review.saved.at.clone(),
                     aggregator,
@@ -164,24 +165,23 @@ impl History {
         Ok(None)
     }
 
-    /// The record `check` and `merge` answer from, and the only one reused.
-    fn newest_for_head(&self, head: &str) -> Option<&SavedReview> {
-        self.0.iter().rev().find(|r| r.saved.head_sha == head)
+    /// The newest review of `head`, if it was of the PR against `base`: the
+    /// record `check` and `merge` answer from, and the only one reused.
+    fn current(&self, head: &str, base: &str) -> Option<&SavedReview> {
+        let newest = self.0.iter().rev().find(|r| r.saved.head_sha == head);
+        newest.filter(|r| r.saved.base.as_deref() == Some(base))
     }
 
-    /// The newest review of `target`'s head, if complete and run with
-    /// `guidance` against its base branch: when it ran, and its folder.
+    /// The current review of `target`, if complete and run with `guidance`:
+    /// when it ran, and its folder.
     pub fn reusable(&self, target: &Target, guidance: Option<&str>) -> Option<(String, &Path)> {
-        let review = self.newest_for_head(&target.head_sha)?;
-        let saved = &review.saved;
-        (review.complete()
-            && saved.guidance.as_deref() == guidance
-            && saved.base.as_deref() == target.base())
-        .then(|| (review.saved.at.clone(), review.folder.as_path()))
+        let review = self.current(&target.head_sha, target.base()?)?;
+        (review.complete() && review.saved.guidance.as_deref() == guidance)
+            .then(|| (review.saved.at.clone(), review.folder.as_path()))
     }
 
-    fn answer(&self, url: &PrUrl, head: &str) -> Value {
-        let current = self.newest_for_head(head);
+    fn answer(&self, url: &PrUrl, head: &str, base: &str) -> Value {
+        let current = self.current(head, base);
         let reviews = self.0.iter().rev().map(|r| &r.saved);
         let (verdict, reasons) = match current {
             Some(r) => (r.saved.verdict, r.saved.reasons.clone()),
@@ -205,9 +205,9 @@ impl History {
 }
 
 pub fn check(url: &PrUrl) -> Result<Value, String> {
-    let (head, _) = pr::head(&pr::gh, url)?;
+    let (head, base) = pr::head(&pr::gh, url)?;
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
-    Ok(History::load(Path::new(&home), url)?.answer(url, &head))
+    Ok(History::load(Path::new(&home), url)?.answer(url, &head, &base))
 }
 
 /// The verdict this review last posted to the PR, from `posted.json`.
