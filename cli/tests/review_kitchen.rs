@@ -276,7 +276,12 @@ if [ -f "$folder/prompts/intent.md" ]; then
   "$kw" accept "$folder" intent
 fi
 for step in contract-drift copy data-integrity security shape tests; do
-  if [ -f "$folder/prompts/$step.md" ]; then
+  if [ "$step" = copy ] && [ -f "{k}/copy-never-starts" ]; then
+    for a in 1 2; do
+      "$kw" accept "$folder" copy --ended 'tmux: create window failed: fork failed' || true
+    done
+    "$kw" accept "$folder" copy --gave-up
+  elif [ -f "$folder/prompts/$step.md" ]; then
     echo 'No probes.' > "$folder/out/$step-a1.md"
     "$kw" accept "$folder" "$step"
   fi
@@ -629,6 +634,37 @@ fn a_push_during_the_review_saves_and_posts_nothing() {
     stopped(&["review", "pr", &url]);
     assert!(!fx.kh.join("posts").exists());
     println!("head moved to {moved}: exit 2, nothing saved or posted");
+}
+
+#[test]
+fn a_reviewer_that_never_ran_posts_nothing_and_is_not_reused() {
+    let fx = Fx::new();
+    fx.install_approving_sous();
+    fs::write(fx.kh.join("copy-never-starts"), "").unwrap();
+    let url = URL.to_string();
+    let out = fx.command().args(["review", "pr", &url]).output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        (&result["verdict"], &result["comment"], &result["reasons"]),
+        (
+            &json!("NOT APPROVED"),
+            &Value::Null,
+            &json!([{"code": "review_infra_failed",
+                "message": "These reviewers never ran: copy (tmux: create window failed: fork failed)."}])
+        )
+    );
+    assert!(!fx.kh.join("posts").exists());
+    // Once cooks start again, the next review runs afresh.
+    fs::remove_file(fx.kh.join("copy-never-starts")).unwrap();
+    let again = fx.answer(&["review", "pr", &url, "--no-post"], "Adds b.");
+    assert_eq!(again["verdict"], "APPROVED");
+    println!("launch failure: exit 1, review_infra_failed, nothing posted; rerun APPROVED");
 }
 
 #[test]
