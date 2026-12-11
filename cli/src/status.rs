@@ -22,6 +22,7 @@ struct Pr {
     head_ref_oid: String,
     base_ref_name: String,
     labels: Page<Name>,
+    retargets: Value,
     commits: Value,
 }
 
@@ -41,6 +42,7 @@ impl<T> Page<T> {
 
 /// A check run (`status`, `conclusion`), or a commit status (`state`).
 #[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 struct Check {
     name: String,
     status: Option<String>,
@@ -48,12 +50,14 @@ struct Check {
     state: Option<String>,
     /// Its login, which the query names `name`.
     creator: Option<Name>,
+    created_at: Option<String>,
 }
 
 const FIELDS: &str = "title state isDraft mergeable headRefOid baseRefName \
+    retargets:timelineItems(last:1,itemTypes:[BASE_REF_CHANGED_EVENT]){nodes{...on BaseRefChangedEvent{createdAt}}} \
     labels(first:100){totalCount nodes{name}} \
     commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount \
-    nodes{...on CheckRun{name status conclusion} ...on StatusContext{name:context state creator{name:login}}}}}}}}";
+    nodes{...on CheckRun{name status conclusion} ...on StatusContext{name:context state createdAt creator{name:login}}}}}}}}";
 
 /// `{"prs": [...]}`, one row per URL in order; an error only when GitHub
 /// answered for none of them.
@@ -73,7 +77,8 @@ pub fn run(raw: &[&str], home: &Path) -> Result<Value, String> {
             )
         })
         .collect();
-    let args = ["api", "graphql", "-f", &format!("query={{{query}}}")];
+    let query = format!("query={{{query}}}");
+    let args = ["api", "graphql", "--hostname", "github.com", "-f", &query];
     let out = pr::gh_raw(&args, None)?;
     let answer: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
     let data = &answer["data"];
@@ -152,11 +157,15 @@ fn row(
             (_, _, None) => "PENDING",
         };
         if c.state.is_some() && c.name == HOSTED {
-            // Anyone who can push can set a status of this name.
-            if c.creator.as_ref().is_some_and(|c| c.name == HOSTED_ACCOUNT) {
+            // Anyone who can push can set a status of this name, and hosted
+            // doesn't review a head again after a retarget, so a status set
+            // before the base last changed may be for another base.
+            let ours = c.creator.as_ref().is_some_and(|c| c.name == HOSTED_ACCOUNT);
+            let retargeted = pr.retargets["nodes"][0]["createdAt"].as_str();
+            if ours && retargeted.is_none_or(|at| c.created_at.as_deref() > Some(at)) {
                 hosted = Some(match outcome {
                     "SUCCESS" => "APPROVED",
-                    "PENDING" => "REVIEWING",
+                    "PENDING" => "PENDING",
                     _ => "NOT APPROVED",
                 });
             }

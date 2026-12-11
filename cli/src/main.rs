@@ -48,6 +48,7 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       hosted knightwatch's approval of the head counts; a CLI review shows
       as cli but never makes a PR ready. GitHub still decides the merge: a
       required human review or an out-of-date branch can still block it.
+      Sign in with gh to run status.
 
 Running it as an agent:
   A review runs in a private kitchen of its own (yours gets no tickets or
@@ -72,7 +73,8 @@ Output: one JSON object on stdout.
           first: sha, verdict, at, report)
   merge   check's fields, plus merged
   status  prs: one row per URL, in order: url, title, state, head, base,
-          labels, ci (state, failing, pending), hosted, cli,
+          labels, ci (state, failing, pending), hosted (APPROVED, NOT
+          APPROVED, PENDING, or null), cli,
           ready_to_merge, not_ready (the reasons), error (null, or code
           and message).
   For review, check, and merge, exit 0 means approved or merged. Exit 1
@@ -91,7 +93,7 @@ Reasons, each {\"code\", \"message\"}, and what to do:
   no_review          (check, merge) The latest commit has no saved review.
                      Run review pr.
   Exit 2 asking to trust the review folder: ask the human to trust
-  ~/.knightwatch once (see Needs).
+  ~/.knightwatch once (see Review requirements).
 
 Results: ~/.knightwatch/repos/OWNER/REPO/pr-N (or branch)/SHA/REVIEW-ID/
   report.html             the report; give its path to the human
@@ -103,7 +105,8 @@ Results: ~/.knightwatch/repos/OWNER/REPO/pr-N (or branch)/SHA/REVIEW-ID/
   posted.json             the verdict last posted to the PR, and its comment
   Don't edit anything there: later reviews build on it.
 
-Needs: gh signed in; kitchen release 23 or newer; Codex signed in (it runs
+Review requirements:
+gh signed in; kitchen release 23 or newer; Codex signed in (it runs
 every review step); Claude Code signed in (it runs the review kitchen) and
 trusting ~/.knightwatch, once: run
   mkdir -p ~/.knightwatch && cd ~/.knightwatch && claude

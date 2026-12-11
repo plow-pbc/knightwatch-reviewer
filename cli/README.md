@@ -67,7 +67,7 @@ A full review takes about 4 minutes under 500 changed lines, about 7 above.
   Merges the PR using your own `gh` login, only if the latest commit is `APPROVED`. Pins the merge to that exact commit (`gh pr merge --match-head-commit`), so a push after approval can't sneak in. `--auto` is refused, since it could merge a later, unreviewed commit.
 
 - **`knightwatch status <PR URL> [<PR URL>...]`**
-  Read-only: for each PR, in one GitHub call, whether it is ready to merge and, if not, every reason why (`draft`, `closed`, `merged`, `ci_failing`, `ci_pending`, `hosted_not_approved`, `needs_owner_ok`, `conflict`, `mergeable_unknown`). Only the `knightwatch` commit status that hosted knightwatch's account (`srosro`) set on the head counts as approval; a CLI review is shown as `cli` but never makes a PR ready. GitHub still decides the merge itself. Prints `{"prs": [...]}`, one row per URL, and exits 0 whenever it prints, ready or not; a PR GitHub can't answer for fully gets an `error` row instead.
+  Read-only: for each PR, in one GitHub call, whether it is ready to merge and, if not, every reason why (`draft`, `closed`, `merged`, `ci_failing`, `ci_pending`, `hosted_not_approved`, `needs_owner_ok`, `conflict`, `mergeable_unknown`). Only the `knightwatch` commit status that hosted knightwatch's account (`srosro`) set on the head counts as approval (`hosted`: `APPROVED`, `NOT APPROVED`, `PENDING` or `null`), and only if it was set after the PR's base branch last changed; a CLI review is shown as `cli` but never makes a PR ready. GitHub still decides the merge itself. Prints `{"prs": [...]}`, one row per URL, and exits 0 whenever it prints, ready or not; a PR GitHub can't answer for fully gets an `error` row instead.
 
 ## Output and exit codes
 
