@@ -78,8 +78,8 @@ Reasons, each {\"code\", \"message\"}, and what to do:
                      commit), review.
   review_incomplete  A reviewer's output never passed its format checks.
                      Run review again.
-  no_review          (check, merge) The latest commit has no saved review.
-                     Run review pr.
+  no_review          (check, merge) The latest commit needs a review against
+                     the current base branch. Run review pr.
   Exit 2 asking to trust the review folder: ask the human to trust
   ~/.knightwatch once (see Needs).
 
@@ -93,7 +93,7 @@ Results: ~/.knightwatch/repos/OWNER/REPO/pr-N (or branch)/SHA/REVIEW-ID/
   posted.json             the verdict last posted to the PR, and its comment
   Don't edit anything there: later reviews build on it.
 
-Needs: gh signed in; kitchen release 23 or newer; Codex signed in (it runs
+Needs: gh signed in; kitchen release 29 or newer; Codex signed in (it runs
 every review step); Claude Code signed in (it runs the review kitchen) and
 trusting ~/.knightwatch, once: run
   mkdir -p ~/.knightwatch && cd ~/.knightwatch && claude

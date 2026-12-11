@@ -415,37 +415,16 @@ fn first_clean_increment_same_head_and_rebase_scopes() {
     assert_eq!((&diff, whole.as_ref()), (&full, Some(&full)));
     assert!(task.starts_with("Whole-PR re-review (the head is unchanged"));
 
+    // The full diff again, after a rebase evicted the earlier commit, a
+    // retarget (the new base can expose changes outside the incremental
+    // range), or a merge from the base.
     let gone = fx.commit(
         &[BASE[0], ("src/lib.rs", "fn a() {}\nfn z() {}\n")],
         &[&base],
         "pre-rebase",
     );
-    let (reb, diff, whole, task) = run(&earlier(&gone));
-    assert_eq!(
-        (reb.scope, reb.changed_lines),
-        (
-            Scope::Fallback {
-                known: gone.clone()
-            },
-            3
-        )
-    );
-    assert_eq!((&diff, whole.as_ref()), (&full, Some(&full)));
-    assert!(task.starts_with(&format!(
-        "Re-review (clean incremental unavailable for {} —",
-        &gone[..7]
-    )));
-    assert!(task.contains("merged origin/main between then and now"));
-
-    // So is a descendant once the PR was retargeted: the new base can
-    // expose changes outside the incremental range.
     let mut retargeted = earlier(&c1);
     retargeted[0].base = Some("next".into());
-    let (moved, diff, whole, _) = run(&retargeted);
-    assert_eq!(moved.scope, Scope::Fallback { known: c1.clone() });
-    assert_eq!((&diff, whole.as_ref()), (&full, Some(&full)));
-
-    // A merge from the base since the earlier review is a fallback too.
     let base2 = fx.commit(&[BASE[0], BASE[1], ("NEWS", "n\n")], &[&base], "base moves");
     let l2 = "fn a() {}\nfn b() {}\nfn c() {}\nfn d() {}\n";
     let merged = fx.commit(
@@ -453,10 +432,26 @@ fn first_clean_increment_same_head_and_rebase_scopes() {
         &[&c2, &base2],
         "merge main",
     );
-    fx.publish(&base2, &merged);
-    let (wt, m) = fx.stage(&merged, &earlier(&c1)).unwrap();
-    assert_eq!(m.scope, Scope::Fallback { known: c1 });
-    assert_eq!(scratch(&wt, "diff.patch"), scratch(&wt, "full-diff.patch"));
+    for (pr_base, head, earlier, known) in [
+        (&base, &c2, earlier(&gone), &gone),
+        (&base, &c2, retargeted, &c1),
+        (&base2, &merged, earlier(&c1), &c1),
+    ] {
+        fx.publish(pr_base, head);
+        let (wt, staged) = fx.stage(head, &earlier).unwrap();
+        let get = |n| scratch(&wt, n).unwrap();
+        assert_eq!(
+            staged.scope,
+            Scope::Fallback {
+                known: known.clone()
+            }
+        );
+        assert_eq!(get("diff.patch"), get("full-diff.patch"));
+        assert!(get("review-task.md").starts_with(&format!(
+            "Re-review (clean incremental unavailable for {}). Your prior review is in .codex-scratch/previous-review.md. Because the incremental view is unavailable,",
+            &known[..7]
+        )));
+    }
 }
 
 #[test]

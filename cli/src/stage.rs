@@ -94,9 +94,9 @@ pub fn stage(
     let touched = diff(dir, &["--no-renames", "--name-only", "-z"], &range)?;
     // The repo's policy and sibling list are the default branch's, never
     // a branch review's own base's.
-    let (base_branch, policy) = match &target.kind {
-        Kind::Pr { base_branch, .. } => (base_branch.as_str(), Some(base.as_str())),
-        Kind::Branch(b) => ("", b.policy_sha.as_deref()),
+    let policy = match &target.kind {
+        Kind::Pr { .. } => Some(base.as_str()),
+        Kind::Branch(b) => b.policy_sha.as_deref(),
     };
     let pr = target.pr_url();
     github::confirm_head(gh, target)?;
@@ -115,7 +115,7 @@ pub fn stage(
         ("review.md", review_md(dir, policy)),
         (
             "review-task.md",
-            review_task(&scope, latest.is_some_and(|e| e.approved), base_branch),
+            review_task(&scope, latest.is_some_and(|e| e.approved)),
         ),
         ("commits.md", trim(&commits).to_string()),
         ("file-history.md", file_history(dir, head, &touched)),
@@ -237,7 +237,7 @@ fn scope(dir: &Path, known: Option<(&str, Option<&str>)>, base: Option<&str>, he
 }
 
 /// The fleet's `REVIEW_TASK` wording (`lib/review-one-pr.sh`), per scope.
-fn review_task(scope: &Scope, approved: bool, base_branch: &str) -> String {
+fn review_task(scope: &Scope, approved: bool) -> String {
     let short = |s: &str| s.get(..7).unwrap_or(s).to_string();
     match scope {
         Scope::First => "Review the diff at .codex-scratch/diff.patch against the standards in .codex-scratch/standards.md.".into(),
@@ -247,7 +247,7 @@ fn review_task(scope: &Scope, approved: bool, base_branch: &str) -> String {
             short(known)
         ),
         Scope::Fallback { known } => format!(
-            "Re-review (clean incremental unavailable for {} — either rebase/force-push evicted it from the branch's history, or the branch merged origin/{base_branch} between then and now). Your prior review is in .codex-scratch/previous-review.md. Because the incremental view is unavailable, .codex-scratch/diff.patch contains the FULL PR diff (identical to .codex-scratch/full-diff.patch) — evaluate accordingly. Assess whether the current state addresses your prior concerns, then produce an updated review.",
+            "Re-review (clean incremental unavailable for {}). Your prior review is in .codex-scratch/previous-review.md. Because the incremental view is unavailable, .codex-scratch/diff.patch contains the FULL PR diff (identical to .codex-scratch/full-diff.patch) — evaluate accordingly. Assess whether the current state addresses your prior concerns, then produce an updated review.",
             short(known)
         ),
     }
