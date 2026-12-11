@@ -99,7 +99,7 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
         let why = Some(why.trim()).filter(|w| !w.is_empty());
         Outcome::Ended(why.unwrap_or("kitchen gave no reason").into())
     } else {
-        Outcome::Retry(format!("no output file for {step} in out/"))
+        Outcome::Retry(format!("no output file out/{step}-a{n}.md"))
     };
     log(folder, step, Some(n), &outcome)?;
     Ok(outcome)
