@@ -56,10 +56,12 @@ case "$1 $2" in
       queued) echo 'Added pull request to merge queue' >&2 ;;
       stalled) printf '%s\n' "$$" > "{merge_pid}"; exec sleep 30 ;;
     esac ;;
+  "api graphql") cat "{graphql}"; [ "{mode}" != graphql-fail ] ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
 esac
 "#,
         log = dir.join("calls").display(),
+        graphql = dir.join("graphql").display(),
         merge_args = dir.join("merge-args").display(),
         merge_pid = dir.join("merge-pid").display(),
     );
@@ -619,4 +621,189 @@ fn a_copied_binary_assembles_prompts_with_no_source_checkout() {
         has_pr: true,
     };
     assert_eq!(r.stdout, assemble("aggregator", &facts).unwrap());
+}
+
+/// `knightwatch status`, answered by `fake_gh`'s `api graphql` arm.
+mod status {
+    use super::*;
+
+    const B: &str = "https://github.com/acme/widgets/pull/8";
+
+    /// An open, mergeable PR as the status query asks GraphQL for it, with
+    /// `checks` on its head and `fields` set over that.
+    fn pr(checks: Value, fields: Value) -> Value {
+        let page =
+            |nodes: Value| json!({"totalCount": nodes.as_array().unwrap().len(), "nodes": nodes});
+        let mut pr = json!({
+            "title": "Add widgets", "state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE",
+            "headRefOid": HEAD, "baseRefName": "main", "labels": page(json!([])),
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": page(checks)}}}]},
+        });
+        for (k, v) in fields.as_object().unwrap() {
+            pr[k] = if k == "labels" {
+                page(v.clone())
+            } else {
+                v.clone()
+            };
+        }
+        json!({"pullRequest": pr})
+    }
+
+    fn check(name: &str, status: &str, conclusion: Value) -> Value {
+        json!({"name": name, "status": status, "conclusion": conclusion})
+    }
+
+    /// A commit status, from hosted knightwatch's account unless `creator`.
+    fn commit_status(context: &str, state: &str, creator: &str) -> Value {
+        json!({"name": context, "state": state, "creator": {"name": creator}})
+    }
+
+    fn hosted(state: &str) -> Value {
+        json!([commit_status("knightwatch", state, "srosro")])
+    }
+
+    /// status of `urls` with `HOME` at `dir`; gh prints `response`, and
+    /// fails if `fails`.
+    fn status(dir: &Path, response: &Value, fails: bool, urls: &[&str]) -> (Run, Value) {
+        fake_gh(dir, if fails { "graphql-fail" } else { "ok" });
+        fs::write(dir.join("graphql"), response.to_string()).unwrap();
+        let run = invoke(&bin(), dir, HEAD, &[&["status"], urls].concat());
+        let out = serde_json::from_str(&run.stdout).unwrap_or(Value::Null);
+        (run, out)
+    }
+
+    fn rows(dir: &Path, data: Value, urls: &[&str]) -> (Vec<Value>, String) {
+        let (run, out) = status(dir, &json!({"data": data}), false, urls);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        (out["prs"].as_array().unwrap().clone(), run.stderr)
+    }
+
+    #[test]
+    fn a_hosted_approval_with_passing_ci_is_ready_and_hosted_is_not_ci() {
+        let checks = json!([
+            check("test", "COMPLETED", json!("SUCCESS")),
+            check("lint", "COMPLETED", json!("SKIPPED")),
+            commit_status("knightwatch", "SUCCESS", "srosro")
+        ]);
+        // An unreadable saved review leaves cli null and the row as GitHub has it.
+        let dir = tempfile::tempdir().unwrap();
+        let saved = super::pr().dir(dir.path()).join(HEAD).join("r1");
+        fs::create_dir_all(&saved).unwrap();
+        fs::write(saved.join("verdict.json"), "{").unwrap();
+        let data = json!({"p0": pr(checks, json!({})), "p1": pr(hosted("SUCCESS"), json!({}))});
+        let (rows, stderr) = rows(dir.path(), data, &[URL, URL]);
+        let calls = fs::read_to_string(dir.path().join("calls")).unwrap();
+        assert!(
+            calls.starts_with("api graphql --hostname github.com -f query="),
+            "{calls}"
+        );
+        assert!(
+            stderr.starts_with(&format!("knightwatch: {URL}: couldn't parse")),
+            "{stderr}"
+        );
+        assert_eq!(
+            rows[0],
+            json!({"url": URL, "title": "Add widgets", "state": "open", "head": HEAD, "base": "main",
+                "labels": [], "ci": {"state": "passing", "failing": [], "pending": []},
+                "hosted": "APPROVED", "cli": null, "ready_to_merge": true, "not_ready": [], "error": null})
+        );
+        // The hosted status alone is no CI.
+        assert_eq!(rows[1]["ci"]["state"], "none");
+        assert_eq!(rows[1]["ready_to_merge"], true);
+    }
+
+    #[test]
+    fn every_reason_is_listed_in_order_and_a_cli_approval_never_counts() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = finished_review(home.path(), &super::pr(), "20261204T093000Z-aaaa", None);
+        finalize(&super::pr(), &folder, AT).unwrap();
+        let mixed = json!([
+            check("build", "COMPLETED", json!("FAILURE")),
+            check("test", "IN_PROGRESS", Value::Null),
+            commit_status("deploy", "EXPECTED", "ci-bot"),
+            commit_status("knightwatch", "PENDING", "srosro")
+        ]);
+        let other = json!([commit_status("knightwatch", "SUCCESS", "mallory")]);
+        let data = json!({
+            "p0": pr(mixed, json!({"mergeable": "CONFLICTING", "labels": [{"name": "needs-owner-ok"}]})),
+            "p1": pr(hosted("SUCCESS"), json!({"isDraft": true})),
+            "p2": pr(hosted("SUCCESS"), json!({"state": "CLOSED"})),
+            "p3": pr(hosted("ERROR"), json!({"state": "MERGED", "mergeable": "UNKNOWN"})),
+            "p4": pr(other, json!({"mergeable": "UNKNOWN"})),
+        });
+        let (rows, _) = rows(home.path(), data, &[URL, B, B, B, B]);
+        assert_eq!(
+            rows[0]["ci"],
+            json!({"state": "failing", "failing": ["build"], "pending": ["test", "deploy"]})
+        );
+        assert_eq!(
+            (&rows[0]["hosted"], &rows[0]["cli"]),
+            (&json!("PENDING"), &json!("APPROVED"))
+        );
+        let reasons: Vec<String> = rows.iter().map(|r| r["not_ready"].to_string()).collect();
+        assert_eq!(
+            reasons,
+            [
+                r#"["ci_failing","ci_pending","hosted_not_approved","needs_owner_ok","conflict"]"#,
+                r#"["draft"]"#,
+                r#"["closed"]"#,
+                r#"["merged","hosted_not_approved"]"#,
+                r#"["hosted_not_approved","mergeable_unknown"]"#,
+            ]
+        );
+        let states: Vec<_> = rows.iter().map(|r| r["state"].as_str().unwrap()).collect();
+        assert_eq!(states, ["open", "draft", "closed", "merged", "open"]);
+        assert_eq!(rows[3]["hosted"], "NOT APPROVED");
+        // A knightwatch status from anyone else is neither hosted's nor CI.
+        assert_eq!(
+            (&rows[4]["hosted"], &rows[4]["ci"]["state"]),
+            (&Value::Null, &json!("none"))
+        );
+        assert!(rows.iter().all(|r| r["ready_to_merge"] == false));
+    }
+
+    #[test]
+    fn a_truncated_or_missing_pr_is_an_error_row_beside_a_healthy_one() {
+        let ok = pr(hosted("SUCCESS"), json!({}));
+        let mut truncated = ok.clone();
+        truncated["pullRequest"]["labels"]["totalCount"] = json!(101);
+        let dir = tempfile::tempdir().unwrap();
+        let (rows, _) = rows(
+            dir.path(),
+            json!({"p0": truncated, "p1": ok.clone()}),
+            &[URL, B],
+        );
+        assert_eq!(rows[0]["error"]["code"], "github_unreadable");
+        assert_eq!(
+            (&rows[0]["ready_to_merge"], &rows[0]["hosted"]),
+            (&json!(false), &Value::Null)
+        );
+        assert_eq!(rows[1]["ready_to_merge"], true);
+
+        // gh fails for the missing PR but still prints the others.
+        let missing = json!({"data": {"p0": ok, "p1": {"pullRequest": null}},
+            "errors": [{"type": "NOT_FOUND", "path": ["p1", "pullRequest"], "message": "Could not resolve"}]});
+        let (run, out) = status(dir.path(), &missing, true, &[URL, B]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert_eq!(out["prs"][0]["ready_to_merge"], true);
+        assert_eq!(out["prs"][1]["url"], B);
+        assert_eq!(out["prs"][1]["error"]["code"], "not_found");
+    }
+
+    #[test]
+    fn gh_failing_with_no_data_or_a_bad_url_exits_2() {
+        let dir = tempfile::tempdir().unwrap();
+        let (run, out) = status(dir.path(), &json!(null), true, &[URL]);
+        assert_eq!((run.code, out), (2, Value::Null));
+        // A bad URL among good ones stops the run before gh.
+        let dir = tempfile::tempdir().unwrap();
+        let (run, _) = status(
+            dir.path(),
+            &json!({}),
+            false,
+            &[URL, "https://github.com/acme/../pull/1"],
+        );
+        assert_eq!(run.code, 2);
+        assert!(!dir.path().join("calls").exists());
+    }
 }
