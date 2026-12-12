@@ -53,6 +53,13 @@ if [ -n "$base" ]; then
     git diff --name-only "$base" "$target" -- "${INPUTS[@]}" | sed 's/^/  /'
 fi
 
+# A deleted release can leave its tag behind; gh would publish onto that tag's
+# commit, not the target. The last line is the peeled commit of an annotated tag.
+existing=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}" | awk 'END { print $1 }')
+if [ -n "$existing" ] && [ "$existing" != "$target" ]; then
+    echo "release: tag $tag already exists at ${existing:0:7}, not ${target:0:7}; refusing" >&2
+    exit 1
+fi
 if [ "$(uname -sm)" != "Darwin arm64" ]; then
     echo "release: builds only knightwatch-darwin-arm64, on an arm64 Mac" >&2
     exit 1
