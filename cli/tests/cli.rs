@@ -636,7 +636,7 @@ mod status {
             |nodes: Value| json!({"totalCount": nodes.as_array().unwrap().len(), "nodes": nodes});
         let mut pr = json!({
             "title": "Add widgets", "state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE",
-            "headRefOid": HEAD, "baseRefName": "main", "labels": page(json!([])),
+            "headRefOid": HEAD, "baseRefName": "main", "mergedAt": null, "labels": page(json!([])),
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": page(checks)}}}]},
         });
         for (k, v) in fields.as_object().unwrap() {
@@ -705,7 +705,8 @@ mod status {
             rows[0],
             json!({"url": URL, "title": "Add widgets", "state": "open", "head": HEAD, "base": "main",
                 "labels": [], "ci": {"state": "passing", "failing": [], "pending": []},
-                "hosted": "APPROVED", "cli": null, "ready_to_merge": true, "not_ready": [], "error": null})
+                "hosted": "APPROVED", "cli": null, "ready_to_merge": true, "not_ready": [], "merged_at": null,
+                "error": null})
         );
         // The hosted status alone is no CI.
         assert_eq!(rows[1]["ci"]["state"], "none");
@@ -728,7 +729,7 @@ mod status {
             "p0": pr(mixed, json!({"mergeable": "CONFLICTING", "labels": [{"name": "needs-owner-ok"}]})),
             "p1": pr(hosted("SUCCESS"), json!({"isDraft": true})),
             "p2": pr(hosted("SUCCESS"), json!({"state": "CLOSED"})),
-            "p3": pr(hosted("ERROR"), json!({"state": "MERGED", "mergeable": "UNKNOWN"})),
+            "p3": pr(hosted("ERROR"), json!({"state": "MERGED", "mergeable": "UNKNOWN", "mergedAt": "2026-12-04T09:30:00Z"})),
             "p4": pr(other, json!({"mergeable": "UNKNOWN"})),
         });
         let (rows, _) = rows(home.path(), data, &[URL, B, B, B, B]);
@@ -754,6 +755,10 @@ mod status {
         let states: Vec<_> = rows.iter().map(|r| r["state"].as_str().unwrap()).collect();
         assert_eq!(states, ["open", "draft", "closed", "merged", "open"]);
         assert_eq!(rows[3]["hosted"], "NOT APPROVED");
+        let merged_at: Vec<_> = rows.iter().map(|r| &r["merged_at"]).collect();
+        let none = Value::Null;
+        let at = json!("2026-12-04T09:30:00Z");
+        assert_eq!(merged_at, [&none, &none, &none, &at, &none]);
         // A knightwatch status from anyone else is neither hosted's nor CI.
         assert_eq!(
             (&rows[4]["hosted"], &rows[4]["ci"]["state"]),
@@ -774,6 +779,7 @@ mod status {
             &[URL, B],
         );
         assert_eq!(rows[0]["error"]["code"], "github_unreadable");
+        assert_eq!(rows[0]["merged_at"], Value::Null);
         assert_eq!(
             (&rows[0]["ready_to_merge"], &rows[0]["hosted"]),
             (&json!(false), &Value::Null)
