@@ -2550,7 +2550,7 @@ class TestPipelineCLI(unittest.TestCase):
             "import sys\n"
             "from pathlib import Path\n"
             "argv = sys.argv\n"
-            "assert 'model=gpt-6.3-astra' in argv, argv\n"
+            f"assert 'model={pipeline.MODEL}' in argv, argv\n"
             "assert '--dangerously-bypass-approvals-and-sandbox' in argv, argv\n"
             "out_idx = argv.index('-o')\n"
             "out_path = Path(argv[out_idx + 1])\n"
