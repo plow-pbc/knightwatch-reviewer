@@ -78,8 +78,10 @@ if [ "$version" != "knightwatch 0.1.0 ($build)" ]; then
 fi
 (cd "$work/out" && shasum -a 256 knightwatch-darwin-arm64 > SHA256SUMS)
 
-# Without --force, the push fails if the tag already names another commit.
-push=(git push --quiet "$URL" "$target:refs/tags/$tag")
+# Without --force, the push fails if the tag already names another commit. gh's
+# credential helper authenticates it even where git normally uses SSH.
+push=(git -c credential.helper= -c 'credential.helper=!gh auth git-credential'
+    push --quiet "$URL" "$target:refs/tags/$tag")
 create=(gh release create "$tag" --repo "$REPO" --verify-tag --title "$version"
     --notes "Built from $target." "$work/out/knightwatch-darwin-arm64" "$work/out/SHA256SUMS")
 if $dry; then
