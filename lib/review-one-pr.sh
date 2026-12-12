@@ -367,13 +367,9 @@ RUN_STATUS="aborted"
 # undercounts a real prior author-visible review. Set to "true" right
 # after the gh pr comment success in the post-aggregator section.
 GH_POSTED=false
-# True when we wanted to take a clean incremental diff but couldn't —
-# either the prior reviewed SHA was evicted from the branch's history
-# (rebase/force-push), or the branch merged origin/<default-branch>
-# between then and now (merge-from-main would pollute attribution).
-# When true, REVIEW_SCOPE becomes `fallback:<sha>` and the worker
-# emits a "clean incremental unavailable" disclosure at the top of
-# the posted review.
+# True when we wanted to take a clean incremental diff but couldn't (causes
+# at the KID_INPUT_DIFF incremental block below). REVIEW_SCOPE then becomes
+# `fallback:<sha>` and the posted review discloses it.
 USED_FALLBACK=false
 # Compose $RUN_DIR/timings.json = pipeline.py's node map + the worker's own
 # phases (integer seconds). Safe on every exit path: missing inputs become 0.
@@ -906,38 +902,36 @@ PR_DIFF_LOC=$(changed_lines "$BASE_REF_SHA...$REVIEWED_SHA")
 log "$PR_ID: full PR diff size = ${#FULL_PR_DIFF} bytes, ${PR_DIFF_LOC} changed lines"
 KID_INPUT_DIFF="$FULL_PR_DIFF"
 
-# All five "what did the author see last?" values (body, intent, sha,
-# approved, started_at) source from runs/ via the latest_author_visible_*
-# helpers — the single source of truth for prior-author-visible-round
-# state. The orchestrator's KNOWN_SHA gate, the slash-command cutoff,
-# prior-reviews.md, and the LOC-trend table all consume the same
-# author_visible_runs_iter selection, so body/sha/approved/started_at
-# can't pick different rounds.
-#
-# Returns empty on first review (no prior author-visible run); empty
-# PREV_BODY then drives previous-review.md to be empty, which the
-# momentum gate uses as its "first review, skip momentum" signal.
-PREV_BODY=$(latest_author_visible_review "$STATE_DIR" "$REPO_SLUG_FOR_RUN" "$PR_NUM" "$RUN_DIR")
-PREV_INTENT=$(latest_author_visible_intent "$STATE_DIR" "$REPO_SLUG_FOR_RUN" "$PR_NUM" "$RUN_DIR")
-KNOWN_SHA=$(latest_author_visible_review_sha "$STATE_DIR" "$REPO_SLUG_FOR_RUN" "$PR_NUM" "$RUN_DIR")
-PREV_APPROVED=$(latest_author_visible_review_approved "$STATE_DIR" "$REPO_SLUG_FOR_RUN" "$PR_NUM" "$RUN_DIR")
+# "What did the author see last?" — every value comes from one selected
+# run, so body, intent, sha and approved can't pick different rounds. All
+# stay empty on a first review; empty PREV_BODY leaves previous-review.md
+# empty, the momentum gate's "first review, skip momentum" signal.
+PREV_RUN_DIR=$(_latest_author_visible_run_dir "$STATE_DIR" "$REPO_SLUG_FOR_RUN" "$PR_NUM" "$RUN_DIR")
+PREV_BODY="" PREV_INTENT="" KNOWN_SHA="" PREV_APPROVED=""
+if [ -n "$PREV_RUN_DIR" ]; then
+    PREV_BODY=$(cat "$PREV_RUN_DIR/agents/aggregator/output.md" 2>/dev/null)
+    PREV_INTENT=$(cat "$PREV_RUN_DIR/intent-anchor.md" 2>/dev/null)
+    KNOWN_SHA=$(review_sha_for_run "$PREV_RUN_DIR")
+    PREV_APPROVED=$(review_approved_for_run "$PREV_RUN_DIR")
+fi
 
 # Optimization: use a local incremental diff for KID_INPUT_DIFF ONLY
-# when (a) the prior reviewed SHA is still on the branch's history AND
-# (b) no merge commits exist in the incremental range. Any other
-# condition (rebase/force-push, OR branch merged main between then and
-# now) would leak merge-from-main content or misframe an off-branch
-# SHA — leave KID_INPUT_DIFF as the full PR diff and let
-# `prepend_review_header` emit a `fallback:<sha>` scope disclosure at
-# the top of the review (via REVIEW_SCOPE).
+# when (a) the prior reviewed SHA is still on the branch's history,
+# (b) no merge commits exist in the incremental range, AND (c) the prior
+# round covered every specialist. Rebase/force-push or a merge from main
+# would leak merge-from-main content or misframe an off-branch SHA; a
+# partial prior round left its commits unreviewed by the dropped angle, and
+# a small increment could then fall under that angle's floor. Any of these
+# leaves KID_INPUT_DIFF as the full PR diff and lets `prepend_review_header`
+# emit a `fallback:<sha>` scope disclosure (via REVIEW_SCOPE).
 if [ -n "$KNOWN_SHA" ] && [ "$FORCE_WHOLE_PR" != "true" ]; then
-    if is_clean_incremental_available "$REPO_DIR" "$KNOWN_SHA"; then
+    if [ ! -s "$PREV_RUN_DIR/_wave_b_timeouts.txt" ] && is_clean_incremental_available "$REPO_DIR" "$KNOWN_SHA"; then
         KID_INPUT_DIFF=$(git -C "$REPO_DIR" diff "$KNOWN_SHA..$REVIEWED_SHA")
         PR_DIFF_LOC=$(changed_lines "$KNOWN_SHA..$REVIEWED_SHA")
         log "$PR_ID: clean incremental diff since ${KNOWN_SHA:0:7} = ${PR_DIFF_LOC} changed lines (effort + specialist floors scale on this, not the full PR)"
     else
         USED_FALLBACK=true
-        log "$PR_ID: incremental not clean (rebased or merged-from-main since ${KNOWN_SHA:0:7}); using full PR diff"
+        log "$PR_ID: incremental not clean (rebased, merged-from-main, or partial review since ${KNOWN_SHA:0:7}); using full PR diff"
     fi
 fi
 
@@ -965,7 +959,7 @@ case "$REVIEW_SCOPE" in
         REVIEW_TASK="Re-review: the author has pushed new commits since your previous review (at ${KNOWN_SHA:0:7}, approved=$PREV_APPROVED). Your prior review is in .codex-scratch/previous-review.md. The incremental diff since that review is in .codex-scratch/diff.patch; the full PR diff is in .codex-scratch/full-diff.patch (consult it when verifying whether prior findings are addressed). Assess whether the new commits address your prior concerns, then produce an updated review."
         ;;
     fallback:*)
-        REVIEW_TASK="Re-review (clean incremental unavailable for ${KNOWN_SHA:0:7} — either rebase/force-push evicted it from the branch's history, or the branch merged origin/${BASE_REF} between then and now). Your prior review is in .codex-scratch/previous-review.md. Because the incremental view is unavailable, .codex-scratch/diff.patch contains the FULL PR diff (identical to .codex-scratch/full-diff.patch) — evaluate accordingly. Assess whether the current state addresses your prior concerns, then produce an updated review."
+        REVIEW_TASK="Re-review (clean incremental unavailable for ${KNOWN_SHA:0:7} — rebase/force-push evicted it from the branch's history, the branch merged origin/${BASE_REF} since, or that review skipped a specialist). Your prior review is in .codex-scratch/previous-review.md. Because the incremental view is unavailable, .codex-scratch/diff.patch contains the FULL PR diff (identical to .codex-scratch/full-diff.patch) — evaluate accordingly. Assess whether the current state addresses your prior concerns, then produce an updated review."
         ;;
 esac
 
@@ -2102,7 +2096,7 @@ fi
 #   - body       → agents/aggregator/output.md (already written above)
 #   - reviewed_sha → meta.json.reviewed_sha (stamped post-checkout)
 #   - approved   → derived from output.md's verdict + coverage by
-#                  latest_author_visible_review_approved (via review_is_approval)
+#                  review_approved_for_run (via review_is_approval)
 #   - started_at → meta.json.started_at (stamped at run init)
 #   - posted_at  → finalize_run stamps it from the EXIT trap after gh pr
 #                  comment succeeded (GH_POSTED=true above)

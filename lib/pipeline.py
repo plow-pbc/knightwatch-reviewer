@@ -213,31 +213,27 @@ _CODEX_CAPACITY_RE = re.compile(
     re.IGNORECASE,
 )
 _CODEX_TOKEN_COUNT_RE = re.compile(r"^(?:[0-9]+|[1-9][0-9]{0,2}(?:,[0-9]{3})+)$")
-# OpenAI's cyber-safety filter refuses the request when it reads a prompt as
-# offensive-security tasking and the account isn't in the Trusted Access for
-# Cyber program — codex exits non-zero. The security specialist's vocabulary
-# (injection, SSRF, sandbox escape, weak crypto) is the usual trigger; the prompt
-# is framed defensively to minimize this, but the filter is account/model-
-# dependent, so one specialist can still bounce while its siblings on the same
-# account succeed. That makes it a PER-CALL transient, exactly like a capacity
-# bounce: degrade THIS angle via rc=124 and let the review complete, never hard-
-# abort the whole pipeline over one refusal.
-#
-# Unlike the capacity diagnostic (a genuine single line), the refusal spans two
-# sentences — "...flagged for possible cybersecurity risk." then "...join the
-# Trusted Access for Cyber program: https://chatgpt.com/cyber" — so codex's
-# *terminal* stderr line is the program-URL tail, NOT the leading `ERROR:`. We
-# pin to that tail (`chatgpt.com/cyber`) and match it against the last non-empty
-# line. Spoof-resistance is identical to _CODEX_CAPACITY_RE and rests ENTIRELY on
-# the terminal-last-line contract — NOT on the token being unreflectable (a PR
-# touching this very file carries `chatgpt.com/cyber` in its diff): codex's
-# genuine refusal lands last, so reflected mid-stream content can't occupy the
-# terminal position and downgrade a real failure to the skip path. The tail
-# anchor (vs an `^ERROR:` one) is just what survives the multi-line layout.
+# OpenAI's cyber-safety filter refuses a prompt it reads as offensive-security
+# tasking (usually the security specialist's) and codex exits non-zero. The
+# refusal is per-call, since a sibling angle on the same account succeeds, so it
+# degrades THIS angle via rc=124 like a capacity bounce and never aborts the
+# review. Two first-party shapes land on the terminal line: the older two-line
+# form ends in the program URL `chatgpt.com/cyber`; the current one is a single
+# "ERROR: This content was flagged for possible cybersecurity risk. …" line ahead
+# of the accounting footer. Spoof resistance rests on the terminal-line contract
+# of _terminal_err_line, as for _CODEX_CAPACITY_RE: reflected PR content cannot
+# occupy that position.
 _CODEX_CYBER_REFUSAL_RE = re.compile(
-    r"chatgpt\.com/cyber\b",
+    r"chatgpt\.com/cyber\b|^ERROR: This content was flagged for possible cybersecurity risk\b",
     re.IGNORECASE,
 )
+
+# The same refusal made in the answer instead of on stderr: codex exits 0 with
+# prose such as "I can't perform vulnerability discovery…" and no probes. Only
+# consulted once the output has already failed the probe contract, and degrading
+# on it is safe against a PR steering the model into it: a dropped angle makes
+# the review partial, and a partial review never approves.
+_IN_BAND_REFUSAL_RE = re.compile(r"\bI can[’']t\b")
 # Cap on simultaneous codex calls per review — every agent kind, not only the
 # specialists. Firing ~8 at once on one account tripped 429s (the 2026-06-03
 # storm), and 13 genuine throttle/capacity bounces landed in the last 200 runs
@@ -397,7 +393,7 @@ def _wait_with_watchdog(
         return 124, reason, retryable
 
 
-def _terminal_err_line(err_file: Path, peel_footer: bool = True) -> str:
+def _terminal_err_line(err_file: Path) -> str:
     """Codex's terminal diagnostic: the last non-empty stderr line. Current
     builds may append an exact two-line accounting footer ("tokens used" + an
     integer) after it, so peel only that known suffix. Never scan the whole
@@ -405,8 +401,7 @@ def _terminal_err_line(err_file: Path, peel_footer: bool = True) -> str:
     soft-degrade or a retry."""
     lines = [ln for ln in err_file.read_text(errors="replace").splitlines() if ln.strip()]
     if (
-        peel_footer
-        and len(lines) >= 3
+        len(lines) >= 3
         and lines[-2] == "tokens used"
         and _CODEX_TOKEN_COUNT_RE.fullmatch(lines[-1])
     ):
@@ -613,8 +608,6 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
         # placeholder. Stdout (model reasoning) is excluded so PR-
         # controlled output can't spoof a public quota placeholder.
         err_text = err_file.read_text(errors="replace")
-        last_err_line = _terminal_err_line(err_file, peel_footer=False)
-        capacity_err_line = _terminal_err_line(err_file)
         m = _CODEX_QUOTA_RE.search(err_text)
         if m:
             sentinel = agent.parent.parent / "_codex_quota.txt"
@@ -624,7 +617,7 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
             # so review-one-pr.sh takes it OFFLINE until an operator re-login
             # rather than spin-aborting + commenting on every PR.
             (agent.parent.parent / "_codex_auth_fatal.txt").write_text("codex auth invalid\n")
-        elif (_CODEX_RATE_LIMIT_RE.search(capacity_err_line)
+        elif (_CODEX_RATE_LIMIT_RE.search(terminal_err)
               and (name in SPECIALISTS or name.startswith("critic-"))):
             # Still 429 after run_codex's in-place retry, on one angle: per-call
             # (see RATE_LIMIT_RETRY_SEC) — drop this angle, finish the review.
@@ -637,7 +630,7 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
             # re-saturate the account. review-one-pr.sh turns this into a short
             # quota-pause.
             (agent.parent.parent / "_codex_rate_limit.txt").write_text("codex 429 rate limit\n")
-        elif _CODEX_CAPACITY_RE.search(capacity_err_line):
+        elif _CODEX_CAPACITY_RE.search(terminal_err):
             # Per-call capacity bounce: degrade THIS angle only and let the
             # review complete without it — never abort the run or pause the
             # account (capacity is per-call, not account-wide, so no sentinel).
@@ -646,18 +639,12 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
             # scratch-drop handle it with no new seam.
             log(f"{name}: model at capacity — degrading this angle (per-call transient)")
             return 124
-        elif _CODEX_CYBER_REFUSAL_RE.search(last_err_line):
+        elif _CODEX_CYBER_REFUSAL_RE.search(terminal_err):
             # OpenAI cyber-safety refusal (typically the security specialist on a
             # non-Trusted-Access account): per-call, not account-wide, so reuse the
             # same rc=124 soft-degrade path as capacity — drop this angle, finish
             # the review with the rest. One refusal must never nuke the whole
             # review (the pre-fix behavior left PRs with only the placeholder).
-            # The partial-review header conflates this with a timeout ("did not
-            # complete — timed out or model at capacity"); that's intentional —
-            # all three are "this angle is absent, the rest shipped", and the
-            # precise reason lives in this agent's own log.txt for triage. A
-            # distinct header label would expand the shared sentinel format for
-            # no operator gain (YAGNI).
             log(f"{name}: cyber-safety refusal — degrading this angle (per-call transient)")
             return 124
         return exit_code
@@ -668,7 +655,11 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
         return 3
 
     if name in SPECIALISTS:
-        if not _has_probe_contract(out_file.read_text()):
+        output = out_file.read_text()
+        if not _has_probe_contract(output):
+            if _IN_BAND_REFUSAL_RE.search(output):
+                log(f"{name}: model declined the role in its answer — degrading this angle (per-call transient)")
+                return 124
             with log_file.open("a") as lf:
                 lf.write(
                     f"[{_ts()}] agent={name} produced output that doesn't follow "
