@@ -80,10 +80,16 @@ def _active_specialists(diff_loc: int | None) -> tuple[list[str], list[str]]:
     return active, [s for s in SPECIALISTS if s not in active]
 
 
-# Every agent reasons about code or findings (the critic included: it judges
-# each specialist question against the diff), so all run on one flagship,
-# pinned in prompts/model.txt for the fleet, the local CLI and the learn timer.
-MODEL = (Path(__file__).resolve().parent.parent / "prompts" / "model.txt").read_text().strip()
+# prompts/model.txt is the one pin for the fleet, the local CLI and the learn
+# timer: its first line is every agent's model, and each later `<agent> <model>`
+# line moves that agent alone (security has its own: the default model often
+# refuses it).
+MODEL, *_pins = (Path(__file__).resolve().parent.parent / "prompts" / "model.txt").read_text().splitlines()
+MODEL_PINS = dict(line.split() for line in _pins)
+
+
+def model_for(name: str) -> str:
+    return MODEL_PINS.get(name, MODEL)
 
 
 # Per-codex hard cap. Successful specialists complete in 1–5 min; 45 min
@@ -498,7 +504,7 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
         "codex", "exec",
         "-C", str(repo),
         "--dangerously-bypass-approvals-and-sandbox",
-        "-c", f"model={MODEL}",
+        "-c", f"model={model_for(name)}",
         "-c", f"model_reasoning_effort={effort}",
         "-o", str(child_out_file if child_user else out_file),
         prompt,

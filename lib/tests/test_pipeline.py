@@ -699,6 +699,17 @@ class TestRunCodex(unittest.TestCase):
         self.assertNotIn("model_reasoning_effort=high", argv)
 
     @patch("pipeline.subprocess.Popen")
+    def test_codex_model_follows_the_pin_and_its_per_agent_lines(self, mock_popen):
+        """prompts/model.txt pins one model for every agent; a per-agent line
+        moves only that agent (security, not its critic or any sibling)."""
+        for name, model in (("security", "gpt-6.2-sol"), ("critic-security", "gpt-6.3-astra"),
+                            ("shape", "gpt-6.3-astra"), ("aggregator", "gpt-6.3-astra")):
+            with self.subTest(agent=name):
+                mock_popen.side_effect = _make_codex_stub(plan={name: (0, "### Probe 1\nstub\n")})
+                pipeline.run_codex(name, str(self.repo_dir), "PROMPT", str(self._agent_dir(name)))
+                self.assertIn(f"model={model}", mock_popen.call_args[0][0])
+
+    @patch("pipeline.subprocess.Popen")
     def test_codex_nonzero_exit_propagates(self, mock_popen):
         mock_popen.side_effect = _make_codex_stub(plan={"intent": (7, "")})
         rc = pipeline.run_codex("intent", str(self.repo_dir), "PROMPT", str(self._agent_dir("intent")))
@@ -2540,8 +2551,8 @@ class TestPipelineCLI(unittest.TestCase):
         _write_minimal_prompts(self.prompts)
 
         # Fake codex on PATH. Asserts every agent, critics included, launches
-        # on the flagship with sandbox bypass; picks output by agent dir name
-        # (the parent of the -o target).
+        # on its pinned model with sandbox bypass; picks output by agent dir
+        # name (the parent of the -o target).
         self.fake_bin = root / "fakebin"
         self.fake_bin.mkdir()
         fake_codex = self.fake_bin / "codex"
@@ -2550,11 +2561,12 @@ class TestPipelineCLI(unittest.TestCase):
             "import sys\n"
             "from pathlib import Path\n"
             "argv = sys.argv\n"
-            f"assert 'model={pipeline.MODEL}' in argv, argv\n"
             "assert '--dangerously-bypass-approvals-and-sandbox' in argv, argv\n"
             "out_idx = argv.index('-o')\n"
             "out_path = Path(argv[out_idx + 1])\n"
             "agent = out_path.parent.name\n"
+            f"pins = {dict(pipeline.MODEL_PINS)!r}\n"
+            f"assert 'model=' + pins.get(agent, {pipeline.MODEL!r}) in argv, argv\n"
             "if agent == 'intent':\n"
             "    out_path.write_text('Inferred intent: stub.\\n')\n"
             "elif agent == 'aggregator':\n"

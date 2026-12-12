@@ -127,7 +127,9 @@ chmod +x "$HOME/.local/bin/gh"
 cat > "$HOME/.local/bin/codex" <<'CODEXSTUB'
 #!/bin/bash
 cat >/dev/null   # drain the prompt on stdin
-printf '%s\n' "$@" | grep -q '^model=.' || exit 1   # an unread pin passes model=
+# One model token: an unread pin passes model=, and the whole pin file passes its per-agent lines too.
+for a; do case "$a" in model=*) [[ "$a" =~ ^model=[^[:space:]]+$ ]] || exit 1; pinned=1 ;; esac; done
+[ -n "${pinned:-}" ] || exit 1
 echo "codex"
 echo "<COMMENT_REVIEW_MISTAKES>"
 echo "- stub mistake line"
