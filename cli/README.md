@@ -12,10 +12,9 @@ On an Apple Silicon Mac, install the latest release as `~/.local/bin/knightwatch
 
 ```bash
 f=$(mktemp) && curl -q -fsSL https://github.com/plow-pbc/knightwatch-reviewer/releases/latest/download/install.sh -o "$f" && sh "$f"
-~/.local/bin/knightwatch --version
 ```
 
-For development, `cargo install --path cli` installs a local build in `~/.cargo/bin`, which `knightwatch update` leaves alone unless given `--force`.
+For development, `cargo install --path cli` installs a local build in `~/.cargo/bin`, which `~/.cargo/bin/knightwatch update` leaves alone unless given `--force`.
 
 Review a pull request, check whether its latest commit is approved, and merge it:
 
