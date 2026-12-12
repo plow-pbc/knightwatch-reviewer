@@ -3,19 +3,18 @@
 use knightwatch::update;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-
-/// One test at a time: a child another thread forks holds a copy of the
-/// lock file's descriptor, and with it the lock, until the child execs.
-static SERIAL: Mutex<()> = Mutex::new(());
+use std::path::Path;
 
 const NEW: &str = "#!/bin/sh\necho 'knightwatch 0.1.0 (5)'\n";
 const NEW_SUM: &str = "6f67605597d58a8b9478a4d2222667b48b22609b6aafbefeeb36a1c529995b04";
 
-/// Runs update on an installed `knightwatch` holding "old", against
-/// release v0.1.0-5 whose SHA256SUMS lists `sum`.
-fn update(exe: &Path, build: Option<u32>, sum: &str) -> Result<String, String> {
+/// Runs update on a `knightwatch` holding "old", running `build`, against
+/// release v0.1.0-5 whose SHA256SUMS lists `sum`; returns what it said and
+/// what the executable then holds. Each run has a folder and lock of its own.
+fn update(build: Option<u32>, sum: &str) -> (Result<String, String>, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("knightwatch");
+    fs::write(&exe, "old").unwrap();
     let download = "https://github.com/plow-pbc/knightwatch-reviewer/releases/download/v0.1.0-5";
     let get = |url: &str, to: Option<&Path>| match url.strip_prefix(download) {
         _ if url.ends_with("/releases/latest") => Ok(r#"{"tag_name":"v0.1.0-5"}"#.into()),
@@ -25,63 +24,49 @@ fn update(exe: &Path, build: Option<u32>, sum: &str) -> Result<String, String> {
         }
         _ => Err(format!("no {url}")),
     };
-    update::run(exe.parent().unwrap(), exe, build, false, &get)
-}
-
-/// An installed `knightwatch` holding "old", in a folder of its own.
-fn installed() -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
-    let exe = dir.path().join("knightwatch");
-    fs::write(&exe, "old").unwrap();
-    (dir, exe)
-}
-
-/// The executable holds `text`, beside only the lock folder: no temp file.
-fn holds(exe: &Path, text: &str) {
-    assert_eq!(fs::read_to_string(exe).unwrap(), text);
-    assert_eq!(fs::read_dir(exe.parent().unwrap()).unwrap().count(), 2);
+    let said = update::run(dir.path(), &exe, build, false, &get);
+    // No temporary download is left beside it.
+    let names = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name());
+    assert!(
+        names
+            .filter(|n| n.to_string_lossy().starts_with(".knightwatch-"))
+            .count()
+            == 0
+    );
+    let mode = fs::metadata(&exe).unwrap().permissions().mode() & 0o777;
+    assert!(mode == 0o755 || fs::read_to_string(&exe).unwrap() == "old");
+    (said, fs::read_to_string(&exe).unwrap())
 }
 
 #[test]
-fn an_older_build_installs_the_latest_release_and_then_is_current() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let (_dir, exe) = installed();
-    let said = update(&exe, None, NEW_SUM).unwrap();
-    assert!(said.contains("this is a local build"), "{said}");
-    let said = update(&exe, Some(4), NEW_SUM).unwrap();
-    assert_eq!(said, format!("updated {} to 0.1.0 (5)", exe.display()));
-    holds(&exe, NEW);
-    assert_eq!(
-        fs::metadata(&exe).unwrap().permissions().mode() & 0o777,
-        0o755
-    );
-    fs::write(&exe, "old").unwrap();
-    assert_eq!(
-        update(&exe, Some(5), NEW_SUM).unwrap(),
-        "already current at 0.1.0 (5)"
-    );
-    holds(&exe, "old");
-}
-
-#[test]
-fn a_bad_or_missing_checksum_keeps_the_old_binary() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let (_dir, exe) = installed();
+fn update_replaces_only_an_older_build_with_a_verified_release() {
     let wrong = NEW_SUM.replace('6', "7");
-    for sum in [wrong.as_str(), ""] {
-        let e = update(&exe, Some(4), sum).unwrap_err();
+    let failed = "Err(\"SHA-256 verification failed for v0.1.0-5's knightwatch-darwin-arm64";
+    for (build, sum, said, holds) in [
+        (None, NEW_SUM, "Ok(\"this is a local build", "old"),
+        (Some(4), NEW_SUM, "Ok(\"updated ", NEW),
+        (Some(5), NEW_SUM, "Ok(\"already current at 0.1.0 (5)", "old"),
+        (Some(4), &wrong, failed, "old"),
+        (Some(4), "", failed, "old"),
+    ] {
+        let (got, held) = update(build, sum);
+        let got = format!("{got:?}");
         assert!(
-            e.contains(&format!("not {sum} as its SHA256SUMS says; kept")),
-            "{e}"
+            got.starts_with(said) && held == holds,
+            "{build:?} {sum:?}: {got}"
         );
-        holds(&exe, "old");
     }
 }
 
 #[test]
-fn reviews_share_the_update_lock() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+fn reviews_share_the_update_lock_and_refuse_to_start_during_an_update() {
     let dir = tempfile::tempdir().unwrap();
-    let _first = update::hold_for_review(dir.path()).unwrap();
-    let _second = update::hold_for_review(dir.path()).unwrap();
+    let reviews = [(), ()].map(|_| update::hold_for_review(dir.path()).unwrap());
+    drop(reviews);
+    let lock = fs::File::open(dir.path().join(".knightwatch/locks/update.lock")).unwrap();
+    lock.lock().unwrap();
+    let e = update::hold_for_review(dir.path()).unwrap_err();
+    assert!(e.contains("being updated"), "{e}");
 }

@@ -63,7 +63,7 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       Replace this executable with the latest release from GitHub if it
       is newer (--force: whatever this build is, even a local one), after
       checking its sha256. While any review runs it changes nothing and
-      says so. Prints one line, not JSON; exit 0 unless it failed.
+      says so. Exit 0 unless it failed.
 
 Running it as an agent:
   A review runs in a private kitchen of its own (yours gets no tickets or
@@ -76,7 +76,7 @@ Running it as an agent:
   repeat. Branch reviews run side by side. Never run merge without the
   human's explicit OK for that PR; APPROVED is not permission to merge.
 
-Output: one JSON object on stdout.
+Output: all commands except update print one JSON object on stdout.
   review  pr, head_sha, verdict, reasons, pending (leftovers on an
           approval), report (the HTML report's path), findings (the final
           editor's review, accepted/aggregator.md, or null), comment (the
@@ -161,10 +161,8 @@ fn run(args: &[String]) -> Result<i32, String> {
             let exe = exe.map_err(|e| format!("couldn't find this executable: {e}"))?;
             let build = option_env!("KNIGHTWATCH_BUILD_NUMBER").and_then(|b| b.parse().ok());
             let force = flags.contains_key("--force");
-            println!(
-                "knightwatch: {}",
-                update::run(Path::new(&home), &exe, build, force, &update::curl)?
-            );
+            let said = update::run(Path::new(&home), &exe, build, force, &update::curl)?;
+            println!("knightwatch: {said}");
             Ok(0)
         }
         ["review", "pr", url, ref flags @ ..] => {

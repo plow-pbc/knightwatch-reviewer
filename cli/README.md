@@ -14,7 +14,7 @@ On an Apple Silicon Mac, install the latest release as `~/.local/bin/knightwatch
 f=$(mktemp) && curl -q -fsSL https://github.com/plow-pbc/knightwatch-reviewer/releases/latest/download/install.sh -o "$f" && sh "$f"
 ```
 
-For development, `cargo install --path cli` installs a local build in `~/.cargo/bin`, which `~/.cargo/bin/knightwatch update` leaves alone unless given `--force`.
+For development, `cargo install --path cli` installs a local build in `~/.cargo/bin`, which `~/.cargo/bin/knightwatch update` leaves alone unless given `--force`. A `~/.local/bin/knightwatch` without `update` (release 1, or a cargo build copied there) is replaced once by removing it and running the installer again.
 
 Review a pull request, check whether its latest commit is approved, and merge it:
 
