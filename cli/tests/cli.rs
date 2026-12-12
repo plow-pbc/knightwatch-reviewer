@@ -602,7 +602,22 @@ fn help_and_version_are_plain_text() {
     }
     assert!(fails(&run("ok", &["frobnicate"])).contains("knightwatch --help"));
     let r = run("ok", &["--version"]);
-    assert_eq!((r.code, r.stdout.as_str()), (0, "knightwatch 0.1.0\n"));
+    let head = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    let head = String::from_utf8(head.stdout).unwrap();
+    let built = r.stdout.strip_prefix("knightwatch 0.1.0 (");
+    let built = built
+        .and_then(|s| s.strip_suffix(")\n"))
+        .unwrap_or_default();
+    assert_eq!(r.code, 0);
+    assert!(
+        [head.trim().to_string(), format!("{}-dirty", head.trim())].contains(&built.to_string()),
+        "{:?}",
+        r.stdout
+    );
 }
 
 #[test]

@@ -14,6 +14,8 @@ Install the single binary (knightwatch's prompts are built into it):
 cargo install --path cli
 ```
 
+`knightwatch --version` names the commit it was built from, so you can tell when it is behind `origin/main`.
+
 Review a pull request, check whether its latest commit is approved, and merge it:
 
 ```bash

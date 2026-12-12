@@ -50,6 +50,8 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       as cli but never makes a PR ready. GitHub still decides the merge: a
       required human review or an out-of-date branch can still block it.
       Sign in with gh to run status.
+  knightwatch --version
+      The version and the commit it was built from (-dirty: with changes).
 
 Running it as an agent:
   A review runs in a private kitchen of its own (yours gets no tickets or
@@ -136,7 +138,11 @@ fn run(args: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         ["-V" | "--version"] => {
-            println!("knightwatch {}", env!("CARGO_PKG_VERSION"));
+            println!(
+                "knightwatch {} ({})",
+                env!("CARGO_PKG_VERSION"),
+                env!("KNIGHTWATCH_COMMIT")
+            );
             Ok(0)
         }
         ["review", "pr", url, ref flags @ ..] => {
