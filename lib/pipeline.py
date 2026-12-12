@@ -80,18 +80,9 @@ def _active_specialists(diff_loc: int | None) -> tuple[list[str], list[str]]:
     return active, [s for s in SPECIALISTS if s not in active]
 
 
-# Per-kind codex model routing. The critic pass runs once per specialist
-# (doubling the specialist fan-out) and mostly resolves yes/no against evidence
-# the specialist already cited, so it runs on the cheap/fast gpt-6-luna
-# tier; every other agent uses the flagship gpt-6.2-sol.
-DEFAULT_MODEL = "gpt-6.2-sol"
-CRITIC_MODEL = "gpt-6-luna"
-
-
-def model_for(name: str) -> str:
-    """The codex model for an agent `name`: cheap gpt-6-luna for the critic
-    pass, flagship gpt-6.2-sol for specialists, standalones, and the aggregator."""
-    return CRITIC_MODEL if name.startswith("critic-") else DEFAULT_MODEL
+# Every agent reasons about code or findings (the critic included: it judges
+# each specialist question against the diff), so all run on the flagship.
+MODEL = "gpt-6.3-astra"
 
 
 # Per-codex hard cap. Successful specialists complete in 1–5 min; 45 min
@@ -506,7 +497,7 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
         "codex", "exec",
         "-C", str(repo),
         "--dangerously-bypass-approvals-and-sandbox",
-        "-c", f"model={model_for(name)}",
+        "-c", f"model={MODEL}",
         "-c", f"model_reasoning_effort={effort}",
         "-o", str(child_out_file if child_user else out_file),
         prompt,
