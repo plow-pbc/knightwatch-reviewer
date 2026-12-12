@@ -3,8 +3,10 @@
 
 use crate::git;
 use crate::target::{Kind, Target};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// Lets an https fetch use the gh login.
 const GH_CREDENTIALS: [&str; 2] = ["-c", "credential.helper=!gh auth git-credential"];
@@ -135,10 +137,27 @@ impl Worktree {
     }
 }
 
+/// Takes down, with their volumes, the docker compose projects started in
+/// `dir`, such as a test's database. Without docker or projects, nothing.
+fn compose_down(dir: &str) {
+    let filter = format!("label=com.docker.compose.project.working_dir={dir}");
+    let format = r#"{{.Label "com.docker.compose.project"}}"#;
+    let ps = ["ps", "-a", "--filter", &filter, "--format", format];
+    let Ok(out) = Command::new("docker").args(ps).output() else {
+        return;
+    };
+    let listed = String::from_utf8_lossy(&out.stdout);
+    for project in listed.lines().collect::<BTreeSet<_>>() {
+        let down = ["compose", "-p", project, "down", "-v", "--remove-orphans"];
+        let _ = Command::new("docker").args(down).output();
+    }
+}
+
 impl Drop for Worktree {
     fn drop(&mut self) {
         crate::child::disarm();
         let dir = self.dir.to_string_lossy().into_owned();
+        compose_down(&dir);
         let _ = git::run(&self.clone, &["worktree", "remove", "--force", &dir]);
         let _ = fs::remove_dir_all(&self.dir);
         // Its PR's or branch's folder goes too once no other review of it is running.

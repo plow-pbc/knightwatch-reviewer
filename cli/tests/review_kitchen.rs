@@ -153,6 +153,13 @@ esac
                 origin = origin.display(),
             ),
         );
+        // A review left one compose project running, listed twice.
+        script(
+            &bin.join("docker"),
+            &format!(
+                "#!/bin/sh\necho \"$*\" >> \"{k}/docker-calls\"\n[ \"$1\" = ps ] && printf 'kw-proj\\nkw-proj\\n'\nexit 0\n"
+            ),
+        );
         Fx {
             _root: tmp,
             root,
@@ -333,6 +340,18 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let url = URL.to_string();
     fx.install_approving_sous();
     let first = fx.answer(&["review", "pr", &url], "Adds b.");
+    // The worktree's compose stacks are taken down with their volumes.
+    let folder = Path::new(first["report"].as_str().unwrap())
+        .parent()
+        .unwrap();
+    let worktree = Plan::read(folder).unwrap().worktree;
+    assert_eq!(
+        fs::read_to_string(fx.kh.join("docker-calls")).unwrap(),
+        format!(
+            "ps -a --filter label=com.docker.compose.project.working_dir={} --format {{{{.Label \"com.docker.compose.project\"}}}}\ncompose -p kw-proj down -v --remove-orphans\n",
+            worktree.display()
+        )
+    );
     let checked = fx.answer(&["check", &url], "Adds b.");
     assert_eq!(first["verdict"], "APPROVED");
     assert_eq!(checked["verdict"], first["verdict"]);
