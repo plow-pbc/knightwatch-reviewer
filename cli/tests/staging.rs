@@ -4,6 +4,7 @@ mod common;
 
 use common::{AT, INTENT, finished_review};
 use knightwatch::github::Gh;
+use knightwatch::plan;
 use knightwatch::review::finalize;
 use knightwatch::stage::{DEFAULT_REVIEW_MD, EarlierReview, Scope, Staged, stage};
 use knightwatch::storage::History;
@@ -129,13 +130,22 @@ impl Fx {
     }
 
     fn stage(&self, head: &str, earlier: &[EarlierReview]) -> Result<(Worktree, Staged), String> {
-        self.stage_gh(head, earlier, &no_comments)
+        self.stage_gh(head, earlier, false, &no_comments)
+    }
+
+    fn stage_changes_only(
+        &self,
+        head: &str,
+        earlier: &[EarlierReview],
+    ) -> Result<(Worktree, Staged), String> {
+        self.stage_gh(head, earlier, true, &no_comments)
     }
 
     fn stage_gh(
         &self,
         head: &str,
         earlier: &[EarlierReview],
+        changes_only: bool,
         gh: Gh,
     ) -> Result<(Worktree, Staged), String> {
         let wt = self.worktree(head)?;
@@ -144,7 +154,7 @@ impl Fx {
             ["pr", "view"] => Ok(format!(r#"{{"headRefOid":"{head}","baseRefName":"main"}}"#)),
             _ => gh(args),
         };
-        let staged = stage(&self.pr(head), &wt, earlier, &self.home, &gh)?;
+        let staged = stage(&self.pr(head), &wt, earlier, changes_only, &self.home, &gh)?;
         Ok((wt, staged))
     }
 
@@ -239,7 +249,7 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
             aggregator: aggregator.clone(),
         }]
     );
-    let (wt, staged) = fx.stage(&c2, &earlier).unwrap();
+    let (wt, staged) = fx.stage_changes_only(&c2, &earlier).unwrap();
     assert_eq!(staged.scope, Scope::Incremental { known: c1.clone() });
     assert_eq!(staged.changed_lines, 2);
     assert!(
@@ -374,7 +384,7 @@ fn first_clean_increment_same_head_and_rebase_scopes() {
     let fx = Fx::new();
     let (base, c1, c2) = three_commits(&fx);
     let run = |earlier: &[EarlierReview]| {
-        let (wt, staged) = fx.stage(&c2, earlier).unwrap();
+        let (wt, staged) = fx.stage_changes_only(&c2, earlier).unwrap();
         let get = |n| scratch(&wt, n);
         (
             staged,
@@ -413,7 +423,7 @@ fn first_clean_increment_same_head_and_rebase_scopes() {
         (Scope::Whole { known: c2.clone() }, 3)
     );
     assert_eq!((&diff, whole.as_ref()), (&full, Some(&full)));
-    assert!(task.starts_with("Whole-PR re-review (the head is unchanged"));
+    assert!(task.starts_with("Whole-PR re-review. Review the FULL PR diff"));
 
     // The full diff again, after a rebase evicted the earlier commit, a
     // retarget (the new base can expose changes outside the incremental
@@ -438,7 +448,7 @@ fn first_clean_increment_same_head_and_rebase_scopes() {
         (&base2, &merged, earlier(&c1), &c1),
     ] {
         fx.publish(pr_base, head);
-        let (wt, staged) = fx.stage(head, &earlier).unwrap();
+        let (wt, staged) = fx.stage_changes_only(head, &earlier).unwrap();
         let get = |n| scratch(&wt, n).unwrap();
         assert_eq!(
             staged.scope,
@@ -452,6 +462,49 @@ fn first_clean_increment_same_head_and_rebase_scopes() {
             &known[..7]
         )));
     }
+}
+
+#[test]
+fn a_re_review_covers_the_whole_pr_unless_changes_only() {
+    let fx = Fx::new();
+    let base = fx.commit(&BASE, &[], "base");
+    let big: String = (0..600).map(|i| format!("fn f{i}() {{}}\n")).collect();
+    let c1 = fx.commit(&[BASE[0], BASE[1], ("src/big.rs", &big)], &[&base], "big");
+    let more = format!("{big}fn g() {{}}\n");
+    let c2 = fx.commit(
+        &[BASE[0], BASE[1], ("src/big.rs", &more)],
+        &[&c1],
+        "one more",
+    );
+    fx.publish(&base, &c2);
+
+    let (wt, staged) = fx.stage(&c2, &earlier(&c1)).unwrap();
+    assert_eq!(
+        (&staged.scope, staged.changed_lines, staged.skipped.len()),
+        (&Scope::Whole { known: c1.clone() }, 601, 0)
+    );
+    assert_eq!(plan::effort("security", staged.changed_lines), "high");
+    let diff = scratch(&wt, "diff.patch").unwrap();
+    assert!(diff.contains("+fn f0() {}") && diff.contains("+fn g() {}"));
+    assert_eq!(scratch(&wt, "full-diff.patch"), Some(diff));
+    let task = scratch(&wt, "review-task.md").unwrap();
+    assert!(task.starts_with("Whole-PR re-review. Review the FULL PR diff"));
+    assert!(!task.contains("new commits"));
+    assert!(
+        scratch(&wt, "previous-review.md")
+            .unwrap()
+            .contains("Looks close.")
+    );
+    drop(wt);
+
+    let (wt, staged) = fx.stage_changes_only(&c2, &earlier(&c1)).unwrap();
+    assert_eq!(
+        (&staged.scope, staged.changed_lines),
+        (&Scope::Incremental { known: c1.clone() }, 1)
+    );
+    assert!(staged.skipped.contains(&"security"));
+    assert_eq!(plan::effort("security", staged.changed_lines), "medium");
+    assert!(!scratch(&wt, "diff.patch").unwrap().contains("+fn f0() {}"));
 }
 
 #[test]
@@ -681,7 +734,7 @@ fn no_github_check_is_read_and_no_test_run_is_staged() {
         calls.borrow_mut().push(args.join(" "));
         no_comments(args)
     };
-    let (wt, _) = fx.stage_gh(&head, &[], &gh).unwrap();
+    let (wt, _) = fx.stage_gh(&head, &[], false, &gh).unwrap();
     assert!(
         calls.borrow().is_empty(),
         "only the head is confirmed on a first review: {:?}",
@@ -715,7 +768,7 @@ fn a_re_review_stages_the_trusted_thread_without_bots() {
         ["api", ..] => Ok(comments.to_string()),
         _ => no_comments(args),
     };
-    let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), &gh).unwrap();
+    let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), false, &gh).unwrap();
     let thread = scratch(&wt, "pr-comments.md").unwrap();
     assert!(thread.contains("(operators: pat and repo admins), restricted to trusted"));
     assert!(thread.ends_with(
@@ -778,7 +831,7 @@ fn a_banner_the_hosted_reviewer_fired_counts_as_fired() {
         }
         _ => no_comments(args),
     };
-    let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), &gh).unwrap();
+    let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), false, &gh).unwrap();
     let reeval = scratch(&wt, "reeval-status.md").unwrap();
     assert!(
         reeval.ends_with("REEVAL-LOC-FIRED: no\nREEVAL-STALL-FIRED: yes"),

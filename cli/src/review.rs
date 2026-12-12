@@ -52,6 +52,8 @@ pub struct Finished {
 
 pub struct Options<'a> {
     pub guidance: Option<&'a str>,
+    /// Review only what changed since the latest earlier review.
+    pub changes_only: bool,
     pub deadline: Duration,
 }
 
@@ -90,7 +92,7 @@ pub fn run(
     fs::create_dir_all(&folder.path)
         .map_err(|e| format!("couldn't create {}: {e}", folder.path.display()))?;
     let wt = Worktree::create(target, home, &review_id)?;
-    let staged = stage::stage(target, &wt, &earlier, home, gh)?;
+    let staged = stage::stage(target, &wt, &earlier, options.changes_only, home, gh)?;
     let specialists = prompts::specialists()
         .iter()
         .map(|(s, _)| s.clone())
