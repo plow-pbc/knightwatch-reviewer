@@ -21,6 +21,7 @@ struct Pr {
     mergeable: String,
     head_ref_oid: String,
     base_ref_name: String,
+    merged_at: Option<String>,
     labels: Page<Name>,
     commits: Value,
 }
@@ -50,7 +51,7 @@ struct Check {
     creator: Option<Name>,
 }
 
-const FIELDS: &str = "title state isDraft mergeable headRefOid baseRefName \
+const FIELDS: &str = "title state isDraft mergeable headRefOid baseRefName mergedAt \
     labels(first:100){totalCount nodes{name}} \
     commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount \
     nodes{...on CheckRun{name status conclusion} ...on StatusContext{name:context state creator{name:login}}}}}}}}";
@@ -102,7 +103,7 @@ pub fn run(raw: &[&str], home: &Path) -> Result<Value, String> {
             Err((code, message)) => json!({
                 "url": raw[i], "title": null, "state": null, "head": null, "base": null,
                 "labels": [], "ci": null, "hosted": null, "cli": null,
-                "ready_to_merge": false, "not_ready": [],
+                "ready_to_merge": false, "not_ready": [], "merged_at": null,
                 "error": {"code": code, "message": message},
             }),
         }
@@ -212,5 +213,6 @@ fn row(
         "title": pr.title, "state": state, "head": pr.head_ref_oid, "base": pr.base_ref_name,
         "labels": labels, "ci": {"state": ci, "failing": failing, "pending": pending},
         "hosted": hosted, "cli": cli, "ready_to_merge": not_ready.is_empty(), "not_ready": not_ready,
+        "merged_at": pr.merged_at,
     }))
 }

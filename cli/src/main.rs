@@ -76,7 +76,8 @@ Output: one JSON object on stdout.
   status  prs: one row per URL, in order: url, title, state, head, base,
           labels, ci (state, failing, pending), hosted (APPROVED, NOT
           APPROVED, PENDING, or null), cli,
-          ready_to_merge, not_ready (the reasons), error (null, or code
+          ready_to_merge, not_ready (the reasons), merged_at (GitHub's
+          ISO-8601 merge time, or null), error (null, or code
           and message).
   For review, check, and merge, exit 0 means approved or merged. Exit 1
   means not approved. Status exits 0 whenever it prints JSON, including
