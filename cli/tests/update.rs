@@ -15,7 +15,7 @@ const NEW_SUM: &str = "6f67605597d58a8b9478a4d2222667b48b22609b6aafbefeeb36a1c52
 
 /// Runs update on an installed `knightwatch` holding "old", against
 /// release v0.1.0-5 whose SHA256SUMS lists `sum`.
-fn update(exe: &Path, build: Option<u32>, force: bool, sum: &str) -> Result<String, String> {
+fn update(exe: &Path, build: Option<u32>, sum: &str) -> Result<String, String> {
     let download = "https://github.com/plow-pbc/knightwatch-reviewer/releases/download/v0.1.0-5";
     let get = |url: &str, to: Option<&Path>| match url.strip_prefix(download) {
         _ if url.ends_with("/releases/latest") => Ok(r#"{"tag_name":"v0.1.0-5"}"#.into()),
@@ -25,7 +25,7 @@ fn update(exe: &Path, build: Option<u32>, force: bool, sum: &str) -> Result<Stri
         }
         _ => Err(format!("no {url}")),
     };
-    update::run(exe.parent().unwrap(), exe, build, force, &get)
+    update::run(exe.parent().unwrap(), exe, build, false, &get)
 }
 
 /// An installed `knightwatch` holding "old", in a folder of its own.
@@ -46,9 +46,9 @@ fn holds(exe: &Path, text: &str) {
 fn an_older_build_installs_the_latest_release_and_then_is_current() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let (_dir, exe) = installed();
-    let said = update(&exe, None, false, NEW_SUM).unwrap();
+    let said = update(&exe, None, NEW_SUM).unwrap();
     assert!(said.contains("this is a local build"), "{said}");
-    let said = update(&exe, Some(4), false, NEW_SUM).unwrap();
+    let said = update(&exe, Some(4), NEW_SUM).unwrap();
     assert_eq!(said, format!("updated {} to 0.1.0 (5)", exe.display()));
     holds(&exe, NEW);
     assert_eq!(
@@ -57,7 +57,7 @@ fn an_older_build_installs_the_latest_release_and_then_is_current() {
     );
     fs::write(&exe, "old").unwrap();
     assert_eq!(
-        update(&exe, Some(5), false, NEW_SUM).unwrap(),
+        update(&exe, Some(5), NEW_SUM).unwrap(),
         "already current at 0.1.0 (5)"
     );
     holds(&exe, "old");
@@ -68,14 +68,14 @@ fn a_bad_or_missing_checksum_keeps_the_old_binary() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let (_dir, exe) = installed();
     let wrong = NEW_SUM.replace('6', "7");
-    let e = update(&exe, Some(4), false, &wrong).unwrap_err();
-    assert!(
-        e.contains(&format!("not {wrong} as its SHA256SUMS says; kept")),
-        "{e}"
-    );
-    holds(&exe, "old");
-    update(&exe, Some(4), false, "").unwrap_err();
-    holds(&exe, "old");
+    for sum in [wrong.as_str(), ""] {
+        let e = update(&exe, Some(4), sum).unwrap_err();
+        assert!(
+            e.contains(&format!("not {sum} as its SHA256SUMS says; kept")),
+            "{e}"
+        );
+        holds(&exe, "old");
+    }
 }
 
 #[test]

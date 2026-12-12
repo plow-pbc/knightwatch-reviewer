@@ -8,13 +8,14 @@ Developers (or AI agents working for them, such as a kitchen sous) reviewing the
 
 ## Quick start
 
-On an Apple Silicon Mac, install the latest release as `~/.local/bin/knightwatch` (a single binary with knightwatch's prompts built in); `knightwatch update` keeps it current:
+On an Apple Silicon Mac, install the latest release as `~/.local/bin/knightwatch` (a single binary with knightwatch's prompts built in), then keep it current with `~/.local/bin/knightwatch update`. Put `~/.local/bin` on your PATH ahead of `~/.cargo/bin`, so `knightwatch` is the release:
 
 ```bash
-curl -q -fsSL https://github.com/plow-pbc/knightwatch-reviewer/releases/latest/download/install.sh | sh
+f=$(mktemp) && curl -q -fsSL https://github.com/plow-pbc/knightwatch-reviewer/releases/latest/download/install.sh -o "$f" && sh "$f"
+~/.local/bin/knightwatch --version
 ```
 
-For development, `cargo install --path cli` installs a local build, which `knightwatch update` leaves alone unless given `--force`.
+For development, `cargo install --path cli` installs a local build in `~/.cargo/bin`, which `knightwatch update` leaves alone unless given `--force`.
 
 Review a pull request, check whether its latest commit is approved, and merge it:
 
