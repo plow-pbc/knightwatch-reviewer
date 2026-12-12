@@ -108,7 +108,7 @@ export PATH="$HOME/.local/bin:$PATH"
 export PATH="$HOME/.local/bin:$PATH"
 
 # Stub `gh`. The orchestrator calls:
-#   gh pr list --repo <repo> --json number,title,headRefName,headRefOid
+#   gh pr list --repo <repo> --json number,title,headRefName,headRefOid,changedFiles,...
 #   gh api repos/<owner>/<repo>/issues/<num>/comments
 #   gh api repos/<owner>/<repo>/pulls/<num>/commits --jq ...
 #   gh api repos/<owner>/<repo>/collaborators/<user>/permission --jq .permission
@@ -137,7 +137,7 @@ if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
         # MOCK_PR_UPDATED_AT to a fixed value to exercise the gate.
         upd="${MOCK_PR_UPDATED_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ).$RANDOM}"
         auth="${MOCK_PR_AUTHOR:-${BOT_USER:-someuser}}"
-        echo "[{\"number\":1,\"title\":\"Test PR\",\"headRefName\":\"feat/test\",\"headRefOid\":\"abc123\",\"updatedAt\":\"$upd\",\"author\":{\"login\":\"$auth\"}}]"
+        echo "[{\"number\":1,\"title\":\"Test PR\",\"headRefName\":\"feat/test\",\"headRefOid\":\"abc123\",\"updatedAt\":\"$upd\",\"changedFiles\":${MOCK_CHANGED_FILES:-1},\"author\":{\"login\":\"$auth\"}}]"
     else
         echo '[]'
     fi
@@ -504,18 +504,15 @@ if [ "$since" != "$NOW_ISO" ]; then
     exit 1
 fi
 
-# Scenario 3e: the same open /srosro-review, but the worker already found this
-# head's diff against its base empty (a merged PR, or one whose commits are all
-# in base). The trigger never closes on an empty head, so without the marker it
-# re-dispatches every tick into the same abort.
-echo "  scenario 3e: /srosro-review on a head the worker recorded as an empty diff..."
-mkdir -p "$STATE_DIR/empty-diff"
-printf '%s' abc123 > "$STATE_DIR/empty-diff/cncorp_plow__1"
-run_orchestrator
+# Scenario 3e: the same open /srosro-review, but GitHub reports no changed files
+# against the current base (a carry PR whose commits are all in base). The
+# trigger never closes on an empty head, so it would re-dispatch every tick into
+# the worker's empty-diff abort.
+echo "  scenario 3e: /srosro-review on a PR with zero changed files..."
+MOCK_CHANGED_FILES=0 run_orchestrator
 n=$(count_dispatches)
-rm -rf "$STATE_DIR/empty-diff"
 if [ "$n" -ne 0 ]; then
-    echo "FAIL scenario 3e: expected 0 dispatches for a recorded empty-diff head, got $n"
+    echo "FAIL scenario 3e: expected 0 dispatches for a zero-change PR, got $n"
     echo "--- log ---"; cat "$LOG_FILE"
     exit 1
 fi

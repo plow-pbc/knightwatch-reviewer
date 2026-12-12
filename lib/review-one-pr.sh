@@ -890,7 +890,6 @@ if ! FULL_PR_DIFF=$(git -C "$REPO_DIR" diff "$BASE_REF_SHA...$REVIEWED_SHA" 2>/d
 fi
 if [ -z "$FULL_PR_DIFF" ]; then
     log "$PR_ID: local git diff origin/${BASE_REF}...${REVIEWED_SHA:0:7} returned empty — aborting"
-    mkdir -p "$STATE_DIR/empty-diff" && printf '%s' "$REVIEWED_SHA" > "$(empty_diff_file "$REPO_SLUG_FOR_RUN" "$PR_NUM")"
     rm -rf "$REPO_DIR"
     exit 1
 fi
