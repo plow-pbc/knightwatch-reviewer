@@ -672,6 +672,23 @@ if [ -f "$RUN_DIR3B/inputs/full-diff.patch" ]; then
     exit 1
 fi
 
+# --- Scenario 3c: an empty diff records its head for the dispatcher ----
+# A PR whose head is already in base diffs empty. The worker aborts, and must
+# leave the head in empty_diff_file so review.sh stops re-dispatching it.
+git -C "$WORKING3" push -q origin "+refs/heads/main:refs/pull/3/head"
+EMPTY_SHA3C=$(git -C "$WORKING3" rev-parse refs/heads/main)
+STATE3C="$TMPDIR/state-3c"
+seed_state_dir "$STATE3C"
+git clone -q "$GITHUB_BARE3" "$STATE3C/repos/test-org_probe-repo"
+write_gh_stub "$HOME/.local/bin/gh" "main" "$EMPTY_SHA3C"
+GH_STUB_TRUSTED_USERS="someuser" run_worker_in_state "$STATE3C" \
+    "test-org/probe-repo" "3" "$EMPTY_SHA3C" "feat/test" "Empty PR" "true" "someuser" || true
+if [ "$(cat "$STATE3C/empty-diff/test-org_probe-repo__3" 2>/dev/null)" != "$EMPTY_SHA3C" ]; then
+    echo "FAIL: scenario 3c — empty-diff abort did not record head $EMPTY_SHA3C"
+    cat "$STATE3C"/runs/*/run.log 2>/dev/null
+    exit 1
+fi
+
 echo "  PASS (3 scenarios: orchestrator/worker SHA race + non-default-base canonical→workdir ref propagation + canonical heads/main aligned + --unshallow self-heal + failed-diff FATAL fence)"
 
 # ===== Scenario 4: worker dedup gate fires on fetched head =====

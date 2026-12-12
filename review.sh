@@ -223,6 +223,12 @@ refresh_queue() {
                 && { [ "$KNOWN_SHA" = "$PR_SHA" ] || ! is_allowlisted_author "$REPO" "$PR_AUTHOR"; }; then
             continue
         fi
+        # Ahead of the trigger read: an open /<prefix>-review never closes on a
+        # head with nothing to review, so it would otherwise dispatch every tick.
+        if [ "$(cat "$(empty_diff_file "$REPO_SLUG_FOR_GATE" "$PR_NUM")" 2>/dev/null)" = "$PR_SHA" ]; then
+            mark_seen
+            continue
+        fi
 
         # Can this author's PR be READ without anyone asking? ADMISSIBLE, never
         # "trusted": nothing derived here may gate execution — the worker
