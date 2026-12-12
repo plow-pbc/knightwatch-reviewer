@@ -31,7 +31,7 @@ GitHub PR ──▶ git worktree ──▶ private review kitchen ──▶ verd
 
 1. Looks up the PR with `gh` and creates a git worktree of your local clone at the PR's head commit.
 2. Gathers the review material: diff, author's intent, earlier reviews, PR comments (yours and those from people who can push to the repo; only when the CLI has an earlier completed review of the PR), and file history. Like the hosted reviewer, it doesn't read the PR's GitHub checks: the only test results the reviewers see are those of a `--guidance` run.
-3. Opens a private `kitchen` just for that review. Its lead agent (Claude Code) follows a short written playbook to run these steps, each on Codex as in the hosted reviewer, with the models its `lib/pipeline.py` pins (`CRITIC_MODEL` for critics, `DEFAULT_MODEL` for every other step), read from that file when the CLI is built:
+3. Opens a private `kitchen` just for that review. Its lead agent (Claude Code) follows a short written playbook to run these steps, each on Codex as in the hosted reviewer, with the model `prompts/model.txt` pins, read from that file when the CLI is built:
    - an intent reader and a dead-code search,
    - eight specialist reviewers,
    - a critic for each specialist's questions,
