@@ -77,12 +77,12 @@ struct SavedReview {
 }
 
 impl SavedReview {
+    fn has(&self, code: &str) -> bool {
+        self.saved.reasons.iter().any(|r| r["code"] == code)
+    }
+
     fn complete(&self) -> bool {
-        !self
-            .saved
-            .reasons
-            .iter()
-            .any(|r| r["code"] == "review_incomplete")
+        !self.has("review_incomplete") && !self.has(crate::review::INFRA_FAILED)
     }
 
     /// Beside the saved report, so the path matches the one review printed.
@@ -151,7 +151,11 @@ impl History {
     }
 
     pub fn frozen_intent(&self) -> Result<Option<FrozenIntent>, String> {
-        for review in &self.0 {
+        for review in self
+            .0
+            .iter()
+            .filter(|r| !r.has(crate::review::INFRA_FAILED))
+        {
             let path = review.folder.join("complexity.json");
             if let (Some(intent), Some(complexity)) = (
                 read_optional(&review.folder.join("accepted/intent.md"))?,

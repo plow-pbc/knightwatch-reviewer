@@ -20,16 +20,16 @@ Every step runs on Codex. For `guidance` only, hire with `--role eng` instead of
 
 `EFFORT` is the step's entry in the plan's `efforts`. `MODEL` is `$CRITIC_MODEL` for critics and `$DEFAULT_MODEL` for every other step.
 
-For attempt 2, end the ticket with: `Your previous attempt was rejected: <reason>. Follow your instructions' output format exactly.`
+For attempt 2 after a `retry`, end the ticket with: `Your previous attempt was rejected: <reason>. Follow your instructions' output format exactly.` After an `ended`, send the ticket unchanged.
 
 ## Order
 
 1. Hire `dead-code-search` and `intent`. If `guidance` is set in the plan, hire it now too. Otherwise skip it.
 2. When intent is accepted, hire every specialist in `specialists` at once, except `consumers`, which waits until `dead-code-search` has ended, and `tests`, which waits until `guidance`, if planned, has ended (accepted or given up). If `re_review` is true, hire `momentum` too.
-3. When a cook reports, acknowledge the report and run `KW accept FOLDER <step>`. It prints one line:
+3. When cook `<step>-a<N>` reports, acknowledge the report and run `KW accept FOLDER <step> <N>`. It prints one line:
    - `ok` or `ok: no critic needed`: the step is accepted and has ended.
-   - `retry: <reason>`: after attempt 1, hire attempt 2 with that reason. After attempt 2, run `KW accept FOLDER <step> --gave-up`; the step has ended, given up.
-   A cook whose hire or ticket is rejected, or whose ticket ends without its report (interrupted, failed, or it is gone), counts as reported: run accept the same way.
+   - `retry: <reason>` or `ended: <reason>`: after attempt 1, hire attempt 2 as Cooks says. After attempt 2, run `KW accept FOLDER <step> --gave-up`; the step has ended, given up.
+   A cook whose hire or ticket is rejected, or whose ticket ends without its report (interrupted, blocked, failed, or it is gone), counts as reported: clock it out if it is still hired, write kitchen's report text (or the error) to `FOLDER/out/<step>-a<N>.ended.txt` with your file tool, never through a shell command, then run `KW accept FOLDER <step> <N> --ended` and act on its line the same way.
 4. When a specialist's accept prints plain `ok`, hire `critic-<specialist>`.
 5. If intent is given up, hire nothing more; once every hired cook has ended, go to step 7.
 6. When every other step has ended, hire `aggregator` and accept it the same way.

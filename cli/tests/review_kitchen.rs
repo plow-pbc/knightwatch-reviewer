@@ -242,10 +242,10 @@ folder="$1"
 kw="{}"
 if [ -f "$folder/prompts/guidance.md" ]; then
   echo 'Tests passed.' > "$folder/out/guidance-a1.md"
-  if retry=$("$kw" accept "$folder" guidance); then exit 1; else [ "$?" -eq 1 ]; fi
+  if retry=$("$kw" accept "$folder" guidance 1); then exit 1; else [ "$?" -eq 1 ]; fi
   case "$retry" in 'retry: '*RESULT*) ;; *) exit 1 ;; esac
   printf 'Tests passed.\nRESULT: PASSED\n' > "$folder/out/guidance-a2.md"
-  "$kw" accept "$folder" guidance
+  "$kw" accept "$folder" guidance 2
 fi
 # Codex sessions as the cooks left them: by the worktree they ran in and
 # the output file their ticket named.
@@ -273,16 +273,26 @@ touch -t 202001010000 "$sessions/rollout-copy-a1-$(basename "$worktree").jsonl"
 echo '{{"agents":[{{"name":"shape-a2","model":null,"effort":null}},{{"name":"shape-a1","model":"gpt-6.1-sol","effort":"medium"}}]}}' > "{k}/status"
 if [ -f "$folder/prompts/intent.md" ]; then
   printf 'Inferred intent: Add b.\nMinimal fix estimate: 3 net LOC\nSmaller fix sketch: Add the file.\n' > "$folder/out/intent-a1.md"
-  "$kw" accept "$folder" intent
+  "$kw" accept "$folder" intent 1
+fi
+# A test's step whose cook never starts.
+skip=$(cat "{k}/never-starts" 2>/dev/null || true)
+if [ -n "$skip" ]; then
+  for a in 1 2; do
+    case $skip in copy) echo 'Half a review.' ;; esac > "$folder/out/$skip-a$a.md"
+    echo 'tmux: create window failed: fork failed' > "$folder/out/$skip-a$a.ended.txt"
+    "$kw" accept "$folder" "$skip" $a --ended || true
+  done
+  "$kw" accept "$folder" "$skip" --gave-up
 fi
 for step in contract-drift copy data-integrity security shape tests; do
-  if [ -f "$folder/prompts/$step.md" ]; then
+  if [ "$step" != "$skip" ] && [ -f "$folder/prompts/$step.md" ]; then
     echo 'No probes.' > "$folder/out/$step-a1.md"
-    "$kw" accept "$folder" "$step"
+    "$kw" accept "$folder" "$step" 1
   fi
 done
 printf 'The change is ready.\n\nVERDICT: APPROVE\n' > "$folder/out/aggregator-a1.md"
-"$kw" accept "$folder" aggregator
+"$kw" accept "$folder" aggregator 1
 echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"
 "#,
                 env!("CARGO_BIN_EXE_knightwatch"),
@@ -629,6 +639,42 @@ fn a_push_during_the_review_saves_and_posts_nothing() {
     stopped(&["review", "pr", &url]);
     assert!(!fx.kh.join("posts").exists());
     println!("head moved to {moved}: exit 2, nothing saved or posted");
+}
+
+#[test]
+fn a_step_that_ended_without_output_posts_nothing_and_is_not_reused() {
+    let fx = Fx::new();
+    fx.install_approving_sous();
+    let url = URL.to_string();
+    // A specialist the verdict needs leaves a draft; a pre-pass, a blank file.
+    for step in ["copy", "dead-code-search"] {
+        fs::write(fx.kh.join("never-starts"), step).unwrap();
+        let out = fx.command().args(["review", "pr", &url]).output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            (&result["verdict"], &result["comment"], &result["reasons"]),
+            (
+                &json!("NOT APPROVED"),
+                &Value::Null,
+                &json!([{"code": "review_infra_failed",
+                    "message": format!("Review steps ended without output: {step} (tmux: create window failed: fork failed).")}])
+            )
+        );
+        assert!(!fx.kh.join("posts").exists());
+        let report = Path::new(result["report"].as_str().unwrap());
+        assert!(report.with_file_name("comment.md").is_file());
+    }
+    // Once cooks start again, the next review runs afresh, with an intent
+    // and budget of its own.
+    fs::remove_file(fx.kh.join("never-starts")).unwrap();
+    let again = fx.answer(&["review", "pr", &url, "--no-post"], "Adds b.");
+    assert_eq!(again["verdict"], "APPROVED");
+    let folder = Path::new(again["report"].as_str().unwrap())
+        .parent()
+        .unwrap();
+    let plan: Value = serde_json::from_slice(&fs::read(folder.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(plan["frozen_intent"], Value::Null);
 }
 
 #[test]
