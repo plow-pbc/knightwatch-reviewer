@@ -143,7 +143,8 @@ fn run(args: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         ["-V" | "--version"] => {
-            println!("knightwatch {}", env!("CARGO_PKG_VERSION"));
+            let build = option_env!("KNIGHTWATCH_BUILD_NUMBER").unwrap_or("local");
+            println!("knightwatch {} ({build})", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
         ["review", "pr", url, ref flags @ ..] => {
