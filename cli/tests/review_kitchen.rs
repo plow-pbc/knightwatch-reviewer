@@ -279,7 +279,7 @@ fi
 skip=$(cat "{k}/never-starts" 2>/dev/null || true)
 if [ -n "$skip" ]; then
   for a in 1 2; do
-    : > "$folder/out/$skip-a$a.md"
+    case $skip in copy) echo 'Half a review.' ;; esac > "$folder/out/$skip-a$a.md"
     echo 'tmux: create window failed: fork failed' > "$folder/out/$skip-a$a.ended.txt"
     "$kw" accept "$folder" "$skip" $a --ended || true
   done
@@ -646,7 +646,7 @@ fn a_step_that_ended_without_output_posts_nothing_and_is_not_reused() {
     let fx = Fx::new();
     fx.install_approving_sous();
     let url = URL.to_string();
-    // A specialist the verdict needs, and a pre-pass it doesn't.
+    // A specialist the verdict needs leaves a draft; a pre-pass, a blank file.
     for step in ["copy", "dead-code-search"] {
         fs::write(fx.kh.join("never-starts"), step).unwrap();
         let out = fx.command().args(["review", "pr", &url]).output().unwrap();
@@ -662,6 +662,8 @@ fn a_step_that_ended_without_output_posts_nothing_and_is_not_reused() {
             )
         );
         assert!(!fx.kh.join("posts").exists());
+        let report = Path::new(result["report"].as_str().unwrap());
+        assert!(report.with_file_name("comment.md").is_file());
     }
     // Once cooks start again, the next review runs afresh, with an intent
     // and budget of its own.
