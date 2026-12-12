@@ -154,7 +154,9 @@ esac
             ),
         );
         // Compose containers from the review's worktree, its api/ folder, a
-        // sibling folder sharing its prefix, and elsewhere.
+        // sibling folder sharing its prefix, and elsewhere; the first two use
+        // their project's volume and network, an operator's volume, another
+        // project's volume and docker's bridge.
         script(
             &bin.join("docker"),
             &format!(
@@ -163,8 +165,10 @@ echo "$*" >> "{k}/docker-calls"
 wt=$(ls -d "$HOME"/.knightwatch/work/acme/widgets/pr-7/*/ | head -1)
 wt=${{wt%/}}
 case "$1" in
-  ps) printf 'c1\t%s\nc2\t%s/api\nc3\t%s-other\nc4\t/elsewhere\n' "$wt" "$wt" "$wt" ;;
-  inspect) printf 'volume kw_db\nnetwork kw_default\nnetwork kw_default\n' ;;
+  ps) printf 'c1\t%s\tkw\nc2\t%s/api\tkw\nc3\t%s-other\tkw\nc4\t/elsewhere\tkw\n' "$wt" "$wt" "$wt" ;;
+  inspect) printf 'volume kw_db\nvolume ops_data\nvolume x_db\nnetwork kw_default\nnetwork bridge\n' ;;
+  volume) printf 'kw_db\tkw\nops_data\t\nx_db\tx\n' ;;
+  network) printf 'kw_default\tkw\nbridge\t\n' ;;
 esac
 "#
             ),
@@ -357,10 +361,20 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
         .collect();
     assert_eq!(
         calls,
-        ["ps", "inspect", "rm", "volume", "network"],
+        [
+            "ps", "inspect", "rm", "volume", "volume", "network", "network"
+        ],
         "{docker}"
     );
-    assert!(docker.contains(" c1 c2\nrm -f -v c1 c2\nvolume rm kw_db\nnetwork rm kw_default\n"));
+    assert!(docker.contains(" c1 c2\nrm -f -v c1 c2\n"), "{docker}");
+    assert!(
+        docker.contains(" kw_db ops_data x_db\nvolume rm kw_db\n"),
+        "{docker}"
+    );
+    assert!(
+        docker.ends_with(" bridge kw_default\nnetwork rm kw_default\n"),
+        "{docker}"
+    );
     let checked = fx.answer(&["check", &url], "Adds b.");
     assert_eq!(first["verdict"], "APPROVED");
     assert_eq!(checked["verdict"], first["verdict"]);
