@@ -210,14 +210,14 @@ fn a_cook_that_ended_without_output_carries_kitchens_reason() {
         r.accept(&[step, &n.to_string(), "--ended"])
     };
     // Only the named attempt is checked: attempt 1's rejected output doesn't
-    // stand in for an attempt 2 that wrote none, or a blank file and ended.
+    // stand in for an attempt 2 that wrote none, or a draft and ended.
     r.out("copy-a1.md", "no format\n");
     retry(r.accept(&["copy", "1"]));
     assert_eq!(
         retry(r.accept(&["copy", "2"])),
         "no output file out/copy-a2.md"
     );
-    r.out("copy-a2.md", " \n");
+    r.out("copy-a2.md", "Half a review.\n");
     assert_eq!(
         ended("copy", 2, &format!("{why}\nClock out and rehire.\n")),
         (1, format!("ended: {why} Clock out and rehire.\n"))
@@ -233,7 +233,6 @@ fn a_cook_that_ended_without_output_carries_kitchens_reason() {
     assert_eq!(ended("intent", 1, "interrupted"), (0, "ok\n".into()));
     let ended = knightwatch::accept::ended(&r.folder).unwrap();
     assert_eq!(ended.keys().collect::<Vec<_>>(), ["copy"]);
-    // An unreadable log is an error, not "nothing ended".
     let unreadable = Review::new();
     fs::create_dir(unreadable.folder.join("accept.log")).unwrap();
     assert!(knightwatch::accept::ended(&unreadable.folder).is_err());

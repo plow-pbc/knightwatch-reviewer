@@ -307,7 +307,7 @@ pub fn finalize(
     fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
     // A PR's comment. The final review is already shown, and the guided
     // run's report, which may print anything the commands did, stays local.
-    let md = if link.is_some() && ended.is_empty() {
+    let md = if link.is_some() {
         let mut steps = Vec::new();
         for step in plan
             .steps()
@@ -357,7 +357,7 @@ pub fn finalize(
     if let Some(md) = &md {
         let _ = save(&folder.join("comment.md"), md);
     }
-    Ok((result, md))
+    Ok((result, md.filter(|_| ended.is_empty())))
 }
 
 /// Writes `text` to `path` whole or not at all: a temp file beside it,

@@ -85,9 +85,7 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
     };
     let out = folder.join("out");
     let path = out.join(format!("{step}-a{n}.md"));
-    // A cook that ended may leave a blank file: that is no output either.
-    let text = read_optional(&path)?.filter(|t| !(ended && t.trim().is_empty()));
-    let outcome = match text {
+    let mut outcome = match read_optional(&path)? {
         Some(text) => {
             crate::models::record(folder, &plan, step, n)?;
             let outcome = check_and_stage(&plan, folder, step, &text)?;
@@ -96,13 +94,14 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
             }
             outcome
         }
-        None if ended => {
-            let why = read_optional(&out.join(format!("{step}-a{n}.ended.txt")))?;
-            let why = why.filter(|w| !w.trim().is_empty());
-            Outcome::Ended(why.map_or("kitchen gave no reason".into(), |w| w.trim().into()))
-        }
         None => Outcome::Retry(format!("no output file out/{step}-a{n}.md")),
     };
+    // A cook that ended left no output, or only a draft: kitchen says why.
+    if ended && matches!(outcome, Outcome::Retry(_)) {
+        let why = read_optional(&out.join(format!("{step}-a{n}.ended.txt")))?
+            .filter(|w| !w.trim().is_empty());
+        outcome = Outcome::Ended(why.map_or("kitchen gave no reason".into(), |w| w.trim().into()));
+    }
     log(folder, step, Some(n), &outcome)?;
     Ok(outcome)
 }
