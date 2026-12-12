@@ -1,13 +1,13 @@
 #!/bin/sh
 # Installs the latest knightwatch release as ~/.local/bin/knightwatch, once;
-# after that, knightwatch update keeps it current:
-#   curl -q -fsSL https://github.com/plow-pbc/knightwatch-reviewer/releases/latest/download/install.sh | sh
+# after that, ~/.local/bin/knightwatch update keeps it current:
+#   f=$(mktemp) && curl -q -fsSL https://github.com/plow-pbc/knightwatch-reviewer/releases/latest/download/install.sh -o "$f" && sh "$f"
 set -eu
 url=https://github.com/plow-pbc/knightwatch-reviewer/releases/latest/download
 asset=knightwatch-darwin-arm64
 dest="$HOME/.local/bin"
 if [ -e "$dest/knightwatch" ]; then
-    echo "install.sh: $dest/knightwatch exists; run knightwatch update instead" >&2
+    echo "install.sh: $dest/knightwatch exists; run $dest/knightwatch update instead" >&2
     exit 1
 fi
 mkdir -p "$dest"
