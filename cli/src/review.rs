@@ -119,7 +119,7 @@ pub fn run(
 
     // The sous starts in the review folder, so Claude Code must trust it,
     // which it does when the user has trusted a folder above it.
-    let session = kitchen.open(&folder.path).map_err(|e| {
+    let session = kitchen.open(&folder.path, home).map_err(|e| {
         format!(
             "{}. If Claude Code is asking whether to trust the review folder, trust {} once: run claude there and answer yes",
             e.trim_end_matches('.'),

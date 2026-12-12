@@ -4,7 +4,7 @@
 //! kitchen names its wiki after that folder instead of the reviewed repo's
 //! `origin`: the review kitchen never sees the repo's wiki.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -13,31 +13,32 @@ pub const MIN_RELEASE: u32 = 29;
 
 /// The review kitchen's `.kitchen.json`, keeping review agents closer to
 /// hosted's. The sous loses the plow and switchboard plugins, MCP servers of
-/// those names, and claude.ai connectors. The Codex cooks lose only the two
-/// plugins: Codex has no list of denied servers, and an `mcp_servers` entry
-/// naming a server the user hasn't registered stops the cook's hire.
-pub const AGENT_SETTINGS: &str = r#"{
-  "sous": {
-    "claude": {
-      "settings": {
-        "enabledPlugins": { "plow@plow": false, "switchboard@switchboard": false },
-        "deniedMcpServers": [{ "serverName": "plow" }, { "serverName": "switchboard" }],
-        "disableClaudeAiConnectors": true
-      }
-    }
-  },
-  "cooks": {
-    "codex": {
-      "config": {
-        "plugins": {
-          "plow@plow": { "enabled": false },
-          "switchboard@switchboard": { "enabled": false }
-        }
-      }
-    }
-  }
+/// those names, and claude.ai connectors. The Codex cooks lose those two
+/// plugins (Codex has no list of denied servers, and an `mcp_servers` entry
+/// naming a server the user hasn't registered stops the cook's hire), the
+/// user's hooks, and the Rex skill: Codex's shared daemon may have started
+/// in a Rex terminal, so a Rex session hook tells every cook about panes.
+/// Kitchen already keeps Rex's variables from the sous and cooks' commands.
+pub fn agent_settings(home: &Path) -> Value {
+    let codex_home =
+        std::env::var_os("CODEX_HOME").map_or_else(|| home.join(".codex"), PathBuf::from);
+    let off = |dir: PathBuf| json!({ "path": dir.join("rex/SKILL.md"), "enabled": false });
+    json!({
+        "sous": { "claude": { "settings": {
+            "enabledPlugins": { "plow@plow": false, "switchboard@switchboard": false },
+            "deniedMcpServers": [{ "serverName": "plow" }, { "serverName": "switchboard" }],
+            "disableClaudeAiConnectors": true
+        } } },
+        "cooks": { "codex": { "config": {
+            "plugins": {
+                "plow@plow": { "enabled": false },
+                "switchboard@switchboard": { "enabled": false }
+            },
+            "features": { "hooks": false },
+            "skills": { "config": [off(home.join(".agents/skills")), off(codex_home.join("skills"))] }
+        } } }
+    })
 }
-"#;
 
 pub struct Kitchen {
     pub program: PathBuf,
@@ -115,9 +116,9 @@ impl Kitchen {
     }
 
     /// Opens a detached kitchen in `folder` and finds its ID.
-    pub fn open(&self, folder: &Path) -> Result<Session<'_>, String> {
+    pub fn open(&self, folder: &Path, home: &Path) -> Result<Session<'_>, String> {
         let settings = folder.join(".kitchen.json");
-        fs::write(&settings, AGENT_SETTINGS)
+        fs::write(&settings, format!("{:#}\n", agent_settings(home)))
             .map_err(|e| format!("couldn't write {}: {e}", settings.display()))?;
         let opened = self.run(Some(folder), &["open", "--detach"]);
         // A failed open can still leave a kitchen running in the folder;
