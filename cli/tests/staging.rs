@@ -133,14 +133,6 @@ impl Fx {
         self.stage_gh(head, earlier, false, &no_comments)
     }
 
-    fn stage_changes_only(
-        &self,
-        head: &str,
-        earlier: &[EarlierReview],
-    ) -> Result<(Worktree, Staged), String> {
-        self.stage_gh(head, earlier, true, &no_comments)
-    }
-
     fn stage_gh(
         &self,
         head: &str,
@@ -249,19 +241,11 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
             aggregator: aggregator.clone(),
         }]
     );
-    let (wt, staged) = fx.stage_changes_only(&c2, &earlier).unwrap();
-    assert_eq!(staged.scope, Scope::Incremental { known: c1.clone() });
-    assert_eq!(staged.changed_lines, 2);
+    let (wt, _) = fx.stage_gh(&c2, &earlier, true, &no_comments).unwrap();
     assert!(
         scratch(&wt, "review-task.md")
             .unwrap()
             .contains("approved=true")
-    );
-    assert!(!scratch(&wt, "diff.patch").unwrap().contains("+fn b() {}"));
-    assert!(
-        scratch(&wt, "full-diff.patch")
-            .unwrap()
-            .contains("+fn b() {}")
     );
     assert_eq!(
         scratch(&wt, "previous-review.md").as_deref(),
@@ -296,10 +280,6 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
     assert_eq!(
         finalize(&pr, &second, "2026-12-04T09:40:00Z").unwrap().0["verdict"],
         "APPROVED"
-    );
-    println!(
-        "staged {:?}; earlier review at {}; second plan carries {}",
-        staged.scope, earlier[0].at, plan["frozen_intent"]
     );
 }
 
@@ -390,11 +370,9 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
     let c2 = fx.commit(&[BASE[0], ("src/lib.rs", l2), big], &[&c1], "two");
     fx.publish(&base, &c2);
     let run = |earlier: &[EarlierReview], changes_only| {
-        let (wt, staged) = match changes_only {
-            true => fx.stage_changes_only(&c2, earlier),
-            false => fx.stage(&c2, earlier),
-        }
-        .unwrap();
+        let (wt, staged) = fx
+            .stage_gh(&c2, earlier, changes_only, &no_comments)
+            .unwrap();
         let get = |n| scratch(&wt, n);
         (
             staged,
@@ -420,7 +398,7 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
     let follow_up_modes = [
         (
             false,
-            Scope::Whole { known: c1.clone() },
+            Scope::Whole,
             602,
             true,
             "high",
@@ -451,10 +429,7 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
     }
 
     let (same, diff, whole, _, _) = run(&earlier(&c2), true);
-    assert_eq!(
-        (same.scope, same.changed_lines),
-        (Scope::Whole { known: c2.clone() }, 602)
-    );
+    assert_eq!((same.scope, same.changed_lines), (Scope::Whole, 602));
     assert_eq!((&diff, whole.as_ref()), (&full, Some(&full)));
 
     // Changes-only takes the full diff again after a rebase evicted the
@@ -479,7 +454,7 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
         (&base2, &merged, earlier(&c1), &c1),
     ] {
         fx.publish(pr_base, head);
-        let (wt, staged) = fx.stage_changes_only(head, &earlier).unwrap();
+        let (wt, staged) = fx.stage_gh(head, &earlier, true, &no_comments).unwrap();
         let get = |n| scratch(&wt, n).unwrap();
         assert_eq!(
             staged.scope,

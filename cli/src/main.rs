@@ -31,8 +31,10 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       saved. GitHub checks are not read: --guidance is the only way to run
       tests during review. A re-review covers the whole PR, as hosted's
       /srosro-review; --changes-only reviews only what changed since the
-      last complete review, as /srosro-update-review. Guidance text
-      appears in the PR comment:
+      CLI's latest complete review of the PR, as /srosro-update-review,
+      or the full diff when there is no clean delta (a rebase, a merge, a
+      new base, or the same head again). Guidance text appears in the PR
+      comment:
         knightwatch review pr https://github.com/acme/app/pull/7 \\
           --guidance \"run just test\"
   knightwatch review branch [--head COMMIT] [--base REF]
