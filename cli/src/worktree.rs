@@ -138,40 +138,40 @@ impl Worktree {
 }
 
 /// Removes the docker compose containers started in `dir` or below it, such
-/// as a test's database, freeing their ports, then the networks they were
-/// attached to that their compose project made, which docker keeps while any
-/// container uses them. Volumes stay. Without docker, nothing.
+/// as a test's database, freeing their ports, then each one's networks that
+/// its compose project made, which docker keeps while any container uses
+/// them: those it was on, or was configured for if it failed to start.
+/// Volumes stay. Without docker, nothing.
 fn compose_down(dir: &str) {
     let docker = |args: &[&str]| match Command::new("docker").args(args).output() {
         Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
         Err(_) => String::new(),
     };
-    let project = "{{.Label \"com.docker.compose.project\"}}";
     let label = "label=com.docker.compose.project.working_dir";
-    let format = format!(
-        "{{{{.ID}}}}\t{{{{.Label \"com.docker.compose.project.working_dir\"}}}}\t{project}"
-    );
-    let listed = docker(&["ps", "-a", "--filter", label, "--format", &format]);
+    let format = "{{.ID}}\t{{.Label \"com.docker.compose.project.working_dir\"}}";
+    let listed = docker(&["ps", "-a", "--filter", label, "--format", format]);
     let under = |wd: &str| wd == dir || wd.starts_with(&format!("{dir}/"));
-    let (ids, projects): (Vec<&str>, BTreeSet<&str>) = (listed.lines())
-        .filter_map(|l| match l.split('\t').collect::<Vec<_>>()[..] {
-            [id, wd, project] if under(wd) => Some((id, project)),
-            _ => None,
-        })
-        .unzip();
+    let ids: Vec<&str> = (listed.lines())
+        .filter_map(|l| l.split_once('\t').filter(|(_, wd)| under(wd)))
+        .map(|(id, _)| id)
+        .collect();
     if ids.is_empty() {
         return;
     }
-    let attached = "{{range .NetworkSettings.Networks}}{{.NetworkID}}{{println}}{{end}}";
-    let attached = docker(&[&["inspect", "--format", attached][..], &ids].concat());
-    let attached: BTreeSet<&str> = attached.lines().collect();
+    // Each container's network IDs and configured network name, with its project.
+    let on = "{{$p := index .Config.Labels \"com.docker.compose.project\"}}\
+        {{.HostConfig.NetworkMode}}\t{{$p}}{{println}}\
+        {{range .NetworkSettings.Networks}}{{.NetworkID}}\t{{$p}}{{println}}{{end}}";
+    let on = docker(&[&["inspect", "--format", on][..], &ids].concat());
+    let on: BTreeSet<(&str, &str)> = on.lines().filter_map(|l| l.split_once('\t')).collect();
     docker(&[&["rm", "-f"][..], &ids].concat());
-    let format = format!("{{{{.ID}}}}\t{project}");
-    let listed = docker(&["network", "ls", "--no-trunc", "--format", &format]);
+    let format = "{{.ID}}\t{{.Name}}\t{{.Label \"com.docker.compose.project\"}}";
+    let listed = docker(&["network", "ls", "--no-trunc", "--format", format]);
     let networks: Vec<&str> = (listed.lines())
-        .filter_map(|l| l.split_once('\t'))
-        .filter(|(id, p)| attached.contains(id) && projects.contains(p))
-        .map(|(name, _)| name)
+        .filter_map(|l| match l.split('\t').collect::<Vec<_>>()[..] {
+            [id, name, p] if on.contains(&(id, p)) || on.contains(&(name, p)) => Some(id),
+            _ => None,
+        })
         .collect();
     if !networks.is_empty() {
         docker(&[&["network", "rm"][..], &networks].concat());
