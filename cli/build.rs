@@ -4,14 +4,15 @@
 
 use std::process::Command;
 
-/// What the binary is built from, ../prompts and ../lib included.
-const INPUTS: [&str; 6] = [
+/// What the binary is built from, including what it embeds from ../prompts and ../lib.
+const INPUTS: [&str; 7] = [
     "build.rs",
     "src",
     "Cargo.toml",
     "Cargo.lock",
     "../prompts",
-    "../lib",
+    "../lib/pipeline.py",
+    "../lib/prior-art-grep.sh",
 ];
 
 fn git(args: &[&str]) -> Option<String> {
