@@ -16,24 +16,25 @@ pub fn pr_dir(home: &Path, url: &PrUrl) -> PathBuf {
         .join(format!("pr-{}", url.number))
 }
 
+/// Opens `name` under ~/.knightwatch/locks, unlocked.
+pub(crate) fn open_lock(home: &Path, name: &Path) -> Result<fs::File, String> {
+    let path = home.join(".knightwatch/locks").join(name);
+    let fail = |e: std::io::Error| format!("couldn't lock {}: {e}", path.display());
+    fs::create_dir_all(path.parent().unwrap()).map_err(fail)?;
+    let mut open = fs::OpenOptions::new();
+    open.create(true).write(true).truncate(false);
+    open.open(&path).map_err(fail)
+}
+
 /// Waits while another process holds the PR's review lock, then holds it
 /// until the returned file is closed; the kernel releases it on any exit.
 pub fn lock_pr(home: &Path, url: &PrUrl) -> Result<fs::File, String> {
-    let dir = home.join(".knightwatch/locks").join(url.dir());
-    let path = dir.join(format!("pr-{}.lock", url.number));
-    let fail = |e: std::io::Error| format!("couldn't lock {}: {e}", path.display());
-    fs::create_dir_all(&dir).map_err(fail)?;
-    let open = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(&path);
-    let file = open.map_err(fail)?;
+    let file = open_lock(home, &url.dir().join(format!("pr-{}.lock", url.number)))?;
     let mut told = false;
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(file),
-            Err(fs::TryLockError::Error(e)) => return Err(fail(e)),
+            Err(fs::TryLockError::Error(e)) => return Err(format!("couldn't lock the PR: {e}")),
             Err(fs::TryLockError::WouldBlock) if !std::mem::replace(&mut told, true) => {
                 eprintln!("knightwatch: waiting for the review of this PR already running");
             }

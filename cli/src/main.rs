@@ -4,7 +4,9 @@ use knightwatch::kitchen::Kitchen;
 use knightwatch::pr::{self, PrUrl};
 use knightwatch::prompts;
 use knightwatch::target::Target;
-use knightwatch::{branch, github, merge, print_error, print_result, review, status, storage};
+use knightwatch::{
+    branch, github, merge, print_error, print_result, review, status, storage, update,
+};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -57,6 +59,11 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       as cli but never makes a PR ready. GitHub still decides the merge: a
       required human review or an out-of-date branch can still block it.
       Sign in with gh to run status.
+  knightwatch update [--force]
+      Replace this executable with the latest release from GitHub if it
+      is newer (--force: whatever this build is, even a local one), after
+      checking its sha256. While any review runs it changes nothing and
+      says so. Exit 0 unless it failed.
 
 Running it as an agent:
   A review runs in a private kitchen of its own (yours gets no tickets or
@@ -69,7 +76,7 @@ Running it as an agent:
   repeat. Branch reviews run side by side. Never run merge without the
   human's explicit OK for that PR; APPROVED is not permission to merge.
 
-Output: one JSON object on stdout.
+Output: all commands except update print one JSON object on stdout.
   review  pr, head_sha, verdict, reasons, pending (leftovers on an
           approval), report (the HTML report's path), findings (the final
           editor's review, accepted/aggregator.md, or null), comment (the
@@ -145,6 +152,17 @@ fn run(args: &[String]) -> Result<i32, String> {
         ["-V" | "--version"] => {
             let build = option_env!("KNIGHTWATCH_BUILD_NUMBER").unwrap_or("local");
             println!("knightwatch {} ({build})", env!("CARGO_PKG_VERSION"));
+            Ok(0)
+        }
+        ["update", ref flags @ ..] => {
+            let flags = parse_flags(flags, &[], &["--force"]).ok_or_else(|| unrecognized(&args))?;
+            let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+            let exe = std::env::current_exe().and_then(|e| e.canonicalize());
+            let exe = exe.map_err(|e| format!("couldn't find this executable: {e}"))?;
+            let build = option_env!("KNIGHTWATCH_BUILD_NUMBER").and_then(|b| b.parse().ok());
+            let force = flags.contains_key("--force");
+            let said = update::run(Path::new(&home), &exe, build, force, &update::curl)?;
+            println!("knightwatch: {said}");
             Ok(0)
         }
         ["review", "pr", url, ref flags @ ..] => {
@@ -235,6 +253,7 @@ fn review(
     // push while waiting is reviewed rather than refused.
     let watch = Watch::new(&stop, None);
     let _lock = pr.map(|url| storage::lock_pr(&home, url)).transpose()?;
+    let _running = update::hold_for_review(&home)?;
     let target = &look_up()?;
     drop(watch);
     let pr_url = target.pr_url();

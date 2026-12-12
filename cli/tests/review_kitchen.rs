@@ -1093,6 +1093,30 @@ fn a_branch_review_is_pinned_advisory_and_asks_github_only_twice() {
 }
 
 #[test]
+fn pr_and_branch_reviews_keep_update_from_replacing_the_binary() {
+    let fx = Fx::new();
+    fx.install_approving_sous();
+    let tried = fx.kh.join("update-tried");
+    let during = format!(
+        // No curl on PATH: an update that went ahead would fail.
+        "#!/bin/sh\nPATH=/var/empty '{}' update --force >> '{}'\n",
+        env!("CARGO_BIN_EXE_knightwatch"),
+        tried.display()
+    );
+    script(&fx.kh.join("during"), &during);
+    fx.answer(&["review", "pr", URL], "Adds b.");
+    checkout(&fx);
+    let out = fx.in_checkout(&["review", "branch"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let skipped = "knightwatch: a review is running; update skipped\n";
+    assert_eq!(fs::read_to_string(tried).unwrap(), skipped.repeat(2));
+}
+
+#[test]
 fn wrong_review_forms_and_branch_refusals_exit_2_with_one_line() {
     let fx = Fx::new();
     let checkout = checkout(&fx);
@@ -1104,7 +1128,14 @@ fn wrong_review_forms_and_branch_refusals_exit_2_with_one_line() {
             (Some(2), 1),
             "{args:?}: {stderr}"
         );
-        assert!(!stderr.contains("SECRET") && !fx.home.join(".knightwatch").exists());
+        assert!(!stderr.contains("SECRET"));
+        let mut made = fs::read_dir(fx.home.join(".knightwatch"))
+            .into_iter()
+            .flatten();
+        assert!(
+            made.all(|e| e.unwrap().file_name() == "locks"),
+            "only update's lock"
+        );
         stderr
     };
     assert!(refused(&["review", URL]).contains("knightwatch review branch [--head COMMIT]"));
