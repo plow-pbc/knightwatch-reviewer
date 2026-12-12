@@ -265,7 +265,7 @@ pub fn finalize(
             .collect();
         reasons.push(Reason::new(
             INFRA_FAILED,
-            format!("Review steps ended without output: {}.", why.join("; ")),
+            format!("Review steps did not finish: {}.", why.join("; ")),
         ));
     }
     if !missing.is_empty() {

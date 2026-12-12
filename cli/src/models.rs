@@ -22,20 +22,29 @@ pub struct StepModel {
     pub source: Option<String>,
 }
 
-/// Records what `<step>-a<attempt>` ran on.
-pub fn record(folder: &Path, plan: &Plan, step: &str, attempt: u32) -> Result<(), String> {
+/// Records what `<step>-a<attempt>` ran on. An `ended` cook may never have
+/// started, so it is recorded only when its own Codex session shows it ran.
+pub fn record(
+    folder: &Path,
+    plan: &Plan,
+    step: &str,
+    attempt: u32,
+    ended: bool,
+) -> Result<(), String> {
     let cook = format!("{step}-a{attempt}");
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
     let codex = std::env::var_os("CODEX_HOME").map_or_else(|| home.join(".codex"), PathBuf::from);
-    let found = codex_session(&codex, folder, &plan.worktree, &cook)
-        .map(|ran| (ran, "codex"))
-        .or_else(|| {
-            Kitchen::from_env(&home)
-                .hired_with(folder, &cook)
-                .map(|hired| (hired, "kitchen"))
-        });
+    let ran = codex_session(&codex, folder, &plan.worktree, &cook);
+    if ended && ran.is_none() {
+        return Ok(());
+    }
+    let found = ran.map(|ran| (ran, "codex")).or_else(|| {
+        Kitchen::from_env(&home)
+            .hired_with(folder, &cook)
+            .map(|hired| (hired, "kitchen"))
+    });
     let ((model, effort), source) = match found {
         Some((ran, source)) => (ran, Some(source.to_string())),
         None => ((None, None), None),

@@ -35,6 +35,6 @@ For attempt 2 after a `retry`, end the ticket with: `Your previous attempt was r
 6. When every other step has ended, hire `aggregator` and accept it the same way.
 7. Clock out each cook as soon as its step's accept has run (`kitchen clock-out <name>`); acknowledge the interrupted reports that clock-outs send and do nothing else with them. When the aggregator has ended, or after step 5, write `FOLDER/result.json`:
 
-       {"done": true, "gave_up": ["<every step given up>"]}
+       {"done": true}
 
    Then reply exactly `SILENT` to your ticket. Hire nobody after that.
