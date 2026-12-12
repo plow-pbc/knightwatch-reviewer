@@ -1,10 +1,13 @@
-//! `knightwatch accept <review-folder> <step> [--gave-up]` (§3.4): checks a
-//! step's newest attempt as `lib/pipeline.py` does, then stages it. Only the
+//! `knightwatch accept <review-folder> <step> <attempt> [--ended]` or
+//! `... <step> --gave-up` (§3.4): checks an attempt's output as
+//! `lib/pipeline.py` does, then stages it. Only the
 //! review kitchen's sous runs it.
 
 use crate::complexity;
 use crate::plan::{Plan, put};
+use crate::storage::read_optional;
 use crate::{formats, guidance, prompts};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,6 +18,8 @@ pub enum Outcome {
     Ok,
     NoCriticNeeded,
     Retry(String),
+    /// The cook stopped before writing any output; why, as kitchen said.
+    Ended(String),
     GaveUp,
 }
 
@@ -24,13 +29,14 @@ impl Outcome {
             Outcome::Ok => "ok".into(),
             Outcome::NoCriticNeeded => "ok: no critic needed".into(),
             Outcome::Retry(why) => format!("retry: {}", why.replace('\n', " ")),
+            Outcome::Ended(why) => format!("ended: {}", why.replace('\n', " ")),
             Outcome::GaveUp => "gave up".into(),
         }
     }
 
     pub fn exit_code(&self) -> i32 {
         match self {
-            Outcome::Retry(_) => 1,
+            Outcome::Retry(_) | Outcome::Ended(_) => 1,
             _ => 0,
         }
     }
@@ -40,43 +46,63 @@ impl Outcome {
 const DEAD_CODE_FAILED: &str =
     "(dead-code pre-pass failed: gave up after two attempts — no evidence available)\n";
 
-pub fn accept(folder: &Path, step: &str, gave_up: bool) -> Result<Outcome, String> {
+/// What the sous saw of a step's attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Report {
+    /// Attempt N reported.
+    Done(u32),
+    /// Attempt N's cook stopped without reporting; kitchen's reason is in
+    /// `out/<step>-a<N>.ended.txt`.
+    Ended(u32),
+    GaveUp,
+}
+
+pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, String> {
     let plan = Plan::read(folder)?;
     if !plan.steps().iter().any(|s| s == step) {
         return Err(format!("{step:?} is not a step of this review's plan"));
     }
     let scratch = plan.scratch();
-    let (attempt, outcome) = if gave_up {
-        match step {
-            "dead-code-search" => put(&scratch.join("dead-code.md"), DEAD_CODE_FAILED)?,
-            "guidance" => guidance::stage(&scratch, "incomplete", "The guidance cook gave up.")?,
-            // An uncritiqued specialist must not reach the aggregator as a
-            // finished angle.
-            s if s.starts_with("critic-") => {
-                let _ = fs::remove_file(specialist_file(&scratch, &s["critic-".len()..]));
-            }
-            _ => {}
-        }
-        (None, Outcome::GaveUp)
-    } else {
-        match newest_attempt(folder, step)? {
-            None => (
-                None,
-                Outcome::Retry(format!("no output file for {step} in out/")),
-            ),
-            Some((n, path)) => {
-                crate::models::record(folder, &plan, step, n)?;
-                let text = fs::read_to_string(&path)
-                    .map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
-                let outcome = check_and_stage(&plan, folder, step, &text)?;
-                if !matches!(outcome, Outcome::Retry(_)) {
-                    put(&folder.join("accepted").join(format!("{step}.md")), &text)?;
+    let (n, ended) = match report {
+        Report::Done(n) => (n, false),
+        Report::Ended(n) => (n, true),
+        Report::GaveUp => {
+            match step {
+                "dead-code-search" => put(&scratch.join("dead-code.md"), DEAD_CODE_FAILED)?,
+                "guidance" => {
+                    guidance::stage(&scratch, "incomplete", "The guidance cook gave up.")?
                 }
-                (Some(n), outcome)
+                // An uncritiqued specialist must not reach the aggregator as a
+                // finished angle.
+                s if s.starts_with("critic-") => {
+                    let _ = fs::remove_file(specialist_file(&scratch, &s["critic-".len()..]));
+                }
+                _ => {}
             }
+            log(folder, step, None, &Outcome::GaveUp)?;
+            return Ok(Outcome::GaveUp);
         }
     };
-    log(folder, step, attempt, &outcome)?;
+    let out = folder.join("out");
+    let path = out.join(format!("{step}-a{n}.md"));
+    let mut outcome = match read_optional(&path)? {
+        Some(text) => {
+            crate::models::record(folder, &plan, step, n)?;
+            let outcome = check_and_stage(&plan, folder, step, &text)?;
+            if !matches!(outcome, Outcome::Retry(_)) {
+                put(&folder.join("accepted").join(format!("{step}.md")), &text)?;
+            }
+            outcome
+        }
+        None => Outcome::Retry(format!("no output file out/{step}-a{n}.md")),
+    };
+    // A cook that ended left no output, or only a draft: kitchen says why.
+    if ended && matches!(outcome, Outcome::Retry(_)) {
+        let why = read_optional(&out.join(format!("{step}-a{n}.ended.txt")))?
+            .filter(|w| !w.trim().is_empty());
+        outcome = Outcome::Ended(why.map_or("kitchen gave no reason".into(), |w| w.trim().into()));
+    }
+    log(folder, step, Some(n), &outcome)?;
     Ok(outcome)
 }
 
@@ -155,20 +181,28 @@ fn specialist_file(scratch: &Path, angle: &str) -> PathBuf {
     scratch.join("specialists").join(format!("{angle}.md"))
 }
 
-/// `out/<step>-a<N>.md` with the highest N.
-fn newest_attempt(folder: &Path, step: &str) -> Result<Option<(u32, PathBuf)>, String> {
-    let out = folder.join("out");
-    let Ok(entries) = fs::read_dir(&out) else {
-        return Ok(None);
-    };
-    Ok(entries
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let (s, n) = name.strip_suffix(".md")?.rsplit_once("-a")?;
-            (s == step).then(|| n.parse::<u32>().ok().map(|n| (n, e.path())))?
-        })
-        .max_by_key(|(n, _)| *n))
+/// `accept.log`'s `<time> <step> <attempt> <outcome>` lines, as step and
+/// outcome.
+pub fn log_entries(log: &str) -> impl Iterator<Item = (&str, &str)> {
+    log.lines().filter_map(|line| {
+        let mut parts = line.splitn(4, ' ').skip(1);
+        Some((parts.next()?, parts.nth(1)?))
+    })
+}
+
+/// Each step whose last attempt before any giving up ended without running,
+/// with kitchen's reason.
+pub fn ended(folder: &Path) -> Result<BTreeMap<String, String>, String> {
+    let log = read_optional(&folder.join("accept.log"))?.unwrap_or_default();
+    let mut ended = BTreeMap::new();
+    for (step, outcome) in log_entries(&log) {
+        match outcome.strip_prefix("ended: ") {
+            Some(why) => ended.insert(step.to_string(), why.to_string()),
+            None if outcome == "gave up" => None,
+            None => ended.remove(step),
+        };
+    }
+    Ok(ended)
 }
 
 fn log(folder: &Path, step: &str, attempt: Option<u32>, outcome: &Outcome) -> Result<(), String> {

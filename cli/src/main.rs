@@ -1,3 +1,4 @@
+use knightwatch::accept::Report;
 use knightwatch::child::Watch;
 use knightwatch::kitchen::Kitchen;
 use knightwatch::pr::{self, PrUrl};
@@ -65,8 +66,8 @@ Output: one JSON object on stdout.
   review  pr, head_sha, verdict, reasons, pending (leftovers on an
           approval), report (the HTML report's path), findings (the final
           editor's review, accepted/aggregator.md, or null), comment (the
-          URL of the comment posted; null if the verdict was already
-          posted, or, with a stderr line, if posting failed). A branch
+          posted comment's URL, or null if no comment was posted; stderr
+          says if posting failed). A branch
           review has pr and comment null, plus branch, base_sha and
           uncommitted_changes (true if uncommitted changes went unseen).
   check   pr, head_sha, verdict, reasons, findings, reviews (newest
@@ -90,6 +91,9 @@ Reasons, each {\"code\", \"message\"}, and what to do:
                      commit), review.
   review_incomplete  A reviewer's output never passed its format checks.
                      Run review again.
+  review_infra_failed  A review step ended without output. Nothing is
+                     posted. Fix the cause described in the message and
+                     run review again.
   no_review          (check, merge) The latest commit needs a review against
                      the current base branch. Run review pr.
   Exit 2 asking to trust the review folder: ask the human to trust
@@ -99,7 +103,8 @@ Results: ~/.knightwatch/repos/OWNER/REPO/pr-N (or branch)/SHA/REVIEW-ID/
   report.html             the report; give its path to the human
   accepted/aggregator.md  the final editor's review: what to act on
   accepted/STEP.md        each other reviewer's accepted output
-  accept.log              each output check: ok, retry (and why), gave up
+  accept.log              each output check: ok, retry or ended (and why),
+                          gave up
   models.json             each step's model and effort, as its cook ran
   verdict.json            the saved verdict
   posted.json             the verdict last posted to the PR, and its comment
@@ -167,8 +172,9 @@ fn run(args: &[String]) -> Result<i32, String> {
         ["check", url] => Ok(print_result(&storage::check(&PrUrl::parse(url)?)?)),
         ["merge", url] => merge(url, &[]),
         ["merge", url, "--", ref options @ ..] => merge(url, options),
-        ["accept", folder, step] => accept(folder, step, false),
-        ["accept", folder, step, "--gave-up"] => accept(folder, step, true),
+        ["accept", folder, step, "--gave-up"] => accept(folder, step, Report::GaveUp),
+        ["accept", folder, step, n] => accept(folder, step, Report::Done(attempt(n)?)),
+        ["accept", folder, step, n, "--ended"] => accept(folder, step, Report::Ended(attempt(n)?)),
         // Prints a step's assembled prompt for a PR; for development.
         ["prompt", step, url] => {
             let target = pr::look_up(&PrUrl::parse(url)?)?;
@@ -252,8 +258,8 @@ fn review(
     let _watch = Watch::new(&stop, None);
     // Posted unless this verdict of the review is already on the PR.
     let post = post && storage::posted_verdict(&folder).as_deref() != result["verdict"].as_str();
-    let to = pr_url.filter(|_| post);
-    result["comment"] = match to.map(|url| github::post_review(&pr::gh, url, &body)) {
+    let to = pr_url.zip(body).filter(|_| post);
+    result["comment"] = match to.map(|(url, body)| github::post_review(&pr::gh, url, &body)) {
         Some(Ok(url)) => {
             if let Err(e) = storage::record_post(&folder, &result["verdict"], &url) {
                 print_error(&e);
@@ -285,8 +291,13 @@ fn stop_on_signal() -> Result<Arc<AtomicBool>, String> {
 }
 
 /// For the review kitchen's sous: checks and stages a step's output.
-fn accept(folder: &str, step: &str, gave_up: bool) -> Result<i32, String> {
-    let outcome = knightwatch::accept::accept(Path::new(folder), step, gave_up)?;
+fn attempt(n: &str) -> Result<u32, String> {
+    n.parse()
+        .map_err(|_| format!("the attempt must be a number; got {n:?}"))
+}
+
+fn accept(folder: &str, step: &str, report: Report) -> Result<i32, String> {
+    let outcome = knightwatch::accept::accept(Path::new(folder), step, report)?;
     println!("{}", outcome.line());
     Ok(outcome.exit_code())
 }
