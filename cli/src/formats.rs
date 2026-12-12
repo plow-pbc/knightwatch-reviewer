@@ -10,8 +10,7 @@ use std::sync::LazyLock;
 static FENCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?ms)^```[^\n]*\n.*?^```[ \t]*$").unwrap());
 static PROBE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^### Probe (\d+)\b").unwrap());
-static PROBE_START: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^### Probe(?: |\r?$)").unwrap());
+static PROBE_START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^### Probe ").unwrap());
 static NO_PROBES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^No probes\.$").unwrap());
 static CRITIC_H2: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^## Critic counter-arguments\s*$").unwrap());
@@ -37,13 +36,6 @@ fn restore(mut text: String, fences: &[String]) -> String {
     text
 }
 
-fn ids(protected: &str) -> Vec<String> {
-    PROBE
-        .captures_iter(protected)
-        .map(|c| c[1].to_string())
-        .collect()
-}
-
 fn duplicates(ids: &[String]) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut dupes: Vec<String> = ids.iter().filter(|i| !seen.insert(*i)).cloned().collect();
@@ -53,7 +45,11 @@ fn duplicates(ids: &[String]) -> Vec<String> {
 
 /// The probe IDs a specialist raised.
 pub fn probe_ids(text: &str) -> Vec<String> {
-    ids(&protect(text).0)
+    blocks(&protect(text).0)
+        .1
+        .into_iter()
+        .filter_map(|(id, _)| id)
+        .collect()
 }
 
 /// `(id, block)` for each `### Probe ` block of protected text, after the
@@ -86,7 +82,8 @@ pub fn check_specialist(text: &str) -> Result<(), String> {
     let unfinished = |(id, block): &(Option<String>, &str)| {
         id.is_none() || block.lines().skip(1).all(|line| line.trim().is_empty())
     };
-    if blocks.iter().any(unfinished) {
+    // A bare '### Probe' line starts no block, but is a probe cut short.
+    if blocks.iter().any(unfinished) || p.lines().any(|l| l.trim_end() == "### Probe") {
         return Err("a probe is unfinished: each needs '### Probe N' and a body".into());
     }
     Ok(())
@@ -119,15 +116,16 @@ pub fn check_critic(specialist: &str, critic: &str) -> Result<(), String> {
             ),
         };
     }
-    let answered: Vec<String> = ids(&crit)
-        .into_iter()
-        .filter(|i| spec_ids.contains(i))
+    let (_, blocks) = blocks(&crit);
+    let answered: Vec<String> = blocks
+        .iter()
+        .filter_map(|(id, _)| id.clone())
+        .filter(|id| spec_ids.contains(id))
         .collect();
     let dupes = duplicates(&answered);
     if !dupes.is_empty() {
         return Err(format!("probes {dupes:?} are answered more than once"));
     }
-    let (_, blocks) = blocks(&crit);
     for id in &spec_ids {
         let Some((_, block)) = blocks.iter().find(|(b, _)| b.as_ref() == Some(id)) else {
             return Err(format!("probe {id} has no answer"));
@@ -336,6 +334,11 @@ mod tests {
             layer(PROBE, Some(&extra)),
             format!("{PROBE}\n\n---\n\n{ANSWER}")
         );
+        // A bare '### Probe' line inside an answer is the answer's text.
+        let bare = ANSWER.replace("**Evidence:**", "### Probe\n**Evidence:**");
+        assert!(check_critic(PROBE, &bare).is_ok());
+        let tail = format!("{extra}### Probe\nstale\n");
+        assert_eq!(layer(PROBE, Some(&tail)), layer(PROBE, Some(&extra)));
         // A probe header in a fenced sketch neither ends a block nor counts.
         let fenced = format!("{ANSWER}```\n### Probe 9\n```\n");
         assert_eq!(
