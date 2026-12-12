@@ -154,8 +154,9 @@ esac
             ),
         );
         // Compose containers from the review's worktree, its api/ folder, a
-        // sibling folder sharing its prefix, and elsewhere, and the networks
-        // of their project, another project and docker's bridge.
+        // sibling folder sharing its prefix, and elsewhere; the networks the
+        // first two are on, their project's and the bridge, and another
+        // network of their project and one of another project.
         script(
             &bin.join("docker"),
             &format!(
@@ -165,7 +166,8 @@ wt=$(ls -d "$HOME"/.knightwatch/work/acme/widgets/pr-7/*/ | head -1)
 wt=${{wt%/}}
 case "$1" in
   ps) printf 'c1\t%s\tkw\nc2\t%s/api\tkw\nc3\t%s-other\tx\nc4\t/elsewhere\tx\n' "$wt" "$wt" "$wt" ;;
-  network) printf 'kw_default\tkw\nx_default\tx\nbridge\t\n' ;;
+  inspect) printf 'n-kw\nn-bridge\nn-kw\n' ;;
+  network) printf 'n-kw\tkw\nn-kw2\tkw\nn-x\tx\nn-bridge\t\n' ;;
 esac
 "#
             ),
@@ -354,10 +356,12 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     // their project's network.
     let docker = fs::read_to_string(fx.kh.join("docker-calls")).unwrap();
     let (_ps, rest) = docker.split_once('\n').unwrap();
-    let network_ls = "network ls --format {{.Name}}\t{{.Label \"com.docker.compose.project\"}}";
+    let rest = rest.split_once(" c1 c2\n").unwrap().1;
+    let network_ls =
+        "network ls --no-trunc --format {{.ID}}\t{{.Label \"com.docker.compose.project\"}}";
     assert_eq!(
         rest,
-        format!("rm -f c1 c2\n{network_ls}\nnetwork rm kw_default\n")
+        format!("rm -f c1 c2\n{network_ls}\nnetwork rm n-kw\n")
     );
     let checked = fx.answer(&["check", &url], "Adds b.");
     assert_eq!(first["verdict"], "APPROVED");
