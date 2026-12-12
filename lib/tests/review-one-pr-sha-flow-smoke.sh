@@ -1711,7 +1711,7 @@ echo "security" > "$STATE12B/runs/$SEED12_ID/_wave_b_timeouts.txt"
 GH_STUB_TRUSTED_USERS="someuser" run_worker_in_state "$STATE12B" \
     "test-org/probe-repo" "1" "$NEW_PR_SHA" "feat/test" "Partial prior" "false" "someuser" || true
 RUN12B=$(find "$STATE12B/runs" -maxdepth 1 -type d -name 'test-org_probe-repo__1__*' ! -name "$SEED12_ID" | head -1)
-if ! grep -q "FULL PR diff" "$RUN12B/inputs/review-task.md" 2>/dev/null; then
+if ! cmp -s "$RUN12B/inputs/diff.patch" "$RUN12B/inputs/full-diff.patch"; then
     echo "FAIL: scenario 12b — review after a partial round narrowed to the incremental diff"
     [ -f "$RUN12B/run.log" ] && { echo "--- run.log ---"; tail -n 30 "$RUN12B/run.log"; }
     exit 1

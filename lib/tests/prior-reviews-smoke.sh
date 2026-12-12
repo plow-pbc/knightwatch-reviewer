@@ -182,11 +182,10 @@ if echo "$result" | grep -q "OTHER REPO review"; then
     exit 1
 fi
 
-# ---- scenario 6: latest_author_visible_review returns latest body ----
-# Single-seam regression fence for the round-7 BCR fix: PREV_BODY now
-# sources from runs/ via this helper instead of state.json. The helper
-# must return the LATEST author-visible review's body (last by timestamp),
-# skip the current run, and skip non-author-visible runs.
+# ---- scenario 6: _latest_author_visible_run_dir selects the latest round ----
+# The worker reads PREV_BODY/intent/sha/approved from this one run, so it must
+# be the LATEST author-visible run (last by timestamp), skipping the current
+# run and non-author-visible runs.
 #
 # Layout reuses scenarios 3 + 4c's runs (already in $TMPDIR/state/runs):
 #   T060000000Z (visible: legacy completed)        — review four body
@@ -199,8 +198,8 @@ fi
 #
 # Wait — scenario 3 made T100000000Z and T110000000Z, both completed. So
 # the LATEST visible is T110000000Z = "review two body". Verify that.
-echo "  scenario 6: latest_author_visible_review returns the most recent author-visible body..."
-result=$(latest_author_visible_review "$TMPDIR/state" "$REPO_SLUG" "$PR" "$current")
+echo "  scenario 6: _latest_author_visible_run_dir selects the most recent author-visible run..."
+result=$(cat "$(_latest_author_visible_run_dir "$TMPDIR/state" "$REPO_SLUG" "$PR" "$current")/agents/aggregator/output.md")
 if ! echo "$result" | grep -q "review two body"; then
     echo "FAIL: scenario 6 — latest body should be 'review two body' (T110000000Z), got:"
     echo "$result"
@@ -209,7 +208,7 @@ fi
 # Must not include earlier rounds' bodies (only the LATEST is returned —
 # unlike stage_prior_reviews which concatenates all).
 if echo "$result" | grep -q "review one body"; then
-    echo "FAIL: scenario 6 — earlier round leaked through; helper should return ONLY the latest"
+    echo "FAIL: scenario 6 — selected an earlier round instead of the latest"
     echo "$result"
     exit 1
 fi
@@ -218,8 +217,8 @@ fi
 # First review on the PR. previous-review.md staging keys off [ -s file ],
 # so empty output here flows through as "no previous-review.md content"
 # and the momentum gate correctly skips.
-echo "  scenario 7: latest_author_visible_review with no prior runs → empty..."
-result=$(latest_author_visible_review "$TMPDIR/state" "$REPO_SLUG" "999999" "$current")
+echo "  scenario 7: _latest_author_visible_run_dir with no prior runs → empty..."
+result=$(_latest_author_visible_run_dir "$TMPDIR/state" "$REPO_SLUG" "999999" "$current")
 if [ -n "$result" ]; then
     echo "FAIL: scenario 7 — expected empty for PR with no prior runs, got: $result"
     exit 1
@@ -268,54 +267,54 @@ if [ "$result" != "fedcba9876543210fedcba9876543210fedcba98" ]; then
     exit 1
 fi
 
-# ---- scenario 9: latest_author_visible_review_approved — VERDICT: APPROVE → true ----
-echo "  scenario 9: latest_author_visible_review_approved — APPROVE → true..."
-result=$(latest_author_visible_review_approved "$TMPDIR/state" "$REPO_SLUG" "$SHA_PR" "$shaq_current")
+# ---- scenario 9: review_approved_for_run — VERDICT: APPROVE → true ----
+echo "  scenario 9: review_approved_for_run — APPROVE → true..."
+result=$(review_approved_for_run "$sha_run_b")
 if [ "$result" != "true" ]; then
     echo "FAIL: scenario 9 — expected 'true' for VERDICT: APPROVE, got: '$result'"
     exit 1
 fi
 
-# ---- scenario 9b: latest_author_visible_review_approved — VERDICT: APPROVE — pending: ... → true ----
+# ---- scenario 9b: review_approved_for_run — VERDICT: APPROVE — pending: ... → true ----
 # Aggregator contract permits "VERDICT: APPROVE — pending: <items>". The
 # helper anchors on `^VERDICT: APPROVE` so the pending suffix doesn't
 # downgrade the verdict to "false" (a false-negative would force a
 # spurious "not approved" handoff to the next round's prompt).
-echo "  scenario 9b: latest_author_visible_review_approved — APPROVE with pending → true..."
+echo "  scenario 9b: review_approved_for_run — APPROVE with pending → true..."
 APPR_PR=701
 appr_current=$(make_run "$REPO_SLUG" "$APPR_PR" "20260429T120000000Z" "eeeeeee" "## current run for approve-pending test")
-make_run "$REPO_SLUG" "$APPR_PR" "20260429T100000000Z" "4444444" \
+appr_run=$(make_run "$REPO_SLUG" "$APPR_PR" "20260429T100000000Z" "4444444" \
     "## approve-pending review body
 some text
-VERDICT: APPROVE — pending: refactor X" >/dev/null
-result=$(latest_author_visible_review_approved "$TMPDIR/state" "$REPO_SLUG" "$APPR_PR" "$appr_current")
+VERDICT: APPROVE — pending: refactor X")
+result=$(review_approved_for_run "$appr_run")
 if [ "$result" != "true" ]; then
     echo "FAIL: scenario 9b — expected 'true' for APPROVE with pending, got: '$result'"
     exit 1
 fi
 
-# ---- scenario 9c: latest_author_visible_review_approved — VERDICT: COMMENT → false ----
-echo "  scenario 9c: latest_author_visible_review_approved — COMMENT → false..."
+# ---- scenario 9c: review_approved_for_run — VERDICT: COMMENT → false ----
+echo "  scenario 9c: review_approved_for_run — COMMENT → false..."
 COMM_PR=702
 comm_current=$(make_run "$REPO_SLUG" "$COMM_PR" "20260429T120000000Z" "fffffff" "## current run for comment test")
-make_run "$REPO_SLUG" "$COMM_PR" "20260429T100000000Z" "5555556" \
+comm_run=$(make_run "$REPO_SLUG" "$COMM_PR" "20260429T100000000Z" "5555556" \
     "## comment review body
 findings here
-VERDICT: COMMENT" >/dev/null
-result=$(latest_author_visible_review_approved "$TMPDIR/state" "$REPO_SLUG" "$COMM_PR" "$comm_current")
+VERDICT: COMMENT")
+result=$(review_approved_for_run "$comm_run")
 if [ "$result" != "false" ]; then
     echo "FAIL: scenario 9c — expected 'false' for VERDICT: COMMENT, got: '$result'"
     exit 1
 fi
 
-# ---- scenario 9d: latest_author_visible_review_approved — partial coverage (APPROVE + timeout sentinel) → false ----
+# ---- scenario 9d: review_approved_for_run — partial coverage (APPROVE + timeout sentinel) → false ----
 # Single-source-of-truth fence (PR #121): a review whose aggregator line said
 # APPROVE but had a specialist time out (a _wave_b_timeouts.txt sentinel in the
 # run dir) is NOT an approval. The worker withholds the GitHub approval AND the
 # carried-forward projection must read "false" — both route through
 # review_is_approval, so a partial round can't read approved here while the
 # worker declined to submit it.
-echo "  scenario 9d: latest_author_visible_review_approved — partial coverage (APPROVE + sentinel) → false..."
+echo "  scenario 9d: review_approved_for_run — partial coverage (APPROVE + sentinel) → false..."
 PART_PR=703
 part_current=$(make_run "$REPO_SLUG" "$PART_PR" "20260429T120000000Z" "7777778" "## current run for partial-coverage test")
 part_prior=$(make_run "$REPO_SLUG" "$PART_PR" "20260429T100000000Z" "6666667" \
@@ -323,26 +322,19 @@ part_prior=$(make_run "$REPO_SLUG" "$PART_PR" "20260429T100000000Z" "6666667" \
 security angle skipped
 VERDICT: APPROVE")
 printf 'security\n' > "$part_prior/_wave_b_timeouts.txt"
-result=$(latest_author_visible_review_approved "$TMPDIR/state" "$REPO_SLUG" "$PART_PR" "$part_current")
+result=$(review_approved_for_run "$part_prior")
 if [ "$result" != "false" ]; then
     echo "FAIL: scenario 9d — expected 'false' for partial-coverage APPROVE, got: '$result'"
     exit 1
 fi
 
-# ---- scenario 10: no prior author-visible runs → sha + approved both empty ----
-# Must mirror latest_author_visible_review's empty-on-first-review shape
-# so the worker's "no prior round" branch is consistent across all three
-# values. Empty PREV_APPROVED + empty KNOWN_SHA together drive
-# REVIEW_SCOPE=first via compute_review_scope.
-echo "  scenario 10: latest_author_visible_review_sha + _approved with no prior runs → empty..."
+# ---- scenario 10: no prior author-visible runs → sha empty ----
+# Empty KNOWN_SHA drives REVIEW_SCOPE=first via compute_review_scope and lets
+# the scheduling gates treat the PR as unreviewed.
+echo "  scenario 10: latest_author_visible_review_sha with no prior runs → empty..."
 sha_result=$(latest_author_visible_review_sha "$TMPDIR/state" "$REPO_SLUG" "999998" "$current")
-appr_result=$(latest_author_visible_review_approved "$TMPDIR/state" "$REPO_SLUG" "999998" "$current")
 if [ -n "$sha_result" ]; then
     echo "FAIL: scenario 10 — sha helper expected empty for PR with no prior runs, got: '$sha_result'"
-    exit 1
-fi
-if [ -n "$appr_result" ]; then
-    echo "FAIL: scenario 10 — approved helper expected empty for PR with no prior runs, got: '$appr_result'"
     exit 1
 fi
 
@@ -358,7 +350,6 @@ TS_PR=801
 ts_current=$(make_run "$REPO_SLUG" "$TS_PR" "20260429T120000000Z" "ggggggg" "## current run for started_at test")
 ts_run_a=$(make_run "$REPO_SLUG" "$TS_PR" "20260429T100000000Z" "1111112" "## ts review one")
 ts_run_b=$(make_run "$REPO_SLUG" "$TS_PR" "20260429T110000000Z" "2222223" "## ts review two")
-printf 'Inferred intent: keep the first-round goal.\n' > "$ts_run_b/intent-anchor.md"
 # Stamp distinct started_at values; the LATEST run (ts_run_b) wins.
 jq --arg s "2026-04-29T10:00:00Z" '. + {started_at: $s}' \
    "$ts_run_a/meta.json" > "$ts_run_a/meta.json.tmp" && mv "$ts_run_a/meta.json.tmp" "$ts_run_a/meta.json"
@@ -367,13 +358,6 @@ jq --arg s "2026-04-29T11:00:00Z" '. + {started_at: $s}' \
 result=$(latest_author_visible_review_started_at "$TMPDIR/state" "$REPO_SLUG" "$TS_PR" "$ts_current")
 if [ "$result" != "2026-04-29T11:00:00Z" ]; then
     echo "FAIL: scenario 11 — expected latest run's started_at (2026-04-29T11:00:00Z), got: '$result'"
-    exit 1
-fi
-
-echo "  scenario 11a: latest_author_visible_intent returns the latest round's anchor..."
-result=$(latest_author_visible_intent "$TMPDIR/state" "$REPO_SLUG" "$TS_PR" "$ts_current")
-if [ "$result" != "Inferred intent: keep the first-round goal." ]; then
-    echo "FAIL: scenario 11a — expected latest run's frozen intent, got: '$result'"
     exit 1
 fi
 
@@ -389,4 +373,4 @@ if [ -n "$result" ]; then
     exit 1
 fi
 
-echo "  PASS (20 scenarios: no-runs, self-excluded, chronological-prior, aborted-skipped, no-meta-skipped, posted-but-aborted-INCLUDED, legacy-completed-no-posted-at-INCLUDED, foreign-pr-filtered, latest-author-visible-review, latest-empty-on-first-review, sha-reviewed_sha-precedence, sha-falls-back-to-sha, approved-APPROVE-true, approved-APPROVE-pending-true, approved-COMMENT-false, approved-partial-coverage-false, no-prior-empty, started_at-latest-wins, intent-anchor-latest-wins, started_at-empty-no-prior)"
+echo "  PASS (19 scenarios: no-runs, self-excluded, chronological-prior, aborted-skipped, no-meta-skipped, posted-but-aborted-INCLUDED, legacy-completed-no-posted-at-INCLUDED, foreign-pr-filtered, latest-author-visible-run, latest-empty-on-first-review, sha-reviewed_sha-precedence, sha-falls-back-to-sha, approved-APPROVE-true, approved-APPROVE-pending-true, approved-COMMENT-false, approved-partial-coverage-false, no-prior-empty, started_at-latest-wins, started_at-empty-no-prior)"
