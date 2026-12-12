@@ -38,9 +38,7 @@ pub enum Scope {
     First,
     /// The full diff afresh: the default re-review, as the fleet's
     /// `/<prefix>-review`.
-    Whole {
-        known: String,
-    },
+    Whole,
     /// Changes only, as `/<prefix>-update-review`: the head descends from it
     /// with no merges since, so only `known..head`.
     Incremental {
@@ -233,11 +231,12 @@ fn scope(
     let Some((known, known_base)) = known else {
         return Scope::First;
     };
+    if known == head || !changes_only {
+        return Scope::Whole;
+    }
     let range = format!("{known}..{head}");
     let known = known.to_string();
-    if known == head || !changes_only {
-        Scope::Whole { known }
-    } else if known_base == base
+    if known_base == base
         && git::ok(dir, &["merge-base", "--is-ancestor", &known, head])
         && git::run(dir, &["log", "--merges", "--pretty=format:%H", &range])
             .is_ok_and(|s| s.trim().is_empty())
@@ -253,7 +252,7 @@ fn review_task(scope: &Scope, approved: bool) -> String {
     let short = |s: &str| s.get(..7).unwrap_or(s).to_string();
     match scope {
         Scope::First => "Review the diff at .codex-scratch/diff.patch against the standards in .codex-scratch/standards.md.".into(),
-        Scope::Whole { .. } => "Whole-PR re-review. Review the FULL PR diff at .codex-scratch/diff.patch against the standards in .codex-scratch/standards.md — evaluate the entire diff afresh, not just whether prior findings were addressed. Your prior review is in .codex-scratch/previous-review.md, older rounds in .codex-scratch/prior-reviews.md, and the operator thread in .codex-scratch/pr-comments.md — use them for carry-forward, argue-once, and operator-decline arbitration.".into(),
+        Scope::Whole => "Whole-PR re-review. Review the FULL PR diff at .codex-scratch/diff.patch against the standards in .codex-scratch/standards.md — evaluate the entire diff afresh, not just whether prior findings were addressed. Your prior review is in .codex-scratch/previous-review.md, older rounds in .codex-scratch/prior-reviews.md, and the operator thread in .codex-scratch/pr-comments.md — use them for carry-forward, argue-once, and operator-decline arbitration.".into(),
         Scope::Incremental { known } => format!(
             "Re-review: the author has pushed new commits since your previous review (at {}, approved={approved}). Your prior review is in .codex-scratch/previous-review.md. The incremental diff since that review is in .codex-scratch/diff.patch; the full PR diff is in .codex-scratch/full-diff.patch (consult it when verifying whether prior findings are addressed). Assess whether the new commits address your prior concerns, then produce an updated review.",
             short(known)

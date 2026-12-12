@@ -68,9 +68,9 @@ struct SavedVerdict {
     guidance: Option<String>,
     #[serde(default)]
     base: Option<String>,
-    /// None for a review saved when changes-only was the default.
+    /// False for a review saved when changes-only was the default.
     #[serde(default)]
-    changes_only: Option<bool>,
+    whole_pr: bool,
 }
 
 struct SavedReview {
@@ -189,7 +189,7 @@ impl History {
         changes_only: bool,
     ) -> Option<(String, &Path)> {
         let review = self.current(&target.head_sha, target.base()?)?;
-        let scope_ok = changes_only || review.saved.changes_only == Some(false);
+        let scope_ok = changes_only || review.saved.whole_pr;
         (review.complete() && review.saved.guidance.as_deref() == guidance && scope_ok)
             .then(|| (review.saved.at.clone(), review.folder.as_path()))
     }

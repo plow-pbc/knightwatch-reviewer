@@ -575,8 +575,8 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
             Some(json!("main"))
         );
         assert_eq!(
-            saved.as_object_mut().unwrap().remove("changes_only"),
-            Some(json!(false))
+            saved.as_object_mut().unwrap().remove("whole_pr"),
+            Some(json!(true))
         );
         assert_eq!(saved, result);
         println!("{expected} {detail}: {}", reasons[0]);
@@ -838,7 +838,7 @@ fn a_changes_only_review_is_reused_only_by_a_changes_only_run() {
     let delta = finished_review(dir.path(), &pr, "20261204T093500Z-bbbb", None);
     let plan = delta.join("plan.json");
     let mut saved: Value = serde_json::from_slice(&fs::read(&plan).unwrap()).unwrap();
-    saved["changes_only"] = json!(true);
+    saved["whole_pr"] = json!(false);
     fs::write(&plan, saved.to_string()).unwrap();
     finalize(&pr, &delta, "2026-12-04T09:35:00Z").unwrap();
     assert_eq!((reuse(false), reuse(true)), (None, Some(delta.clone())));
@@ -848,7 +848,7 @@ fn a_changes_only_review_is_reused_only_by_a_changes_only_run() {
     for file in ["plan.json", "verdict.json"] {
         let path = delta.join(file);
         let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        saved.as_object_mut().unwrap().remove("changes_only");
+        saved.as_object_mut().unwrap().remove("whole_pr");
         fs::write(&path, saved.to_string()).unwrap();
     }
     assert_eq!((reuse(false), reuse(true)), (None, Some(delta.clone())));
