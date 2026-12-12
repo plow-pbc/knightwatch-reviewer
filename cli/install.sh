@@ -7,7 +7,7 @@ url=https://github.com/plow-pbc/knightwatch-reviewer/releases/latest/download
 asset=knightwatch-darwin-arm64
 dest="$HOME/.local/bin"
 if [ -e "$dest/knightwatch" ]; then
-    echo "install.sh: $dest/knightwatch exists; run $dest/knightwatch update instead" >&2
+    echo "install.sh: $dest/knightwatch exists; run \"\$HOME/.local/bin/knightwatch\" update instead" >&2
     exit 1
 fi
 mkdir -p "$dest"
