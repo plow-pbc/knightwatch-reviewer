@@ -153,10 +153,11 @@ esac
                 origin = origin.display(),
             ),
         );
-        // Compose containers from the review's worktree, its api/ folder, a
-        // sibling folder sharing its prefix, and elsewhere; the networks the
-        // first two are on, their project's and the bridge, and another
-        // network of their project and one of another project.
+        // Compose containers from the review's worktree (project kw), its
+        // api/ folder (project y, failed to start), a sibling folder sharing
+        // its prefix, and elsewhere. The first is on kw's network, the bridge
+        // and y's network; the second is only configured for another of y's.
+        // Another kw network and one of project x are on neither.
         script(
             &bin.join("docker"),
             &format!(
@@ -165,9 +166,9 @@ echo "$*" >> "{k}/docker-calls"
 wt=$(ls -d "$HOME"/.knightwatch/work/acme/widgets/pr-7/*/ | head -1)
 wt=${{wt%/}}
 case "$1" in
-  ps) printf 'c1\t%s\tkw\nc2\t%s/api\tkw\nc3\t%s-other\tx\nc4\t/elsewhere\tx\n' "$wt" "$wt" "$wt" ;;
-  inspect) printf 'n-kw\nn-bridge\nn-kw\n' ;;
-  network) printf 'n-kw\tkw\nn-kw2\tkw\nn-x\tx\nn-bridge\t\n' ;;
+  ps) printf 'c1\t%s\nc2\t%s/api\nc3\t%s-other\nc4\t/elsewhere\n' "$wt" "$wt" "$wt" ;;
+  inspect) printf 'kw_default\tkw\nn-kw\tkw\nn-bridge\tkw\nn-y\tkw\n\ny_failed\ty\n\n' ;;
+  network) printf 'n-kw\tkw_default\tkw\nn-kw2\tkw_more\tkw\nn-y\ty_default\ty\nn-yc\ty_failed\ty\nn-x\tx_default\tx\nn-bridge\tbridge\t\n' ;;
 esac
 "#
             ),
@@ -357,11 +358,10 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let docker = fs::read_to_string(fx.kh.join("docker-calls")).unwrap();
     let (_ps, rest) = docker.split_once('\n').unwrap();
     let rest = rest.split_once(" c1 c2\n").unwrap().1;
-    let network_ls =
-        "network ls --no-trunc --format {{.ID}}\t{{.Label \"com.docker.compose.project\"}}";
+    let network_ls = "network ls --no-trunc --format {{.ID}}\t{{.Name}}\t{{.Label \"com.docker.compose.project\"}}";
     assert_eq!(
         rest,
-        format!("rm -f c1 c2\n{network_ls}\nnetwork rm n-kw\n")
+        format!("rm -f c1 c2\n{network_ls}\nnetwork rm n-kw n-yc\n")
     );
     let checked = fx.answer(&["check", &url], "Adds b.");
     assert_eq!(first["verdict"], "APPROVED");
