@@ -9,12 +9,12 @@ use std::process::Command;
 const REPO: &str = "plow-pbc/knightwatch-reviewer";
 const ASSET: &str = "knightwatch-darwin-arm64";
 
-/// Fetches `url` over HTTPS, into `to` if given, else returning the body.
+/// Fetches `url`, into `to` if given, else returning the body.
 pub type Get<'a> = &'a dyn Fn(&str, Option<&Path>) -> Result<String, String>;
 
 pub fn curl(url: &str, to: Option<&Path>) -> Result<String, String> {
     let mut command = Command::new("curl");
-    command.args(["-fsSL", url]);
+    command.args(["-q", "-fsSL", url]);
     if let Some(to) = to {
         command.arg("-o").arg(to);
     }
@@ -56,10 +56,7 @@ pub fn run(
     get: Get,
 ) -> Result<String, String> {
     if build.is_none() && !force {
-        return Ok(
-            "this is a local build; knightwatch update --force replaces it with the latest release"
-                .into(),
-        );
+        return Ok("this is a local build; --force replaces it with the latest release".into());
     }
     let lock = lock_file(home)?;
     match lock.try_lock() {
@@ -99,7 +96,7 @@ pub fn run(
     let out = out.map_err(|e| format!("couldn't run shasum: {e}"))?;
     let got = String::from_utf8_lossy(&out.stdout);
     let got = got.split_whitespace().next().unwrap_or_default();
-    if got != want {
+    if !out.status.success() || want.is_empty() || got != want {
         return Err(format!(
             "{tag}'s {ASSET} has sha256 {got}, not {want} as its SHA256SUMS says; kept {}",
             exe.display()

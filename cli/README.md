@@ -8,11 +8,13 @@ Developers (or AI agents working for them, such as a kitchen sous) reviewing the
 
 ## Quick start
 
-Install the single binary (knightwatch's prompts are built into it):
+On an Apple Silicon Mac, install the latest release as `~/.local/bin/knightwatch` (a single binary with knightwatch's prompts built in); `knightwatch update` keeps it current:
 
 ```bash
-cargo install --path cli
+curl -q -fsSL https://github.com/plow-pbc/knightwatch-reviewer/releases/latest/download/install.sh | sh
 ```
+
+For development, `cargo install --path cli` installs a local build, which `knightwatch update` leaves alone unless given `--force`.
 
 Review a pull request, check whether its latest commit is approved, and merge it:
 

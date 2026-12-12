@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publishes knightwatch v0.1.0-N, built and tested in a temporary worktree at
-# the commit main has on github.com/$REPO, if a binary input changed since the
+# the commit main has on github.com/$REPO, if a release input changed since the
 # highest published release; N goes above every release and v0.1.0-N tag.
 #   cli/release.sh [--dry-run [--from REV] [--to REV]]
 # --dry-run prints what it would publish; --from and --to replace the last
@@ -9,7 +9,7 @@ set -euo pipefail
 
 REPO=plow-pbc/knightwatch-reviewer
 URL=https://github.com/$REPO.git
-INPUTS=(cli/src cli/Cargo.toml cli/Cargo.lock prompts lib/pipeline.py lib/prior-art-grep.sh)
+INPUTS=(cli/src cli/Cargo.toml cli/Cargo.lock cli/install.sh prompts lib/prior-art-grep.sh)
 dry=false from="" to=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -50,10 +50,10 @@ fi
 if [ -n "$base" ]; then
     base=$(git rev-parse --verify "$base^{commit}")
     if git diff --quiet "$base" "$target" -- "${INPUTS[@]}"; then
-        echo "release: no binary-input change in ${base:0:7}..${target:0:7}; nothing to publish"
+        echo "release: no release-input change in ${base:0:7}..${target:0:7}; nothing to publish"
         exit 0
     fi
-    echo "release: binary inputs changed in ${base:0:7}..${target:0:7}:"
+    echo "release: release inputs changed in ${base:0:7}..${target:0:7}:"
     git diff --name-only "$base" "$target" -- "${INPUTS[@]}" | sed 's/^/  /'
 fi
 
