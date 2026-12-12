@@ -16,7 +16,7 @@ fn main() -> Result<(), String> {
     let history = History::load(&home, &url)?;
     let review_id = format!("example-{}", std::process::id());
     let wt = Worktree::create(&pr, &home, &review_id)?;
-    let staged = stage(&pr, &wt, &history.earlier()?, &home, &pr::gh)?;
+    let staged = stage(&pr, &wt, &history.earlier()?, false, &home, &pr::gh)?;
     println!("clone     {}", wt.clone.display());
     println!("worktree  {}", wt.dir.display());
     println!("head      {}\nbase      {}", wt.head_sha, wt.base_sha);
