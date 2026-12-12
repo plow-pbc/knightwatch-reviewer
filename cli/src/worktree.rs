@@ -138,9 +138,9 @@ impl Worktree {
 }
 
 /// Removes the docker compose containers started in `dir` or below it, such
-/// as a test's database, freeing their ports, then their projects' networks,
-/// which docker keeps while any container uses them. Volumes stay. Without
-/// docker, nothing.
+/// as a test's database, freeing their ports, then the networks they were
+/// attached to that their compose project made, which docker keeps while any
+/// container uses them. Volumes stay. Without docker, nothing.
 fn compose_down(dir: &str) {
     let docker = |args: &[&str]| match Command::new("docker").args(args).output() {
         Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -162,11 +162,15 @@ fn compose_down(dir: &str) {
     if ids.is_empty() {
         return;
     }
+    let attached = "{{range .NetworkSettings.Networks}}{{.NetworkID}}{{println}}{{end}}";
+    let attached = docker(&[&["inspect", "--format", attached][..], &ids].concat());
+    let attached: BTreeSet<&str> = attached.lines().collect();
     docker(&[&["rm", "-f"][..], &ids].concat());
-    let format = format!("{{{{.Name}}}}\t{project}");
-    let listed = docker(&["network", "ls", "--format", &format]);
+    let format = format!("{{{{.ID}}}}\t{project}");
+    let listed = docker(&["network", "ls", "--no-trunc", "--format", &format]);
     let networks: Vec<&str> = (listed.lines())
-        .filter_map(|l| l.split_once('\t').filter(|(_, p)| projects.contains(p)))
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(id, p)| attached.contains(id) && projects.contains(p))
         .map(|(name, _)| name)
         .collect();
     if !networks.is_empty() {
