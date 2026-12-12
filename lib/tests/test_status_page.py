@@ -100,7 +100,7 @@ class TestCollect(unittest.TestCase):
         snap = self.snap()
         self.assertEqual({r["pr"]: r["worker"] for r in snap["runs"]}[12], "3")
         self.assertTrue(snap["image"]["os"])
-        self.assertEqual(snap["image"]["models"], [pipeline.MODEL])
+        self.assertEqual(snap["image"]["models"], ["gpt-6.3-astra", "gpt-6.2-sol"])
 
     def test_windows_count_final_reviews_and_latest_verdict_per_pr(self):
         # Aborted rounds (no aggregator output) aren't reviews. Last 28d: PR 7's latest round approves.
