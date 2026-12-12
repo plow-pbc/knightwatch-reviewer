@@ -217,7 +217,7 @@ fn a_cook_that_ended_without_output_carries_kitchens_reason() {
         retry(r.accept(&["copy", "2"])),
         "no output file out/copy-a2.md"
     );
-    r.out("copy-a2.md", "### Probe ");
+    r.out("copy-a2.md", "### Probe 1");
     assert_eq!(
         ended("copy", 2, &format!("{why}\nClock out and rehire.\n")),
         (1, format!("ended: {why} Clock out and rehire.\n"))
