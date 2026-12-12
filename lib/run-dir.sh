@@ -98,12 +98,6 @@ discard_empty_run_dir() {
     rmdir "$run_dir" 2>/dev/null
 }
 
-# empty_diff_file REPO_SLUG PR_NUM — holds the last head SHA whose diff against
-# its base came back empty. A three-dot diff depends only on the head and its
-# merge-base, so that head stays empty however the base moves: the worker
-# writes it and the dispatcher skips that head instead of re-dispatching it.
-empty_diff_file() { printf '%s' "$STATE_DIR/empty-diff/$1__$2"; }
-
 # stage_prior_reviews STATE_DIR REPO_SLUG PR_NUM CURRENT_RUN_DIR
 #
 # Walks $STATE_DIR/runs/<repo-slug>__<pr>__* dirs in chronological order
