@@ -120,6 +120,7 @@ if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then
     exit 0
 fi
 if [ "$1" = "api" ]; then
+    [ -n "${MOCK_GH_CALL_LOG:-}" ] && printf '%s\n' "$*" >> "$MOCK_GH_CALL_LOG"
     endpoint=""
     paginate=""
     jq_expr=""
@@ -655,8 +656,9 @@ A2=$(sqlite3 "$DB_FILE" "SELECT applied, applied_added, applied_removed FROM spe
 rm -f "$MOCK_PULLS_FILES_FILE"
 unset MOCK_PULLS_FILES_FILE
 
-# ---- scenario 17: cited path edited AFTER review → edited_after=1 ----
-echo "    scenario 17: post-review commit touches cited path → edited_after=1..."
+# ---- scenario 17: cited path edited AFTER review → edited_after=1; a second review of the
+# same PR reuses the PR's commit list and each commit's files instead of refetching them ----
+echo "    scenario 17: post-review commit touches cited path → edited_after=1, commits fetched once per PR..."
 rm -f "$DB_FILE"
 TS_REVIEW=$(hours_ago 20)
 TS_COMMIT_AFTER=$(hours_ago 10)   # AFTER review
@@ -664,8 +666,10 @@ TS_COMMIT_BEFORE=$(hours_ago 30)  # BEFORE review
 
 build_bot_review 70 40 "$TS_REVIEW" tests,shape \
     '1. [blocking] [from: tests] [tests] Touched-later. Files: src/a.py. Edit: do x.
-2. [medium] [from: shape] [shape] Stale. Files: src/b.py. Edit: do y.' \
-    | jq -s . > "$MOCK_COMMENTS_FILE"
+2. [medium] [from: shape] [shape] Stale. Files: src/b.py. Edit: do y.' > "$TMPDIR_SMOKE/r70.json"
+build_bot_review 71 40 "$(hours_ago 15)" tests \
+    '1. [blocking] [from: tests] [tests] Between. Files: src/b.py. Edit: do x.' > "$TMPDIR_SMOKE/r71.json"
+jq -s . "$TMPDIR_SMOKE/r70.json" "$TMPDIR_SMOKE/r71.json" > "$MOCK_COMMENTS_FILE"
 
 # Both paths in the PR diff so applied=1 for both.
 export MOCK_PULLS_FILES_FILE="$TMPDIR_SMOKE/pulls-files.txt"
@@ -680,7 +684,12 @@ echo "src/a.py" > "$TMPDIR_SMOKE/commit-files/sha-after.tsv"
 echo "src/b.py" > "$TMPDIR_SMOKE/commit-files/sha-before.tsv"
 export MOCK_COMMIT_FILES_DIR="$TMPDIR_SMOKE/commit-files"
 
+export MOCK_GH_CALL_LOG="$TMPDIR_SMOKE/gh-calls-17.log"
 run_driver
+unset MOCK_GH_CALL_LOG
+FETCHES=$(grep -oE '/(pulls/40/commits|commits/sha-[a-z]+)' "$TMPDIR_SMOKE/gh-calls-17.log" | sort | uniq -c | awk '{print $2"="$1}' | tr '\n' ' ')
+[ "$FETCHES" = "/commits/sha-after=1 /pulls/40/commits=1 " ] \
+    || { echo "FAIL scenario 17: two reviews of one PR must fetch its commits once each, got '$FETCHES'"; exit 1; }
 
 # tests cited src/a.py which was touched AFTER → edited_after=1
 ROW=$(sqlite3 "$DB_FILE" "SELECT applied, edited_after FROM specialist_runs WHERE specialist='tests' AND comment_id=70;")
@@ -688,6 +697,9 @@ ROW=$(sqlite3 "$DB_FILE" "SELECT applied, edited_after FROM specialist_runs WHER
 # shape cited src/b.py which was touched BEFORE → edited_after=0
 ROW=$(sqlite3 "$DB_FILE" "SELECT applied, edited_after FROM specialist_runs WHERE specialist='shape' AND comment_id=70;")
 [ "$ROW" = "1|0" ] || { echo "FAIL scenario 17: shape row '$ROW' expected '1|0'"; cat "$OUT_FILE"; exit 1; }
+# review 71 cited src/b.py, which only a commit BEFORE it touched → edited_after=0
+ROW=$(sqlite3 "$DB_FILE" "SELECT edited_after FROM specialist_runs WHERE specialist='tests' AND comment_id=71;")
+[ "$ROW" = "0" ] || { echo "FAIL scenario 17: review 71 edited_after '$ROW' expected '0'"; exit 1; }
 
 unset MOCK_PULLS_COMMITS_FILE MOCK_COMMIT_FILES_DIR
 
