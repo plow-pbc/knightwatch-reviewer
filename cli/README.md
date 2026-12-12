@@ -73,7 +73,7 @@ A full review takes about 4 minutes under 500 changed lines, about 7 above.
 
 ## Output and exit codes
 
-Every command prints one JSON object on stdout.
+Review, check, merge, and status print one JSON object on stdout.
 
 | Exit code | Meaning |
 | --- | --- |
