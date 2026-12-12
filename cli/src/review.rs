@@ -106,10 +106,10 @@ pub fn run(
         knightwatch: std::env::current_exe().map_err(|e| e.to_string())?,
         specialists,
         re_review: !earlier.is_empty(),
-        changes_only: matches!(
+        changes_only: Some(matches!(
             staged.scope,
             stage::Scope::Incremental { .. } | stage::Scope::Fallback { .. }
-        ),
+        )),
         frozen_intent,
         guidance: options.guidance.map(str::to_owned),
         pr_body: target.body.clone(),

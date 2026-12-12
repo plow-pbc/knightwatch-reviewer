@@ -23,15 +23,16 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       Review the latest pushed commit (unpushed work is not seen), then
       post the verdict, the final editor's review and each review step's
       output to the PR; a guided run's report stays local. A commit whose
-      latest review is complete and ran with the same guidance is answered
-      from it in seconds, and posted only if that verdict isn't on the PR
-      yet; --force reviews it again. --no-post writes nothing to GitHub:
-      comment is null, comment.md is still saved. GitHub checks are not
-      read: --guidance is the only way to run tests during review. A
-      re-review covers the whole PR, as hosted's /srosro-review;
-      --changes-only reviews only what changed since the last complete
-      review, as /srosro-update-review. Guidance text appears in the PR
-      comment:
+      latest review is complete, against the same base and with the same
+      guidance, is answered from it in seconds if that review covered the
+      whole PR or you pass --changes-only; it is posted only if that
+      verdict isn't on the PR yet. --force reviews it again. --no-post
+      writes nothing to GitHub: comment is null, comment.md is still
+      saved. GitHub checks are not read: --guidance is the only way to run
+      tests during review. A re-review covers the whole PR, as hosted's
+      /srosro-review; --changes-only reviews only what changed since the
+      last complete review, as /srosro-update-review. Guidance text
+      appears in the PR comment:
         knightwatch review pr https://github.com/acme/app/pull/7 \\
           --guidance \"run just test\"
   knightwatch review branch [--head COMMIT] [--base REF]

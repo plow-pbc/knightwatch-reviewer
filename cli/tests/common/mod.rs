@@ -67,7 +67,7 @@ pub fn finished_review_with_guidance(
             .map(|(s, _)| s.clone())
             .collect(),
         re_review: earlier.is_some(),
-        changes_only: false,
+        changes_only: Some(false),
         frozen_intent: earlier
             .as_ref()
             .map(|saved| formats::parse_intent(&saved.intent).unwrap().line),
