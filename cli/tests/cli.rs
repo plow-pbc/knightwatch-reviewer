@@ -574,6 +574,10 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
             saved.as_object_mut().unwrap().remove("base"),
             Some(json!("main"))
         );
+        assert_eq!(
+            saved.as_object_mut().unwrap().remove("whole_pr"),
+            Some(json!(true))
+        );
         assert_eq!(saved, result);
         println!("{expected} {detail}: {}", reasons[0]);
     }
@@ -812,4 +816,42 @@ mod status {
         assert_eq!(run.code, 2);
         assert!(!dir.path().join("calls").exists());
     }
+}
+
+#[test]
+fn a_changes_only_review_is_reused_only_by_a_changes_only_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let pr = pr();
+    let reuse = |changes_only| {
+        History::load(dir.path(), pr.pr_url().unwrap())
+            .unwrap()
+            .reusable(&pr, None, changes_only)
+            .map(|(_, folder)| folder.to_path_buf())
+    };
+    let whole = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
+    finalize(&pr, &whole, AT).unwrap();
+    assert_eq!(
+        (reuse(false), reuse(true)),
+        (Some(whole.clone()), Some(whole))
+    );
+
+    let delta = finished_review(dir.path(), &pr, "20261204T093500Z-bbbb", None);
+    let plan = delta.join("plan.json");
+    let mut saved: Value = serde_json::from_slice(&fs::read(&plan).unwrap()).unwrap();
+    saved["whole_pr"] = json!(false);
+    fs::write(&plan, saved.to_string()).unwrap();
+    finalize(&pr, &delta, "2026-12-04T09:35:00Z").unwrap();
+    assert_eq!((reuse(false), reuse(true)), (None, Some(delta.clone())));
+
+    // Saved before the field existed, when changes-only was the default;
+    // a --changes-only cache hit finalizes it again.
+    for file in ["plan.json", "verdict.json"] {
+        let path = delta.join(file);
+        let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        saved.as_object_mut().unwrap().remove("whole_pr");
+        fs::write(&path, saved.to_string()).unwrap();
+    }
+    assert_eq!((reuse(false), reuse(true)), (None, Some(delta.clone())));
+    finalize(&pr, &delta, "2026-12-04T09:35:00Z").unwrap();
+    assert_eq!((reuse(false), reuse(true)), (None, Some(delta)));
 }

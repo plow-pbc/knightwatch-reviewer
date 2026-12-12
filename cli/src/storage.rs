@@ -68,6 +68,9 @@ struct SavedVerdict {
     guidance: Option<String>,
     #[serde(default)]
     base: Option<String>,
+    /// False for a review saved when changes-only was the default.
+    #[serde(default)]
+    whole_pr: bool,
 }
 
 struct SavedReview {
@@ -176,11 +179,18 @@ impl History {
         newest.filter(|r| r.saved.base.as_deref() == Some(base))
     }
 
-    /// The current review of `target`, if complete and run with `guidance`:
-    /// when it ran, and its folder.
-    pub fn reusable(&self, target: &Target, guidance: Option<&str>) -> Option<(String, &Path)> {
+    /// The current review of `target`, if complete, run with `guidance`, and
+    /// whole-PR unless `changes_only` is asked for: when it ran, and its
+    /// folder.
+    pub fn reusable(
+        &self,
+        target: &Target,
+        guidance: Option<&str>,
+        changes_only: bool,
+    ) -> Option<(String, &Path)> {
         let review = self.current(&target.head_sha, target.base()?)?;
-        (review.complete() && review.saved.guidance.as_deref() == guidance)
+        let scope_ok = changes_only || review.saved.whole_pr;
+        (review.complete() && review.saved.guidance.as_deref() == guidance && scope_ok)
             .then(|| (review.saved.at.clone(), review.folder.as_path()))
     }
 

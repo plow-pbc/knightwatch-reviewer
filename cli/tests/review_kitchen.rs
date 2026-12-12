@@ -182,6 +182,7 @@ esac
             &self.kitchen(),
             review::Options {
                 guidance: None,
+                changes_only: false,
                 deadline,
             },
             stop,
