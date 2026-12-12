@@ -6,7 +6,7 @@ use crate::target::{Kind, Target};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 /// Lets an https fetch use the gh login.
 const GH_CREDENTIALS: [&str; 2] = ["-c", "credential.helper=!gh auth git-credential"];
@@ -138,17 +138,20 @@ impl Worktree {
 }
 
 /// Removes the docker compose containers started in `dir` or below it, such
-/// as a test's database, then the volumes and networks they used that their
-/// own compose project created and no other container uses (docker refuses
-/// those). Anything else, such as an external volume, stays. Without docker,
-/// nothing.
+/// as a test's database, freeing their ports, then their projects' networks,
+/// which docker keeps while any container uses them. Volumes stay. Without
+/// docker, nothing.
 fn compose_down(dir: &str) {
-    let docker = |args: &[&str]| Command::new("docker").args(args).output().ok();
-    let text = |out: Option<Output>| out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let docker = |args: &[&str]| match Command::new("docker").args(args).output() {
+        Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
+        Err(_) => String::new(),
+    };
+    let project = "{{.Label \"com.docker.compose.project\"}}";
     let label = "label=com.docker.compose.project.working_dir";
-    let format = "{{.ID}}\t{{.Label \"com.docker.compose.project.working_dir\"}}\t{{.Label \"com.docker.compose.project\"}}";
-    let listed =
-        text(docker(&["ps", "-a", "--filter", label, "--format", format])).unwrap_or_default();
+    let format = format!(
+        "{{{{.ID}}}}\t{{{{.Label \"com.docker.compose.project.working_dir\"}}}}\t{project}"
+    );
+    let listed = docker(&["ps", "-a", "--filter", label, "--format", &format]);
     let under = |wd: &str| wd == dir || wd.starts_with(&format!("{dir}/"));
     let (ids, projects): (Vec<&str>, BTreeSet<&str>) = (listed.lines())
         .filter_map(|l| match l.split('\t').collect::<Vec<_>>()[..] {
@@ -159,30 +162,15 @@ fn compose_down(dir: &str) {
     if ids.is_empty() {
         return;
     }
-    let used = r#"{{range .Mounts}}{{if eq .Type "volume"}}volume {{.Name}}{{println}}{{end}}{{end}}{{range $n, $_ := .NetworkSettings.Networks}}network {{$n}}{{println}}{{end}}"#;
-    let used =
-        text(docker(&[&["inspect", "--format", used][..], &ids].concat())).unwrap_or_default();
-    docker(&[&["rm", "-f", "-v"][..], &ids].concat());
-    for kind in ["volume", "network"] {
-        let names: BTreeSet<&str> = (used.lines())
-            .filter_map(|l| l.strip_prefix(kind)?.strip_prefix(' '))
-            .collect();
-        if names.is_empty() {
-            continue;
-        }
-        let names: Vec<&str> = names.into_iter().collect();
-        let owner = "{{.Name}}\t{{index .Labels \"com.docker.compose.project\"}}";
-        let owners = text(docker(
-            &[&[kind, "inspect", "--format", owner][..], &names].concat(),
-        ))
-        .unwrap_or_default();
-        let owned: Vec<&str> = (owners.lines())
-            .filter_map(|l| l.split_once('\t').filter(|(_, p)| projects.contains(p)))
-            .map(|(name, _)| name)
-            .collect();
-        if !owned.is_empty() {
-            docker(&[&[kind, "rm"][..], &owned].concat());
-        }
+    docker(&[&["rm", "-f"][..], &ids].concat());
+    let format = format!("{{{{.Name}}}}\t{project}");
+    let listed = docker(&["network", "ls", "--format", &format]);
+    let networks: Vec<&str> = (listed.lines())
+        .filter_map(|l| l.split_once('\t').filter(|(_, p)| projects.contains(p)))
+        .map(|(name, _)| name)
+        .collect();
+    if !networks.is_empty() {
+        docker(&[&["network", "rm"][..], &networks].concat());
     }
 }
 
