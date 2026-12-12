@@ -205,6 +205,7 @@ esac
                 format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
             )
             .env("HOME", &self.home)
+            .env("CODEX_HOME", self.home.join(".codex"))
             .env("KITCHEN_HOME", &self.kh)
             .env("KITCHEN_INSTANCE", "/the/callers/kitchen")
             .env("GIT_CONFIG_COUNT", "1")

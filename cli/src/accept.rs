@@ -68,12 +68,15 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
         // A cook that ended left at most a draft, never finished output:
         // kitchen says why it stopped.
         Report::Ended(n) => {
-            crate::models::record(folder, &plan, step, n, true)?;
             let why = read_optional(&folder.join("out").join(format!("{step}-a{n}.ended.txt")))?
                 .filter(|w| !w.trim().is_empty());
             let outcome =
                 Outcome::Ended(why.map_or("kitchen gave no reason".into(), |w| w.trim().into()));
             log(folder, step, Some(n), &outcome)?;
+            // Kitchen's reason is logged; a missing model record must not hide it.
+            if let Err(e) = crate::models::record(folder, &plan, step, n, true) {
+                eprintln!("knightwatch: {e}");
+            }
             return Ok(outcome);
         }
         Report::GaveUp => {

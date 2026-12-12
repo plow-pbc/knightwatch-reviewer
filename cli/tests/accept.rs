@@ -64,6 +64,7 @@ impl Review {
         let out = Command::new(env!("CARGO_BIN_EXE_knightwatch"))
             .arg("accept")
             .arg(&self.folder)
+            .env("CODEX_HOME", self.folder.join("codex"))
             .args(args)
             .output()
             .unwrap();
@@ -237,6 +238,25 @@ fn a_cook_that_ended_without_output_carries_kitchens_reason() {
     assert!(!r.folder.join("accepted/intent.md").exists());
     let ended = knightwatch::accept::ended(&r.folder).unwrap();
     assert_eq!(ended.keys().collect::<Vec<_>>(), ["copy", "intent"]);
+    // A cook that ran but whose model can't be recorded still ends with
+    // kitchen's reason.
+    let r = Review::new();
+    let sessions = r.folder.join("codex/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let meta = serde_json::json!({"payload": {"cwd": r.scratch.parent().unwrap()}});
+    let turn = r#"{"type":"turn_context","payload":{}}"#;
+    let ran = format!(
+        "{meta}\n{turn}\nwrite {}\n",
+        r.folder.join("out/copy-a1.md").display()
+    );
+    fs::write(sessions.join("copy.jsonl"), ran).unwrap();
+    fs::write(r.folder.join("models"), "").unwrap();
+    r.out("copy-a1.ended.txt", why);
+    assert_eq!(
+        r.accept(&["copy", "1", "--ended"]),
+        (1, format!("ended: {why}\n"))
+    );
+    assert_eq!(r.log(), [format!("copy a1 ended: {why}")]);
     let unreadable = Review::new();
     fs::create_dir(unreadable.folder.join("accept.log")).unwrap();
     assert!(knightwatch::accept::ended(&unreadable.folder).is_err());
