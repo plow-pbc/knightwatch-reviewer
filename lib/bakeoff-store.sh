@@ -26,6 +26,11 @@
 # If you add a new helper that interpolates a new field, audit its
 # upstream parser/validator before merging.
 
+# Every sqlite3 call here and in the walker waits up to 30 s for a lock instead of
+# failing on the first SQLITE_BUSY: the status page reads this DB every two minutes,
+# and a write that collides with its read would otherwise abort the whole walk.
+sqlite3() { command sqlite3 -cmd ".timeout 30000" "$@"; }
+
 # Bootstrap the schema. Idempotent — safe to call on every walk.
 store_init() {
     local db="$1"
