@@ -255,8 +255,8 @@ fn review(
     // push while waiting is reviewed rather than refused.
     let watch = Watch::new(&stop, None);
     let _lock = pr.map(|url| storage::lock_pr(&home, url)).transpose()?;
-    let target = &look_up()?;
     let _running = update::hold_for_review(&home)?;
+    let target = &look_up()?;
     drop(watch);
     let pr_url = target.pr_url();
     // A complete review of this head, base and guidance is answered again.

@@ -1129,7 +1129,15 @@ fn wrong_review_forms_and_branch_refusals_exit_2_with_one_line() {
             (Some(2), 1),
             "{args:?}: {stderr}"
         );
-        assert!(!stderr.contains("SECRET") && !fx.home.join(".knightwatch").exists());
+        assert!(!stderr.contains("SECRET"));
+        // Nothing but the lock that keeps update out.
+        let made = fs::read_dir(fx.home.join(".knightwatch"))
+            .into_iter()
+            .flatten();
+        assert!(
+            made.map(|e| e.unwrap().file_name())
+                .all(|name| name == "locks")
+        );
         stderr
     };
     assert!(refused(&["review", URL]).contains("knightwatch review branch [--head COMMIT]"));
