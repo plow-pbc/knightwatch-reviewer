@@ -139,11 +139,10 @@ pub fn run(
         if log.lines().count() > logged {
             logged = log.lines().count();
             // A specialist with no probes needs no critic: that one is done too.
-            let done: usize = log
-                .lines()
-                .map(|l| match l.split(' ').nth(3) {
-                    Some("ok") => 1,
-                    Some("ok:") => 2,
+            let done: usize = crate::accept::log_entries(&log)
+                .map(|(_, outcome)| match outcome {
+                    "ok" => 1,
+                    o if o.starts_with("ok:") => 2,
                     _ => 0,
                 })
                 .sum();
@@ -195,8 +194,13 @@ impl Reason {
 }
 
 /// Publish the verdict last so readers only see complete records. Returns
-/// the result and the PR comment's body.
-pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, String), String> {
+/// the result and the PR comment's body, if the review may be posted: one
+/// whose step ended without output never is.
+pub fn finalize(
+    target: &Target,
+    folder: &Path,
+    at: &str,
+) -> Result<(Value, Option<String>), String> {
     let folder = folder
         .canonicalize()
         .map_err(|e| format!("couldn't open {}: {e}", folder.display()))?;
@@ -209,6 +213,8 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
     let mut missing = Vec::new();
     let mut pending = Vec::new();
     let aggregator = accepted("aggregator")?;
+    // Without an intent the playbook runs no specialist or final editor.
+    let intent = accepted("intent")?.is_some();
     match aggregator
         .as_deref()
         .and_then(|text| formats::parse_aggregator(text).ok())
@@ -218,12 +224,10 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
             "needs_changes",
             "The final editor requested changes.",
         )),
-        None => missing.push("aggregator".to_string()),
+        None => missing.extend(intent.then(|| "aggregator".to_string())),
     }
-    if accepted("intent")?.is_none() {
-        missing.push("intent".into());
-    }
-    for step in &plan.specialists {
+    missing.extend((!intent).then(|| "intent".to_string()));
+    for step in plan.specialists.iter().filter(|_| intent) {
         match accepted(step)? {
             Some(text) if !formats::probe_ids(&text).is_empty() => {
                 let critic = format!("critic-{step}");
@@ -249,7 +253,7 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
         None
     };
     // Any step, needed or not, whose cook ended without output.
-    let ended = crate::accept::ended(&folder);
+    let ended = crate::accept::ended(&folder)?;
     missing.retain(|s| !ended.contains_key(s));
     if !ended.is_empty() {
         let why: Vec<_> = ended
@@ -303,7 +307,7 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
     fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
     // A PR's comment. The final review is already shown, and the guided
     // run's report, which may print anything the commands did, stays local.
-    let md = if link.is_some() {
+    let md = if link.is_some() && ended.is_empty() {
         let mut steps = Vec::new();
         for step in plan
             .steps()
@@ -353,7 +357,7 @@ pub fn finalize(target: &Target, folder: &Path, at: &str) -> Result<(Value, Stri
     if let Some(md) = &md {
         let _ = save(&folder.join("comment.md"), md);
     }
-    Ok((result, md.unwrap_or_default()))
+    Ok((result, md))
 }
 
 /// Writes `text` to `path` whole or not at all: a temp file beside it,
