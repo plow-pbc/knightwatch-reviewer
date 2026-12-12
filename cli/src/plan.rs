@@ -8,20 +8,9 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The playbook, naming the models `lib/pipeline.py` pins.
+/// The playbook, naming the model `prompts/model.txt` pins.
 pub fn playbook() -> String {
-    let pin = |name| {
-        let pipeline = include_str!("../../lib/pipeline.py");
-        let value = pipeline
-            .lines()
-            .find_map(|l| l.strip_prefix(name)?.strip_prefix(" = "));
-        value
-            .expect("lib/pipeline.py pins its models")
-            .trim_matches('"')
-    };
-    include_str!("playbook.md")
-        .replace("$CRITIC_MODEL", pin("CRITIC_MODEL"))
-        .replace("$DEFAULT_MODEL", pin("DEFAULT_MODEL"))
+    include_str!("playbook.md").replace("$MODEL", include_str!("../../prompts/model.txt").trim())
 }
 
 /// `plan.json`: what the sous sequences and what `accept` checks against.

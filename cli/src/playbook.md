@@ -18,7 +18,7 @@ Every step runs on Codex. For `guidance` only, hire with `--role eng` instead of
 
 > Run only the guidance in your prompt. End with `RESULT: PASSED` only if every requested command ran successfully here and every requested check passed. If a requested command cannot run here, is skipped, or fails, or a requested check does not pass, explain why and end with `RESULT: FAILED`.
 
-`EFFORT` is the step's entry in the plan's `efforts`. `MODEL` is `$CRITIC_MODEL` for critics and `$DEFAULT_MODEL` for every other step.
+`EFFORT` is the step's entry in the plan's `efforts`. `MODEL` is `$MODEL` for every step.
 
 For attempt 2 after a `retry`, end the ticket with: `Your previous attempt was rejected: <reason>. Follow your instructions' output format exactly.` After an `ended`, send the ticket unchanged.
 

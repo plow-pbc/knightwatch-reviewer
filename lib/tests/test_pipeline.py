@@ -677,25 +677,6 @@ class TestRunCodex(unittest.TestCase):
         )
 
     @patch("pipeline.subprocess.Popen")
-    def test_codex_argv_pins_model_per_kind(self, mock_popen):
-        """Per-kind model routing must reach codex (regression fence): the
-        critic pass runs on the cheap/fast gpt-6-luna tier; specialists,
-        standalones, and the aggregator all run on the flagship gpt-6.2-sol."""
-        cases = {
-            "intent": "model=gpt-6.2-sol",
-            "security": "model=gpt-6.2-sol",
-            "aggregator": "model=gpt-6.2-sol",
-            "critic-security": "model=gpt-6-luna",
-        }
-        for name, model_pin in cases.items():
-            with self.subTest(name=name):
-                mock_popen.side_effect = _make_codex_stub(plan={name: (0, "### Probe 1\nstub\n")})
-                pipeline.run_codex(name, str(self.repo_dir), "PROMPT", str(self._agent_dir(name)))
-                argv = mock_popen.call_args[0][0]
-                self.assertIn(model_pin, argv)
-                self.assertIn("--dangerously-bypass-approvals-and-sandbox", argv)
-
-    @patch("pipeline.subprocess.Popen")
     def test_codex_reasoning_effort_defaults_high(self, mock_popen):
         """Unspecified effort keeps the pre-existing flagship high-reasoning
         behavior — the safe default when no PR-size signal is threaded in."""
@@ -2558,10 +2539,9 @@ class TestPipelineCLI(unittest.TestCase):
         self.prompts.mkdir()
         _write_minimal_prompts(self.prompts)
 
-        # Fake codex on PATH. Mirrors the real argv shape:
-        #   codex exec -C <repo> --dangerously-bypass-approvals-and-sandbox \
-        #     -c model=gpt-6.2-sol -c model_reasoning_effort=high -o <out> <prompt>
-        # Picks output by agent dir name (the parent of the -o target).
+        # Fake codex on PATH. Asserts every agent, critics included, launches
+        # on the flagship with sandbox bypass; picks output by agent dir name
+        # (the parent of the -o target).
         self.fake_bin = root / "fakebin"
         self.fake_bin.mkdir()
         fake_codex = self.fake_bin / "codex"
@@ -2570,6 +2550,8 @@ class TestPipelineCLI(unittest.TestCase):
             "import sys\n"
             "from pathlib import Path\n"
             "argv = sys.argv\n"
+            f"assert 'model={pipeline.MODEL}' in argv, argv\n"
+            "assert '--dangerously-bypass-approvals-and-sandbox' in argv, argv\n"
             "out_idx = argv.index('-o')\n"
             "out_path = Path(argv[out_idx + 1])\n"
             "agent = out_path.parent.name\n"
