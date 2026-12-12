@@ -153,11 +153,20 @@ esac
                 origin = origin.display(),
             ),
         );
-        // A review left one compose project running, listed twice.
+        // Compose containers from the review's worktree, its api/ folder, a
+        // sibling folder sharing its prefix, and elsewhere.
         script(
             &bin.join("docker"),
             &format!(
-                "#!/bin/sh\necho \"$*\" >> \"{k}/docker-calls\"\n[ \"$1\" = ps ] && printf 'kw-proj\\nkw-proj\\n'\nexit 0\n"
+                r#"#!/bin/sh
+echo "$*" >> "{k}/docker-calls"
+wt=$(ls -d "$HOME"/.knightwatch/work/acme/widgets/pr-7/*/ | head -1)
+wt=${{wt%/}}
+case "$1" in
+  ps) printf 'c1\t%s\nc2\t%s/api\nc3\t%s-other\nc4\t/elsewhere\n' "$wt" "$wt" "$wt" ;;
+  inspect) printf 'volume kw_db\nnetwork kw_default\nnetwork kw_default\n' ;;
+esac
+"#
             ),
         );
         Fx {
@@ -340,18 +349,18 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let url = URL.to_string();
     fx.install_approving_sous();
     let first = fx.answer(&["review", "pr", &url], "Adds b.");
-    // The worktree's compose stacks are taken down with their volumes.
-    let folder = Path::new(first["report"].as_str().unwrap())
-        .parent()
-        .unwrap();
-    let worktree = Plan::read(folder).unwrap().worktree;
+    // Only the worktree's compose containers go, then what they used.
+    let docker = fs::read_to_string(fx.kh.join("docker-calls")).unwrap();
+    let calls: Vec<_> = docker
+        .lines()
+        .map(|l| l.split(' ').next().unwrap())
+        .collect();
     assert_eq!(
-        fs::read_to_string(fx.kh.join("docker-calls")).unwrap(),
-        format!(
-            "ps -a --filter label=com.docker.compose.project.working_dir={} --format {{{{.Label \"com.docker.compose.project\"}}}}\ncompose -p kw-proj down -v --remove-orphans\n",
-            worktree.display()
-        )
+        calls,
+        ["ps", "inspect", "rm", "volume", "network"],
+        "{docker}"
     );
+    assert!(docker.contains(" c1 c2\nrm -f -v c1 c2\nvolume rm kw_db\nnetwork rm kw_default\n"));
     let checked = fx.answer(&["check", &url], "Adds b.");
     assert_eq!(first["verdict"], "APPROVED");
     assert_eq!(checked["verdict"], first["verdict"]);

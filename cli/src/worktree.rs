@@ -137,19 +137,37 @@ impl Worktree {
     }
 }
 
-/// Takes down, with their volumes, the docker compose projects started in
-/// `dir`, such as a test's database. Without docker or projects, nothing.
+/// Removes the docker compose containers started in `dir` or below it, such
+/// as a test's database, then the volumes and networks they used that no
+/// other container uses: docker refuses those. Containers of a same-named
+/// project elsewhere are never touched. Without docker, nothing.
 fn compose_down(dir: &str) {
-    let filter = format!("label=com.docker.compose.project.working_dir={dir}");
-    let format = r#"{{.Label "com.docker.compose.project"}}"#;
-    let ps = ["ps", "-a", "--filter", &filter, "--format", format];
-    let Ok(out) = Command::new("docker").args(ps).output() else {
+    let docker = |args: &[&str]| Command::new("docker").args(args).output().ok();
+    let label = "label=com.docker.compose.project.working_dir";
+    let format = r#"{{.ID}}	{{.Label "com.docker.compose.project.working_dir"}}"#;
+    let Some(out) = docker(&["ps", "-a", "--filter", label, "--format", format]) else {
         return;
     };
     let listed = String::from_utf8_lossy(&out.stdout);
-    for project in listed.lines().collect::<BTreeSet<_>>() {
-        let down = ["compose", "-p", project, "down", "-v", "--remove-orphans"];
-        let _ = Command::new("docker").args(down).output();
+    let under = |wd: &str| wd == dir || wd.starts_with(&format!("{dir}/"));
+    let ids: Vec<&str> = (listed.lines())
+        .filter_map(|l| l.split_once('\t').filter(|(_, wd)| under(wd)))
+        .map(|(id, _)| id)
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let used = r#"{{range .Mounts}}{{if eq .Type "volume"}}volume {{.Name}}{{println}}{{end}}{{end}}{{range $n, $_ := .NetworkSettings.Networks}}network {{$n}}{{println}}{{end}}"#;
+    let used = docker(&[&["inspect", "--format", used][..], &ids].concat());
+    let used = used.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    docker(&[&["rm", "-f", "-v"][..], &ids].concat());
+    for kind in ["volume", "network"] {
+        let names: BTreeSet<&str> = (used.iter().flat_map(|u| u.lines()))
+            .filter_map(|l| l.strip_prefix(kind)?.strip_prefix(' '))
+            .collect();
+        if !names.is_empty() {
+            docker(&[&[kind, "rm"][..], &names.into_iter().collect::<Vec<_>>()].concat());
+        }
     }
 }
 
