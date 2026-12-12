@@ -504,6 +504,22 @@ if [ "$since" != "$NOW_ISO" ]; then
     exit 1
 fi
 
+# Scenario 3e: the same open /srosro-review, but the worker already found this
+# head's diff against its base empty (a merged PR, or one whose commits are all
+# in base). The trigger never closes on an empty head, so without the marker it
+# re-dispatches every tick into the same abort.
+echo "  scenario 3e: /srosro-review on a head the worker recorded as an empty diff..."
+mkdir -p "$STATE_DIR/empty-diff"
+printf '%s' abc123 > "$STATE_DIR/empty-diff/cncorp_plow__1"
+run_orchestrator
+n=$(count_dispatches)
+rm -rf "$STATE_DIR/empty-diff"
+if [ "$n" -ne 0 ]; then
+    echo "FAIL scenario 3e: expected 0 dispatches for a recorded empty-diff head, got $n"
+    echo "--- log ---"; cat "$LOG_FILE"
+    exit 1
+fi
+
 # Scenario 4 (bot self-trigger filter): same SHA, comment whose body
 # carries the auto-post marker → no dispatch. The bot's own posted review
 # comments prepend `<!-- knightwatch-reviewer:auto-post -->` to the body
