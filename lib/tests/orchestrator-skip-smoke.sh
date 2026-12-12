@@ -108,7 +108,7 @@ export PATH="$HOME/.local/bin:$PATH"
 export PATH="$HOME/.local/bin:$PATH"
 
 # Stub `gh`. The orchestrator calls:
-#   gh pr list --repo <repo> --json number,title,headRefName,headRefOid
+#   gh pr list --repo <repo> --json number,title,headRefName,headRefOid,changedFiles,...
 #   gh api repos/<owner>/<repo>/issues/<num>/comments
 #   gh api repos/<owner>/<repo>/pulls/<num>/commits --jq ...
 #   gh api repos/<owner>/<repo>/collaborators/<user>/permission --jq .permission
@@ -137,7 +137,7 @@ if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
         # MOCK_PR_UPDATED_AT to a fixed value to exercise the gate.
         upd="${MOCK_PR_UPDATED_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ).$RANDOM}"
         auth="${MOCK_PR_AUTHOR:-${BOT_USER:-someuser}}"
-        echo "[{\"number\":1,\"title\":\"Test PR\",\"headRefName\":\"feat/test\",\"headRefOid\":\"abc123\",\"updatedAt\":\"$upd\",\"author\":{\"login\":\"$auth\"}}]"
+        echo "[{\"number\":1,\"title\":\"Test PR\",\"headRefName\":\"feat/test\",\"headRefOid\":\"abc123\",\"updatedAt\":\"$upd\",\"changedFiles\":${MOCK_CHANGED_FILES:-1},\"author\":{\"login\":\"$auth\"}}]"
     else
         echo '[]'
     fi
@@ -501,6 +501,19 @@ fi
 since=$(jq -r '.specs[0].since' "$STATE_DIR/queue.json")
 if [ "$since" != "$NOW_ISO" ]; then
     echo "FAIL scenario 3: expected queue since=$NOW_ISO (the trigger's created_at), got $since"
+    exit 1
+fi
+
+# Scenario 3e: the same open /srosro-review, but GitHub reports no changed files
+# against the current base (a carry PR whose commits are all in base). The
+# trigger never closes on an empty head, so it would re-dispatch every tick into
+# the worker's empty-diff abort.
+echo "  scenario 3e: /srosro-review on a PR with zero changed files..."
+MOCK_CHANGED_FILES=0 run_orchestrator
+n=$(count_dispatches)
+if [ "$n" -ne 0 ]; then
+    echo "FAIL scenario 3e: expected 0 dispatches for a zero-change PR, got $n"
+    echo "--- log ---"; cat "$LOG_FILE"
     exit 1
 fi
 
