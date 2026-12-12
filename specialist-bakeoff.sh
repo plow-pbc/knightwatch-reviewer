@@ -295,8 +295,8 @@ for repo in "${REPOS[@]}"; do
         fi
         post_paths_ok="${pr_commits_ok_cache[$cache_key]}"
         post_paths=""
-        while IFS= read -r sha; do
-            [ -z "$sha" ] && continue
+        while IFS=$'\t' read -r committed_at sha; do
+            [[ "$committed_at" > "$created_at" ]] || continue
             if [[ -z "${sha_paths_cache[$sha]+set}" ]]; then
                 if commit_json=$(gh api "repos/$repo/commits/$sha" 2>>"$LOG_FILE"); then
                     # Both filename AND previous_filename, so a post-review rename
@@ -310,9 +310,8 @@ for repo in "${REPOS[@]}"; do
                     continue
                 fi
             fi
-            post_paths=$(printf '%s\n%s\n' "$post_paths" "${sha_paths_cache[$sha]}")
-        done < <(printf '%s\n' "${pr_commits_cache[$cache_key]}" | awk -F'\t' -v t="$created_at" '$1 > t {print $2}')
-        post_paths=$(printf '%s\n' "$post_paths" | grep -v '^$' | sort -u || true)
+            post_paths+="${sha_paths_cache[$sha]}"$'\n'
+        done <<< "${pr_commits_cache[$cache_key]}"
 
         if [ "$pr_files_ok" = "1" ]; then
             # Clear stale Applied/+LOC before recomputing — handles the rewalk

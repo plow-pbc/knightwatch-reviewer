@@ -664,12 +664,12 @@ TS_REVIEW=$(hours_ago 20)
 TS_COMMIT_AFTER=$(hours_ago 10)   # AFTER review
 TS_COMMIT_BEFORE=$(hours_ago 30)  # BEFORE review
 
-build_bot_review 70 40 "$TS_REVIEW" tests,shape \
+{ build_bot_review 70 40 "$TS_REVIEW" tests,shape \
     '1. [blocking] [from: tests] [tests] Touched-later. Files: src/a.py. Edit: do x.
-2. [medium] [from: shape] [shape] Stale. Files: src/b.py. Edit: do y.' > "$TMPDIR_SMOKE/r70.json"
-build_bot_review 71 40 "$(hours_ago 15)" tests \
-    '1. [blocking] [from: tests] [tests] Between. Files: src/b.py. Edit: do x.' > "$TMPDIR_SMOKE/r71.json"
-jq -s . "$TMPDIR_SMOKE/r70.json" "$TMPDIR_SMOKE/r71.json" > "$MOCK_COMMENTS_FILE"
+2. [medium] [from: shape] [shape] Stale. Files: src/b.py. Edit: do y.'
+  build_bot_review 71 40 "$(hours_ago 15)" tests \
+    '1. [blocking] [from: tests] [tests] Between. Files: src/b.py. Edit: do x.'
+} | jq -s . > "$MOCK_COMMENTS_FILE"
 
 # Both paths in the PR diff so applied=1 for both.
 export MOCK_PULLS_FILES_FILE="$TMPDIR_SMOKE/pulls-files.txt"
