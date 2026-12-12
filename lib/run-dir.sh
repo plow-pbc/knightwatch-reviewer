@@ -170,10 +170,9 @@ finalize_meta_json() {
 #   "incremental:<sha>"   — KNOWN_SHA in local history; specialists see git diff
 #                           KNOWN_SHA..HEAD, aggregator sees full-diff.patch
 #   "fallback:<sha>"      — a clean incremental diff couldn't be taken
-#                           (rebase/force-push evicted the prior SHA, OR the
-#                           branch merged origin/<default-branch>) and the
-#                           worker fell back to the full PR diff; the scope
-#                           name calls this out so prepend_review_header +
+#                           (causes in review-one-pr.sh's KID_INPUT_DIFF
+#                           block) and the worker fell back to the full PR
+#                           diff; the scope name calls this out so prepend_review_header +
 #                           REVIEW_TASK both disclose it instead of framing
 #                           it as incremental
 #
@@ -233,7 +232,7 @@ format_review_scope() {
             printf '📋 Re-review of changes from `%s` to `%s` (`git diff %s..%s`)' "$from" "$to" "$from" "$to" ;;
         fallback:*)
             sha="${scope#fallback:}"
-            printf '📋 Re-review at `%s` — clean incremental unavailable for `%s` (rebase, force-push, or merge from base branch); evaluated full PR' "${head_sha:0:7}" "${sha:0:7}" ;;
+            printf '📋 Re-review at `%s` — clean incremental unavailable for `%s` (rebase, force-push, merge from base branch, or a skipped specialist); evaluated full PR' "${head_sha:0:7}" "${sha:0:7}" ;;
         *)
             printf 'format_review_scope: unknown scope "%s" — internal invariant violated\n' "$scope" >&2
             return 1
@@ -715,7 +714,7 @@ format_specialist_timeouts() {
         printf 'format_specialist_timeouts: empty names — internal invariant violated\n' >&2
         return 1
     fi
-    printf '⏱️ Partial review — specialist(s) did not complete (timed out or model at capacity) and were skipped: `%s`' "$names"
+    printf '⏱️ Partial review — specialist(s) did not complete and were skipped: `%s`' "$names"
 }
 
 # timeout_note_for_run RUN_DIR

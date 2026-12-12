@@ -602,7 +602,6 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
         # placeholder. Stdout (model reasoning) is excluded so PR-
         # controlled output can't spoof a public quota placeholder.
         err_text = err_file.read_text(errors="replace")
-        err_line = _terminal_err_line(err_file)
         m = _CODEX_QUOTA_RE.search(err_text)
         if m:
             sentinel = agent.parent.parent / "_codex_quota.txt"
@@ -612,7 +611,7 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
             # so review-one-pr.sh takes it OFFLINE until an operator re-login
             # rather than spin-aborting + commenting on every PR.
             (agent.parent.parent / "_codex_auth_fatal.txt").write_text("codex auth invalid\n")
-        elif (_CODEX_RATE_LIMIT_RE.search(err_line)
+        elif (_CODEX_RATE_LIMIT_RE.search(terminal_err)
               and (name in SPECIALISTS or name.startswith("critic-"))):
             # Still 429 after run_codex's in-place retry, on one angle: per-call
             # (see RATE_LIMIT_RETRY_SEC) — drop this angle, finish the review.
@@ -625,7 +624,7 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
             # re-saturate the account. review-one-pr.sh turns this into a short
             # quota-pause.
             (agent.parent.parent / "_codex_rate_limit.txt").write_text("codex 429 rate limit\n")
-        elif _CODEX_CAPACITY_RE.search(err_line):
+        elif _CODEX_CAPACITY_RE.search(terminal_err):
             # Per-call capacity bounce: degrade THIS angle only and let the
             # review complete without it — never abort the run or pause the
             # account (capacity is per-call, not account-wide, so no sentinel).
@@ -634,18 +633,12 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
             # scratch-drop handle it with no new seam.
             log(f"{name}: model at capacity — degrading this angle (per-call transient)")
             return 124
-        elif _CODEX_CYBER_REFUSAL_RE.search(err_line):
+        elif _CODEX_CYBER_REFUSAL_RE.search(terminal_err):
             # OpenAI cyber-safety refusal (typically the security specialist on a
             # non-Trusted-Access account): per-call, not account-wide, so reuse the
             # same rc=124 soft-degrade path as capacity — drop this angle, finish
             # the review with the rest. One refusal must never nuke the whole
             # review (the pre-fix behavior left PRs with only the placeholder).
-            # The partial-review header conflates this with a timeout ("did not
-            # complete — timed out or model at capacity"); that's intentional —
-            # all three are "this angle is absent, the rest shipped", and the
-            # precise reason lives in this agent's own log.txt for triage. A
-            # distinct header label would expand the shared sentinel format for
-            # no operator gain (YAGNI).
             log(f"{name}: cyber-safety refusal — degrading this angle (per-call transient)")
             return 124
         return exit_code
