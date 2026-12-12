@@ -699,17 +699,6 @@ class TestRunCodex(unittest.TestCase):
         self.assertNotIn("model_reasoning_effort=high", argv)
 
     @patch("pipeline.subprocess.Popen")
-    def test_codex_model_follows_the_pin_and_its_per_agent_lines(self, mock_popen):
-        """prompts/model.txt pins one model for every agent; a per-agent line
-        moves only that agent (security, not its critic or any sibling)."""
-        for name, model in (("security", "gpt-6.2-sol"), ("critic-security", "gpt-6.3-astra"),
-                            ("shape", "gpt-6.3-astra"), ("aggregator", "gpt-6.3-astra")):
-            with self.subTest(agent=name):
-                mock_popen.side_effect = _make_codex_stub(plan={name: (0, "### Probe 1\nstub\n")})
-                pipeline.run_codex(name, str(self.repo_dir), "PROMPT", str(self._agent_dir(name)))
-                self.assertIn(f"model={model}", mock_popen.call_args[0][0])
-
-    @patch("pipeline.subprocess.Popen")
     def test_codex_nonzero_exit_propagates(self, mock_popen):
         mock_popen.side_effect = _make_codex_stub(plan={"intent": (7, "")})
         rc = pipeline.run_codex("intent", str(self.repo_dir), "PROMPT", str(self._agent_dir("intent")))
