@@ -170,6 +170,18 @@ def _codex_cyber_refusal_lines() -> str:
     )
 
 
+def _codex_cyber_refusal_with_usage_footer() -> str:
+    """Current cyber-safety refusal: one `ERROR:` line (pointing at Daybreak
+    access, no chatgpt.com/cyber URL), repeated, then the accounting footer."""
+    return (
+        "ERROR: This content was flagged for possible cybersecurity risk. If this "
+        "seems wrong, try rephrasing your request. If you’re doing authorized "
+        "security work that requires more cyber permissive safeguards, apply for "
+        "Daybreak access via https://platform.openai.com/settings/organization/"
+        "status-and-access before retrying.\n"
+    ) * 2 + "tokens used\n148,723\n"
+
+
 def _inject_intent_stream(stream: str, line: str):
     """Returns a before_write callback that appends `line` to the intent
     agent's <stream>.txt (`err` = codex CLI stderr / real error path, `log`
@@ -994,12 +1006,18 @@ class TestRunCodex(unittest.TestCase):
 
     @patch("pipeline.subprocess.Popen")
     def test_specialist_must_emit_probe_or_no_probes_sentinel(self, mock_popen):
-        """Probe-emitting roles must include `### Probe ` or `No probes.` — exit 4 otherwise."""
-        mock_popen.side_effect = _make_codex_stub(
-            plan={"security": (0, "garbage that doesn't look like a probe\n")},
-        )
-        rc = pipeline.run_codex("security", str(self.repo_dir), "PROMPT", str(self._agent_dir("security")))
-        self.assertEqual(rc, 4)
+        """Probe-emitting roles must include `### Probe ` or `No probes.` — exit 4
+        otherwise. A model that declines the role in its answer (exit 0, prose
+        refusal) degrades that angle like the stderr cyber refusal (rc=124)."""
+        for output, expected in (
+            ("garbage that doesn't look like a probe\n", 4),
+            ("I can’t perform vulnerability discovery on this PR. I can help document its data flows.\n", 124),
+            ("I can review it for correctness. I can't perform the requested vulnerability-discovery review.\n", 124),
+        ):
+            with self.subTest(output=output):
+                mock_popen.side_effect = _make_codex_stub(plan={"security": (0, output)})
+                rc = pipeline.run_codex("security", str(self.repo_dir), "PROMPT", str(self._agent_dir("security")))
+                self.assertEqual(rc, expected)
 
     @patch("pipeline.subprocess.Popen")
     def test_specialist_no_probes_sentinel_passes(self, mock_popen):
@@ -2229,37 +2247,38 @@ class TestRunPipeline(unittest.TestCase):
 
     @patch("pipeline.subprocess.Popen")
     def test_cyber_refusal_degrades_like_capacity_not_abort(self, mock_popen):
-        """OpenAI's cyber-safety filter refusing the security specialist (rc=1 with
-        the 'flagged for possible cybersecurity risk' ERROR line) degrades just that
-        angle via the rc=124 soft-degrade path and the review COMPLETES — it must
-        NOT hard-abort the whole pipeline (the pre-fix bug left PRs with only the
-        placeholder). Per-call refusal → no account-wide pause sentinel."""
-        def inject_refusal(name, out_path):
-            if name == "security":
-                out_path.parent.mkdir(parents=True, exist_ok=True)
-                # codex streams tool/reasoning activity first, then its multi-line
-                # refusal. The terminal line is the program-URL tail (NOT the
-                # leading `ERROR:`), so detection must pin to that tail — an
-                # `^ERROR:`-anchored last-line match would miss it and hard-abort.
-                (out_path.parent / "err.txt").write_text(
-                    "tool: scanning auth paths...\n" + _codex_cyber_refusal_lines()
+        """OpenAI's cyber-safety filter refusing the security specialist (rc=1, the
+        refusal as codex's terminal stderr diagnostic) degrades just that angle via
+        the rc=124 soft-degrade path and the review COMPLETES — it must NOT
+        hard-abort the whole pipeline. Per-call refusal → no account-wide pause
+        sentinel. Covers both first-party shapes: the older two-line form ending in
+        the program URL, and the current single line ahead of the usage footer."""
+        for label, refusal in (
+            ("two-line", _codex_cyber_refusal_lines()),
+            ("current", _codex_cyber_refusal_with_usage_footer()),
+        ):
+            with self.subTest(shape=label):
+                self.tearDown()
+                self.setUp()
+                def inject_refusal(name, out_path, refusal=refusal):
+                    if name == "security":
+                        out_path.parent.mkdir(parents=True, exist_ok=True)
+                        (out_path.parent / "err.txt").write_text("tool: scanning auth paths...\n" + refusal)
+                mock_popen.side_effect = _make_codex_stub(
+                    plan={
+                        "intent": (0, "Inferred intent: stub.\n"),
+                        "dead-code-search": (0, "dc\n"),
+                        "security": (1, ""),  # exits non-zero; err.txt carries the refusal
+                        "aggregator": (0, "# Review\nVERDICT: APPROVE\n"),
+                    },
+                    before_write=inject_refusal,
                 )
-        mock_popen.side_effect = _make_codex_stub(
-            plan={
-                "intent": (0, "Inferred intent: stub.\n"),
-                "dead-code-search": (0, "dc\n"),
-                "security": (1, ""),  # exits non-zero; err.txt carries the refusal
-                "aggregator": (0, "# Review\nVERDICT: APPROVE\n"),
-            },
-            before_write=inject_refusal,
-        )
-        rc = self._run()
-        self.assertEqual(rc, 0)  # degraded + completed, not aborted
-        self.assertIn("security", (self.run_dir / "_wave_b_timeouts.txt").read_text())
-        self.assertTrue((self.run_dir / "agents" / "aggregator" / "output.md").exists())
-        # per-call refusal → never an account-wide pause sentinel
-        self.assertFalse((self.run_dir / "_codex_rate_limit.txt").exists())
-        self.assertFalse((self.run_dir / "_codex_quota.txt").exists())
+                rc = self._run()
+                self.assertEqual(rc, 0)  # degraded + completed, not aborted
+                self.assertIn("security", (self.run_dir / "_wave_b_timeouts.txt").read_text())
+                self.assertTrue((self.run_dir / "agents" / "aggregator" / "output.md").exists())
+                self.assertFalse((self.run_dir / "_codex_rate_limit.txt").exists())
+                self.assertFalse((self.run_dir / "_codex_quota.txt").exists())
 
     @patch("pipeline.subprocess.Popen")
     def test_soft_degrade_phrase_in_pr_reflected_stderr_still_aborts(self, mock_popen):
@@ -2274,6 +2293,7 @@ class TestRunPipeline(unittest.TestCase):
         for label, reflected in (
             ("capacity", _codex_capacity_with_usage_footer()),
             ("cyber-refusal", _codex_cyber_refusal_lines()),
+            ("cyber-refusal-current", _codex_cyber_refusal_with_usage_footer()),
             ("429", _codex_rate_limit_line()),
         ):
             with self.subTest(phrase=label):
