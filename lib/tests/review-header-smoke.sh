@@ -662,7 +662,7 @@ rm -rf "$_sanr_dir"
 # Single owner of "did this review approve?" — the worker's GitHub submit gate
 # and the carried-forward projection both route through it. Three classes
 # refuse: a timed-out specialist (fenced via
-# latest_author_visible_review_approved in prior-reviews-smoke.sh), a test job
+# review_approved_for_run in prior-reviews-smoke.sh), a test job
 # that aborted on a reviewer-host fault, and a test job that RAN and reported a
 # non-PASSED outcome. ABSENT test-outcome.tsv is not a refusal — the function is
 # also called against historical run dirs that predate the file, and those must

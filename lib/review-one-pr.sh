@@ -902,21 +902,18 @@ PR_DIFF_LOC=$(changed_lines "$BASE_REF_SHA...$REVIEWED_SHA")
 log "$PR_ID: full PR diff size = ${#FULL_PR_DIFF} bytes, ${PR_DIFF_LOC} changed lines"
 KID_INPUT_DIFF="$FULL_PR_DIFF"
 
-# All five "what did the author see last?" values (body, intent, sha,
-# approved, started_at) source from runs/ via the latest_author_visible_*
-# helpers — the single source of truth for prior-author-visible-round
-# state. The orchestrator's KNOWN_SHA gate, the slash-command cutoff,
-# prior-reviews.md, and the LOC-trend table all consume the same
-# author_visible_runs_iter selection, so body/sha/approved/started_at
-# can't pick different rounds.
-#
-# Returns empty on first review (no prior author-visible run); empty
-# PREV_BODY then drives previous-review.md to be empty, which the
-# momentum gate uses as its "first review, skip momentum" signal.
-PREV_BODY=$(latest_author_visible_review "$STATE_DIR" "$REPO_SLUG_FOR_RUN" "$PR_NUM" "$RUN_DIR")
-PREV_INTENT=$(latest_author_visible_intent "$STATE_DIR" "$REPO_SLUG_FOR_RUN" "$PR_NUM" "$RUN_DIR")
-KNOWN_SHA=$(latest_author_visible_review_sha "$STATE_DIR" "$REPO_SLUG_FOR_RUN" "$PR_NUM" "$RUN_DIR")
-PREV_APPROVED=$(latest_author_visible_review_approved "$STATE_DIR" "$REPO_SLUG_FOR_RUN" "$PR_NUM" "$RUN_DIR")
+# "What did the author see last?" — every value comes from one selected
+# run, so body, intent, sha and approved can't pick different rounds. All
+# stay empty on a first review; empty PREV_BODY leaves previous-review.md
+# empty, the momentum gate's "first review, skip momentum" signal.
+PREV_RUN_DIR=$(_latest_author_visible_run_dir "$STATE_DIR" "$REPO_SLUG_FOR_RUN" "$PR_NUM" "$RUN_DIR")
+PREV_BODY="" PREV_INTENT="" KNOWN_SHA="" PREV_APPROVED=""
+if [ -n "$PREV_RUN_DIR" ]; then
+    PREV_BODY=$(cat "$PREV_RUN_DIR/agents/aggregator/output.md" 2>/dev/null)
+    PREV_INTENT=$(cat "$PREV_RUN_DIR/intent-anchor.md" 2>/dev/null)
+    KNOWN_SHA=$(review_sha_for_run "$PREV_RUN_DIR")
+    PREV_APPROVED=$(review_approved_for_run "$PREV_RUN_DIR")
+fi
 
 # Optimization: use a local incremental diff for KID_INPUT_DIFF ONLY
 # when (a) the prior reviewed SHA is still on the branch's history,
@@ -927,7 +924,6 @@ PREV_APPROVED=$(latest_author_visible_review_approved "$STATE_DIR" "$REPO_SLUG_F
 # a small increment could then fall under that angle's floor. Any of these
 # leaves KID_INPUT_DIFF as the full PR diff and lets `prepend_review_header`
 # emit a `fallback:<sha>` scope disclosure (via REVIEW_SCOPE).
-PREV_RUN_DIR=$(_latest_author_visible_run_dir "$STATE_DIR" "$REPO_SLUG_FOR_RUN" "$PR_NUM" "$RUN_DIR")
 if [ -n "$KNOWN_SHA" ] && [ "$FORCE_WHOLE_PR" != "true" ]; then
     if [ ! -s "$PREV_RUN_DIR/_wave_b_timeouts.txt" ] && is_clean_incremental_available "$REPO_DIR" "$KNOWN_SHA"; then
         KID_INPUT_DIFF=$(git -C "$REPO_DIR" diff "$KNOWN_SHA..$REVIEWED_SHA")
@@ -2100,7 +2096,7 @@ fi
 #   - body       → agents/aggregator/output.md (already written above)
 #   - reviewed_sha → meta.json.reviewed_sha (stamped post-checkout)
 #   - approved   → derived from output.md's verdict + coverage by
-#                  latest_author_visible_review_approved (via review_is_approval)
+#                  review_approved_for_run (via review_is_approval)
 #   - started_at → meta.json.started_at (stamped at run init)
 #   - posted_at  → finalize_run stamps it from the EXIT trap after gh pr
 #                  comment succeeded (GH_POSTED=true above)
