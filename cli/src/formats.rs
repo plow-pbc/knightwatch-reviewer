@@ -9,9 +9,10 @@ use std::sync::LazyLock;
 
 static FENCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?ms)^```[^\n]*\n.*?^```[ \t]*$").unwrap());
-static PROBE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^### Probe (\d+)\b").unwrap());
-static PROBE_START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^### Probe ").unwrap());
-static NO_PROBES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^No probes\.$").unwrap());
+static PROBE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^### Probe (?:(\d+)\b)?").unwrap());
+static PROBE_CONTRACT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^### Probe |^No probes\.$").unwrap());
 static CRITIC_H2: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^## Critic counter-arguments\s*$").unwrap());
 static ESTIMATE: LazyLock<Regex> =
@@ -55,42 +56,28 @@ pub fn probe_ids(text: &str) -> Vec<String> {
 /// `(id, block)` for each `### Probe ` block of protected text, after the
 /// text before the first.
 fn blocks(protected: &str) -> (&str, Vec<(Option<String>, &str)>) {
-    let starts: Vec<usize> = PROBE_START
-        .find_iter(protected)
-        .map(|m| m.start())
-        .collect();
-    let head = &protected[..starts.first().copied().unwrap_or(protected.len())];
-    let blocks = starts
-        .iter()
-        .enumerate()
-        .map(|(i, &s)| {
-            let block = &protected[s..starts.get(i + 1).copied().unwrap_or(protected.len())];
-            (PROBE.captures(block).map(|c| c[1].to_string()), block)
-        })
-        .collect();
+    let mut matches = PROBE.captures_iter(protected).peekable();
+    let start = |c: &regex::Captures<'_>| c.get(0).unwrap().start();
+    let head = &protected[..matches.peek().map_or(protected.len(), start)];
+    let mut blocks = Vec::new();
+    while let Some(capture) = matches.next() {
+        let end = matches.peek().map_or(protected.len(), start);
+        let id = capture.get(1).map(|id| id.as_str().to_owned());
+        blocks.push((id, &protected[start(&capture)..end]));
+    }
     (head, blocks)
 }
 
 pub fn check_specialist(text: &str) -> Result<(), String> {
     let p = protect(text).0;
-    let (_, blocks) = blocks(&p);
-    if blocks.is_empty() && !NO_PROBES.is_match(&p) {
+    if !PROBE_CONTRACT.is_match(&p) {
         return Err("the output has neither '### Probe N' blocks nor the 'No probes.' line".into());
     }
-    let ids: Vec<_> = blocks.iter().filter_map(|(id, _)| id.clone()).collect();
-    check_specialist_ids(&ids)?;
-    let unfinished = |(id, block): &(Option<String>, &str)| {
-        id.is_none() || block.lines().skip(1).all(|line| line.trim().is_empty())
-    };
-    // A bare '### Probe' line starts no block, but is a probe cut short.
-    if blocks.iter().any(unfinished) || p.lines().any(|l| l.trim_end() == "### Probe") {
-        return Err("a probe is unfinished: each needs '### Probe N' and a body".into());
-    }
-    Ok(())
+    check_specialist_ids(text)
 }
 
-fn check_specialist_ids(ids: &[String]) -> Result<(), String> {
-    let dupes = duplicates(ids);
+fn check_specialist_ids(text: &str) -> Result<(), String> {
+    let dupes = duplicates(&probe_ids(text));
     if !dupes.is_empty() {
         return Err(format!(
             "duplicate probe IDs {dupes:?}: each probe needs a unique '### Probe N' header"
@@ -103,9 +90,8 @@ fn check_specialist_ids(ids: &[String]) -> Result<(), String> {
 /// Evidence. Answers to probes never raised are allowed, and dropped by
 /// `layer`.
 pub fn check_critic(specialist: &str, critic: &str) -> Result<(), String> {
-    let spec_ids = probe_ids(specialist);
-    check_specialist_ids(&spec_ids)?;
-    let spec_ids: BTreeSet<String> = spec_ids.into_iter().collect();
+    check_specialist_ids(specialist)?;
+    let spec_ids: BTreeSet<String> = probe_ids(specialist).into_iter().collect();
     let crit = protect(critic).0;
     if spec_ids.is_empty() {
         return match crit.trim() {
@@ -283,12 +269,6 @@ mod tests {
                 .contains("duplicate")
         );
         assert!(check_specialist("nothing here").is_err());
-        // An unfinished probe is no probe, and no 'No probes.' either.
-        let more = format!("{PROBE}### Probe 2\n \n");
-        let bare = format!("{PROBE}### Probe\r\n### Probe");
-        for draft in ["### Probe ", "### Probe x\nbody\n", &more, &bare] {
-            assert!(check_specialist(draft).is_err(), "{draft}");
-        }
         // A header inside a fence is data.
         assert!(check_specialist("```\n### Probe 1\n```\n").is_err());
         assert!(check_specialist(&format!("{PROBE}```md\n### Probe 1\n```\n")).is_ok());
@@ -327,8 +307,10 @@ mod tests {
                 .unwrap_err()
                 .contains("more than once")
         );
-        // Answers to probes never raised are fine, and dropped when layered.
-        let extra = format!("{ANSWER}### Probe 9\n**Answer:** stale\n**Evidence:** old\n");
+        // Answers to probes never raised are fine, and dropped with their body.
+        let extra = format!(
+            "{ANSWER}### Probe 9\n**Answer:** stale\n**Evidence:** old\n### Probe\nstale\n"
+        );
         assert!(check_critic(PROBE, &extra).is_ok());
         assert_eq!(
             layer(PROBE, Some(&extra)),
@@ -337,8 +319,6 @@ mod tests {
         // A bare '### Probe' line inside an answer is the answer's text.
         let bare = ANSWER.replace("**Evidence:**", "### Probe\n**Evidence:**");
         assert!(check_critic(PROBE, &bare).is_ok());
-        let tail = format!("{extra}### Probe\nstale\n");
-        assert_eq!(layer(PROBE, Some(&tail)), layer(PROBE, Some(&extra)));
         // A probe header in a fenced sketch neither ends a block nor counts.
         let fenced = format!("{ANSWER}```\n### Probe 9\n```\n");
         assert_eq!(

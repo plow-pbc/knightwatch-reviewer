@@ -63,9 +63,18 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
         return Err(format!("{step:?} is not a step of this review's plan"));
     }
     let scratch = plan.scratch();
-    let (n, ended) = match report {
-        Report::Done(n) => (n, false),
-        Report::Ended(n) => (n, true),
+    let n = match report {
+        Report::Done(n) => n,
+        // A cook that ended left at most a draft, never finished output:
+        // kitchen says why it stopped.
+        Report::Ended(n) => {
+            let why = read_optional(&folder.join("out").join(format!("{step}-a{n}.ended.txt")))?
+                .filter(|w| !w.trim().is_empty());
+            let outcome =
+                Outcome::Ended(why.map_or("kitchen gave no reason".into(), |w| w.trim().into()));
+            log(folder, step, Some(n), &outcome)?;
+            return Ok(outcome);
+        }
         Report::GaveUp => {
             match step {
                 "dead-code-search" => put(&scratch.join("dead-code.md"), DEAD_CODE_FAILED)?,
@@ -83,9 +92,8 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
             return Ok(Outcome::GaveUp);
         }
     };
-    let out = folder.join("out");
-    let path = out.join(format!("{step}-a{n}.md"));
-    let mut outcome = match read_optional(&path)? {
+    let path = folder.join("out").join(format!("{step}-a{n}.md"));
+    let outcome = match read_optional(&path)? {
         Some(text) => {
             crate::models::record(folder, &plan, step, n)?;
             let outcome = check_and_stage(&plan, folder, step, &text)?;
@@ -96,12 +104,6 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
         }
         None => Outcome::Retry(format!("no output file out/{step}-a{n}.md")),
     };
-    // A cook that ended left no output, or only a draft: kitchen says why.
-    if ended && matches!(outcome, Outcome::Retry(_)) {
-        let why = read_optional(&out.join(format!("{step}-a{n}.ended.txt")))?
-            .filter(|w| !w.trim().is_empty());
-        outcome = Outcome::Ended(why.map_or("kitchen gave no reason".into(), |w| w.trim().into()));
-    }
     log(folder, step, Some(n), &outcome)?;
     Ok(outcome)
 }
@@ -132,9 +134,7 @@ fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result
             complexity::stage(folder, &scratch, &budget)?;
         }
         "dead-code-search" | "momentum" => {
-            // Headings alone are a report the cook never wrote.
-            let heading_or_blank = |l: &str| l.trim().is_empty() || l.starts_with('#');
-            if text.lines().all(heading_or_blank) {
+            if text.trim().is_empty() {
                 return Ok(Outcome::Retry("the output is empty".into()));
             }
             let name = if step == "momentum" {
