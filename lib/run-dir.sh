@@ -170,10 +170,9 @@ finalize_meta_json() {
 #   "incremental:<sha>"   — KNOWN_SHA in local history; specialists see git diff
 #                           KNOWN_SHA..HEAD, aggregator sees full-diff.patch
 #   "fallback:<sha>"      — a clean incremental diff couldn't be taken
-#                           (rebase/force-push evicted the prior SHA, OR the
-#                           branch merged origin/<default-branch>) and the
-#                           worker fell back to the full PR diff; the scope
-#                           name calls this out so prepend_review_header +
+#                           (causes in review-one-pr.sh's KID_INPUT_DIFF
+#                           block) and the worker fell back to the full PR
+#                           diff; the scope name calls this out so prepend_review_header +
 #                           REVIEW_TASK both disclose it instead of framing
 #                           it as incremental
 #
@@ -233,7 +232,7 @@ format_review_scope() {
             printf '📋 Re-review of changes from `%s` to `%s` (`git diff %s..%s`)' "$from" "$to" "$from" "$to" ;;
         fallback:*)
             sha="${scope#fallback:}"
-            printf '📋 Re-review at `%s` — clean incremental unavailable for `%s` (rebase, force-push, or merge from base branch); evaluated full PR' "${head_sha:0:7}" "${sha:0:7}" ;;
+            printf '📋 Re-review at `%s` — clean incremental unavailable for `%s` (rebase, force-push, merge from base branch, or a skipped specialist); evaluated full PR' "${head_sha:0:7}" "${sha:0:7}" ;;
         *)
             printf 'format_review_scope: unknown scope "%s" — internal invariant violated\n' "$scope" >&2
             return 1
@@ -715,7 +714,7 @@ format_specialist_timeouts() {
         printf 'format_specialist_timeouts: empty names — internal invariant violated\n' >&2
         return 1
     fi
-    printf '⏱️ Partial review — specialist(s) did not complete (timed out or model at capacity) and were skipped: `%s`' "$names"
+    printf '⏱️ Partial review — specialist(s) did not complete and were skipped: `%s`' "$names"
 }
 
 # timeout_note_for_run RUN_DIR
@@ -909,41 +908,14 @@ reeval_marker_fired() {
     return 1
 }
 
-# latest_author_visible_review <state_dir> <repo_slug> <pr_num> <current_run_dir>
-#   stdout: aggregator output of the most recent author-visible prior review
-#   (last by timestamp), or empty if no prior author-visible run exists.
+# _latest_author_visible_run_dir <state_dir> <repo_slug> <pr_num> <current_run_dir>
+#   stdout: the most recent author-visible prior run dir, or empty if none.
 #
-# Single seam for "what did the author see last?" — replaces state.json's
-# PREV_BODY as the source for previous-review.md staging + the momentum
-# gate. Sourcing from runs/ closes the BCR drift on the gh-post-succeeded /
-# state_set-failed path: meta.json's posted_at lands BEFORE state_set
-# fires, so this helper still sees the latest review even when state.json
-# never got the PREV_BODY/sha update.
-#
-# Sibling helpers latest_author_visible_review_sha and
-# latest_author_visible_review_approved expose the same selection's
-# reviewed SHA and approval verdict — together they form the "one
-# author-visible round projection" the BCR-class fence demands so the
-# three values (body, sha, approved) can't drift across consumers.
-latest_author_visible_review() {
-    local state_dir="$1" repo_slug="$2" pr_num="$3" current_run_dir="$4"
-    local latest
-    latest=$(_latest_author_visible_run_dir "$state_dir" "$repo_slug" "$pr_num" "$current_run_dir")
-    [ -n "$latest" ] && cat "$latest/agents/aggregator/output.md" 2>/dev/null
-}
-
-# latest_author_visible_intent <state_dir> <repo_slug> <pr_num> <current_run_dir>
-#   stdout: the intent anchor saved by the latest author-visible prior round.
-latest_author_visible_intent() {
-    local latest
-    latest=$(_latest_author_visible_run_dir "$1" "$2" "$3" "$4")
-    [ -n "$latest" ] && cat "$latest/intent-anchor.md" 2>/dev/null
-}
-
-# _latest_author_visible_run_dir — internal: returns the path of the
-# most recent author-visible run dir (or empty if none). Single owner
-# of the "last one wins" selection so body/sha/approved helpers can't
-# pick different runs.
+# Single owner of the "last one wins" selection. The worker selects once and
+# reads body, intent, sha and approved from that one run, so they can't come
+# from different rounds. Sourcing from runs/ rather than state.json survives
+# the gh-post-succeeded / state_set-failed race: meta.json's posted_at lands
+# before state_set fires.
 _latest_author_visible_run_dir() {
     local state_dir="$1" repo_slug="$2" pr_num="$3" current_run_dir="$4"
     local latest="" prior_run
@@ -960,24 +932,21 @@ _latest_author_visible_run_dir() {
 # SHA preference matches author_visible_rounds: .reviewed_sha (post-
 # checkout HEAD the worker actually evaluated) wins over .sha
 # (orchestrator-enumerated, can drift from HEAD on a fast-cadence race).
-# Companion to latest_author_visible_review (body) and
-# latest_author_visible_review_approved — replaces state.json's
-# `state_get "sha"` read in review-one-pr.sh, closing the same BCR race
-# the body helper closed: gh-post-succeeded + state_set-failed leaves
-# state.json stale, but meta.json was stamped before state_set ran.
+# The scheduling gates' read; the worker reads review_sha_for_run on its
+# already-selected PREV_RUN_DIR.
 latest_author_visible_review_sha() {
-    local state_dir="$1" repo_slug="$2" pr_num="$3" current_run_dir="$4"
     local latest
-    latest=$(_latest_author_visible_run_dir "$state_dir" "$repo_slug" "$pr_num" "$current_run_dir")
+    latest=$(_latest_author_visible_run_dir "$1" "$2" "$3" "$4")
     [ -z "$latest" ] && return 0
-    jq -r '.reviewed_sha // .sha // empty' "$latest/meta.json" 2>/dev/null
+    review_sha_for_run "$latest"
 }
 
-# latest_author_visible_review_approved <state_dir> <repo_slug> <pr_num> <current_run_dir>
-#   stdout: "true" if the latest author-visible round actually approved
-#   (per review_is_approval — APPROVE verdict AND full coverage), "false"
-#   if it commented or was a partial-coverage review, or empty if no prior
-#   author-visible run exists.
+# review_sha_for_run RUN_DIR — the head that run reviewed.
+review_sha_for_run() { jq -r '.reviewed_sha // .sha // empty' "$1/meta.json" 2>/dev/null; }
+
+# review_approved_for_run RUN_DIR
+#   stdout: "true" if that round actually approved (per review_is_approval —
+#   APPROVE verdict AND full coverage), else "false".
 #
 # Semantic: "did our last review approve?" — routed through review_is_approval
 # so the carried-forward verdict matches the worker's submit decision exactly
@@ -989,9 +958,7 @@ latest_author_visible_review_sha() {
 # that divergence is irrelevant (the only reader is REVIEW_TASK in
 # lib/review-one-pr.sh, reporting what the prior review concluded).
 #
-# Parsed from output.md rather than state.json so the body, sha, and
-# approved values all anchor to the same round — same BCR fence as the
-# other two helpers. Aggregator contract (prompts/aggregator.md): final
+# Aggregator contract (prompts/aggregator.md): final
 # line is `VERDICT: APPROVE`, `VERDICT: APPROVE — pending: ...`, or
 # `VERDICT: COMMENT`. Match anchored at start-of-line on the last 10
 # lines so trailing prose can't false-positive.
@@ -1003,7 +970,7 @@ latest_author_visible_review_sha() {
 #
 # Single owner of "did this review approve?" — both the worker's GitHub
 # submit gate (review-one-pr.sh) and the carried-forward `approved`
-# projection (latest_author_visible_review_approved below) route through it,
+# projection (review_approved_for_run below) route through it,
 # so partial coverage can never greenlight in one place while reading as
 # approved in the other. A partial review (a specialist, possibly security,
 # was skipped) is never an approval — disclosed by the ⏱️ header instead.
@@ -1012,7 +979,7 @@ review_is_approval() {
     [[ "$verdict" == VERDICT:\ APPROVE* ]] || return 1
     [ -s "$run_dir/_wave_b_timeouts.txt" ] && return 1
     # ABSENT test-outcome.tsv means "no objection", not "aborted" — historical
-    # run dirs read by latest_author_visible_review_approved predate the file
+    # run dirs read by review_approved_for_run predate the file
     # and must keep their approval status.
     [ -f "$run_dir/test-outcome.tsv" ] || return 0
     IFS=$'\t' read -r ran summary _ < "$run_dir/test-outcome.tsv"
@@ -1030,14 +997,11 @@ review_is_approval() {
     return 0
 }
 
-latest_author_visible_review_approved() {
-    local state_dir="$1" repo_slug="$2" pr_num="$3" current_run_dir="$4"
-    local latest verdict
-    latest=$(_latest_author_visible_run_dir "$state_dir" "$repo_slug" "$pr_num" "$current_run_dir")
-    [ -z "$latest" ] && return 0
-    verdict=$(tail -n 10 "$latest/agents/aggregator/output.md" 2>/dev/null \
+review_approved_for_run() {
+    local verdict
+    verdict=$(tail -n 10 "$1/agents/aggregator/output.md" 2>/dev/null \
         | grep -E '^VERDICT:' | tail -1)
-    if review_is_approval "$verdict" "$latest"; then
+    if review_is_approval "$verdict" "$1"; then
         printf 'true'
     else
         printf 'false'
