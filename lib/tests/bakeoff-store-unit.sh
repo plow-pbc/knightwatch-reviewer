@@ -313,4 +313,16 @@ set_repo_coverage "$DB" srosro/refresh-repo 2 2 "$T2"
 SECOND=$(sqlite3 "$DB" "SELECT last_walked_at FROM walks WHERE repo='srosro/refresh-repo';")
 [ "$SECOND" = "$T2" ] || { echo "FAIL: last_walked_at not overwritten on re-call (got '$SECOND', expected '$T2')"; exit 1; }
 
+echo "  writes wait out a concurrent reader instead of failing on a busy lock..."
+python3 -c 'import sqlite3, sys, time
+c = sqlite3.connect(sys.argv[1], isolation_level=None)
+c.execute("BEGIN"); c.execute("SELECT count(*) FROM specialist_runs").fetchall()
+open(sys.argv[2], "w").close(); time.sleep(1); c.execute("ROLLBACK")' "$DB" "$TMP/read-held" &
+READER=$!
+until [ -e "$TMP/read-held" ]; do kill -0 "$READER" 2>/dev/null || { echo "FAIL: reader died before holding the DB"; exit 1; }; sleep 0.05; done
+mark_critiqued "$DB" srosro/repo 200 security || { echo "FAIL: write failed while a reader held the DB"; exit 1; }
+wait "$READER"
+[ "$(sqlite3 "$DB" "SELECT critiqued FROM specialist_runs WHERE comment_id=200 AND specialist='security';")" = "1" ] \
+    || { echo "FAIL: write under a concurrent reader did not land"; exit 1; }
+
 echo "PASS"
