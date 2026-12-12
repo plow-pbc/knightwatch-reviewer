@@ -10,7 +10,8 @@ use std::sync::LazyLock;
 static FENCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?ms)^```[^\n]*\n.*?^```[ \t]*$").unwrap());
 static PROBE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^### Probe (\d+)\b").unwrap());
-static PROBE_START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^### Probe ").unwrap());
+static PROBE_START: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^### Probe(?: |\r?$)").unwrap());
 static NO_PROBES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^No probes\.$").unwrap());
 static CRITIC_H2: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^## Critic counter-arguments\s*$").unwrap());
@@ -80,12 +81,10 @@ pub fn check_specialist(text: &str) -> Result<(), String> {
     if blocks.is_empty() && !NO_PROBES.is_match(&p) {
         return Err("the output has neither '### Probe N' blocks nor the 'No probes.' line".into());
     }
-    check_specialist_ids(text)?;
+    let ids: Vec<_> = blocks.iter().filter_map(|(id, _)| id.clone()).collect();
+    check_specialist_ids(&ids)?;
     let unfinished = |(id, block): &(Option<String>, &str)| {
-        id.is_none()
-            || block
-                .split_once('\n')
-                .is_none_or(|(_, body)| body.trim().is_empty())
+        id.is_none() || block.lines().skip(1).all(|line| line.trim().is_empty())
     };
     if blocks.iter().any(unfinished) {
         return Err("a probe is unfinished: each needs '### Probe N' and a body".into());
@@ -93,8 +92,8 @@ pub fn check_specialist(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_specialist_ids(text: &str) -> Result<(), String> {
-    let dupes = duplicates(&probe_ids(text));
+fn check_specialist_ids(ids: &[String]) -> Result<(), String> {
+    let dupes = duplicates(ids);
     if !dupes.is_empty() {
         return Err(format!(
             "duplicate probe IDs {dupes:?}: each probe needs a unique '### Probe N' header"
@@ -107,8 +106,9 @@ fn check_specialist_ids(text: &str) -> Result<(), String> {
 /// Evidence. Answers to probes never raised are allowed, and dropped by
 /// `layer`.
 pub fn check_critic(specialist: &str, critic: &str) -> Result<(), String> {
-    check_specialist_ids(specialist)?;
-    let spec_ids: BTreeSet<String> = probe_ids(specialist).into_iter().collect();
+    let spec_ids = probe_ids(specialist);
+    check_specialist_ids(&spec_ids)?;
+    let spec_ids: BTreeSet<String> = spec_ids.into_iter().collect();
     let crit = protect(critic).0;
     if spec_ids.is_empty() {
         return match crit.trim() {
@@ -287,7 +287,8 @@ mod tests {
         assert!(check_specialist("nothing here").is_err());
         // An unfinished probe is no probe, and no 'No probes.' either.
         let more = format!("{PROBE}### Probe 2\n \n");
-        for draft in ["### Probe ", "### Probe 1", "### Probe x\nbody\n", &more] {
+        let bare = format!("{PROBE}### Probe\r\n### Probe");
+        for draft in ["### Probe ", "### Probe x\nbody\n", &more, &bare] {
             assert!(check_specialist(draft).is_err(), "{draft}");
         }
         // A header inside a fence is data.
