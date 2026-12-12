@@ -540,7 +540,7 @@ fn verdict_requires_each_approval_condition_even_when_the_sous_says_done() {
             None,
             guidance,
         );
-        fs::write(folder.join("result.json"), r#"{"done":true,"gave_up":[]}"#).unwrap();
+        fs::write(folder.join("result.json"), r#"{"done":true}"#).unwrap();
         let accepted = folder.join(format!("accepted/{step}.md"));
         match output {
             Some(text) => fs::write(accepted, text).unwrap(),

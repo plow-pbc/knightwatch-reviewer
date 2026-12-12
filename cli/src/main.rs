@@ -99,7 +99,7 @@ Reasons, each {\"code\", \"message\"}, and what to do:
                      commit), review.
   review_incomplete  A reviewer's output never passed its format checks.
                      Run review again.
-  review_infra_failed  A review step ended without output. Nothing is
+  review_infra_failed  A review step did not finish. Nothing is
                      posted. Fix the cause described in the message and
                      run review again.
   no_review          (check, merge) The latest commit needs a review against

@@ -9,8 +9,8 @@ use std::sync::LazyLock;
 
 static FENCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?ms)^```[^\n]*\n.*?^```[ \t]*$").unwrap());
-static PROBE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^### Probe (\d+)\b").unwrap());
-static PROBE_START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^### Probe ").unwrap());
+static PROBE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^### Probe (?:(\d+)\b)?").unwrap());
 static PROBE_CONTRACT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^### Probe |^No probes\.$").unwrap());
 static CRITIC_H2: LazyLock<Regex> =
@@ -37,13 +37,6 @@ fn restore(mut text: String, fences: &[String]) -> String {
     text
 }
 
-fn ids(protected: &str) -> Vec<String> {
-    PROBE
-        .captures_iter(protected)
-        .map(|c| c[1].to_string())
-        .collect()
-}
-
 fn duplicates(ids: &[String]) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut dupes: Vec<String> = ids.iter().filter(|i| !seen.insert(*i)).cloned().collect();
@@ -53,25 +46,25 @@ fn duplicates(ids: &[String]) -> Vec<String> {
 
 /// The probe IDs a specialist raised.
 pub fn probe_ids(text: &str) -> Vec<String> {
-    ids(&protect(text).0)
+    blocks(&protect(text).0)
+        .1
+        .into_iter()
+        .filter_map(|(id, _)| id)
+        .collect()
 }
 
 /// `(id, block)` for each `### Probe ` block of protected text, after the
 /// text before the first.
 fn blocks(protected: &str) -> (&str, Vec<(Option<String>, &str)>) {
-    let starts: Vec<usize> = PROBE_START
-        .find_iter(protected)
-        .map(|m| m.start())
-        .collect();
-    let head = &protected[..starts.first().copied().unwrap_or(protected.len())];
-    let blocks = starts
-        .iter()
-        .enumerate()
-        .map(|(i, &s)| {
-            let block = &protected[s..starts.get(i + 1).copied().unwrap_or(protected.len())];
-            (PROBE.captures(block).map(|c| c[1].to_string()), block)
-        })
-        .collect();
+    let mut matches = PROBE.captures_iter(protected).peekable();
+    let start = |c: &regex::Captures<'_>| c.get(0).unwrap().start();
+    let head = &protected[..matches.peek().map_or(protected.len(), start)];
+    let mut blocks = Vec::new();
+    while let Some(capture) = matches.next() {
+        let end = matches.peek().map_or(protected.len(), start);
+        let id = capture.get(1).map(|id| id.as_str().to_owned());
+        blocks.push((id, &protected[start(&capture)..end]));
+    }
     (head, blocks)
 }
 
@@ -109,15 +102,16 @@ pub fn check_critic(specialist: &str, critic: &str) -> Result<(), String> {
             ),
         };
     }
-    let answered: Vec<String> = ids(&crit)
-        .into_iter()
-        .filter(|i| spec_ids.contains(i))
+    let (_, blocks) = blocks(&crit);
+    let answered: Vec<String> = blocks
+        .iter()
+        .filter_map(|(id, _)| id.clone())
+        .filter(|id| spec_ids.contains(id))
         .collect();
     let dupes = duplicates(&answered);
     if !dupes.is_empty() {
         return Err(format!("probes {dupes:?} are answered more than once"));
     }
-    let (_, blocks) = blocks(&crit);
     for id in &spec_ids {
         let Some((_, block)) = blocks.iter().find(|(b, _)| b.as_ref() == Some(id)) else {
             return Err(format!("probe {id} has no answer"));
@@ -313,13 +307,18 @@ mod tests {
                 .unwrap_err()
                 .contains("more than once")
         );
-        // Answers to probes never raised are fine, and dropped when layered.
-        let extra = format!("{ANSWER}### Probe 9\n**Answer:** stale\n**Evidence:** old\n");
+        // Answers to probes never raised are fine, and dropped with their body.
+        let extra = format!(
+            "{ANSWER}### Probe 9\n**Answer:** stale\n**Evidence:** old\n### Probe\nstale\n"
+        );
         assert!(check_critic(PROBE, &extra).is_ok());
         assert_eq!(
             layer(PROBE, Some(&extra)),
             format!("{PROBE}\n\n---\n\n{ANSWER}")
         );
+        // A bare '### Probe' line inside an answer is the answer's text.
+        let bare = ANSWER.replace("**Evidence:**", "### Probe\n**Evidence:**");
+        assert!(check_critic(PROBE, &bare).is_ok());
         // A probe header in a fenced sketch neither ends a block nor counts.
         let fenced = format!("{ANSWER}```\n### Probe 9\n```\n");
         assert_eq!(
