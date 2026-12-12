@@ -606,7 +606,9 @@ fn help_and_version_are_plain_text() {
     }
     assert!(fails(&run("ok", &["frobnicate"])).contains("knightwatch --help"));
     let r = run("ok", &["--version"]);
-    assert_eq!((r.code, r.stdout.as_str()), (0, "knightwatch 0.1.0\n"));
+    let build = option_env!("KNIGHTWATCH_BUILD_NUMBER").unwrap_or("local");
+    let version = format!("knightwatch {} ({build})\n", env!("CARGO_PKG_VERSION"));
+    assert_eq!((r.code, r.stdout), (0, version));
 }
 
 #[test]
