@@ -8,9 +8,15 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The playbook, naming the model `prompts/model.txt` pins.
+/// The playbook, naming the models `prompts/model.txt` pins: its first line for
+/// every step, and each later `<step> <model>` line for that step alone.
 pub fn playbook() -> String {
-    include_str!("playbook.md").replace("$MODEL", include_str!("../../prompts/model.txt").trim())
+    let mut pins = include_str!("../../prompts/model.txt").lines();
+    let mut models = format!("`{}` for every step", pins.next().unwrap());
+    for (step, model) in pins.map(|pin| pin.split_whitespace().collect::<Vec<_>>()).map(|w| (w[0], w[1])) {
+        models += &format!(" except `{step}`, which runs on `{model}`");
+    }
+    include_str!("playbook.md").replace("$MODEL", &models)
 }
 
 /// `plan.json`: what the sous sequences and what `accept` checks against.

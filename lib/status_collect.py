@@ -117,7 +117,7 @@ def image():
     import pipeline
     with open("/etc/os-release") as f:
         os_name = dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line)["PRETTY_NAME"].strip('"')
-    return {"os": os_name, "models": [pipeline.MODEL]}
+    return {"os": os_name, "models": [pipeline.MODEL, *pipeline.MODEL_PINS.values()]}
 
 
 AGG_OUT = "agents/aggregator/output.md"
