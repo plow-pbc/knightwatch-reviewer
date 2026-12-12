@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 pub fn playbook() -> String {
     let mut pins = include_str!("../../prompts/model.txt").lines();
     let mut models = format!("`{}` for every step", pins.next().unwrap());
-    for (step, model) in pins.map(|pin| pin.split_once(' ').unwrap()) {
+    for (step, model) in pins.map(|pin| pin.split_whitespace().collect::<Vec<_>>()).map(|w| (w[0], w[1])) {
         models += &format!(" except `{step}`, which runs on `{model}`");
     }
     include_str!("playbook.md").replace("$MODEL", &models)
