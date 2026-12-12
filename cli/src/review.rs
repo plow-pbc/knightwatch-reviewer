@@ -106,6 +106,10 @@ pub fn run(
         knightwatch: std::env::current_exe().map_err(|e| e.to_string())?,
         specialists,
         re_review: !earlier.is_empty(),
+        changes_only: matches!(
+            staged.scope,
+            stage::Scope::Incremental { .. } | stage::Scope::Fallback { .. }
+        ),
         frozen_intent,
         guidance: options.guidance.map(str::to_owned),
         pr_body: target.body.clone(),
@@ -353,6 +357,7 @@ pub fn finalize(
     let mut saved = result.clone();
     saved["at"] = json!(at);
     saved["guidance"] = json!(plan.guidance);
+    saved["changes_only"] = json!(plan.changes_only);
     saved["base"] = json!(target.base());
     save(&folder.join("verdict.json"), &format!("{saved}\n"))?;
     // A copy for the reader; the post uses `md` itself.
