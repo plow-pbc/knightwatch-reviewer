@@ -155,9 +155,10 @@ esac
         );
         // Compose containers from the review's worktree (project kw), its
         // api/ folder (project y, failed to start), a sibling folder sharing
-        // its prefix, and elsewhere. The first is on kw's network, the bridge
-        // and y's network; the second is only configured for another of y's.
-        // Another kw network and one of project x are on neither.
+        // its prefix, and elsewhere. The first, started, is on kw's network,
+        // the bridge and y's network, and configured for another kw network;
+        // the second is only configured for another of y's. A network of
+        // project x is on neither.
         script(
             &bin.join("docker"),
             &format!(
@@ -167,7 +168,7 @@ wt=$(ls -d "$HOME"/.knightwatch/work/acme/widgets/pr-7/*/ | head -1)
 wt=${{wt%/}}
 case "$1" in
   ps) printf 'c1\t%s\nc2\t%s/api\nc3\t%s-other\nc4\t/elsewhere\n' "$wt" "$wt" "$wt" ;;
-  inspect) printf 'kw_default\tkw\nn-kw\tkw\nn-bridge\tkw\nn-y\tkw\n\ny_failed\ty\n\n' ;;
+  inspect) printf 'exited\tkw_more\tkw\nattached\tn-kw\tkw\nattached\tn-bridge\tkw\nattached\tn-y\tkw\n\ncreated\ty_failed\ty\n\n' ;;
   network) printf 'n-kw\tkw_default\tkw\nn-kw2\tkw_more\tkw\nn-y\ty_default\ty\nn-yc\ty_failed\ty\nn-x\tx_default\tx\nn-bridge\tbridge\t\n' ;;
 esac
 "#

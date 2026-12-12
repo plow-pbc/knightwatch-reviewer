@@ -140,7 +140,7 @@ impl Worktree {
 /// Removes the docker compose containers started in `dir` or below it, such
 /// as a test's database, freeing their ports, then each one's networks that
 /// its compose project made, which docker keeps while any container uses
-/// them: those it was on, or was configured for if it failed to start.
+/// them: those it was on, or was configured for if it never started.
 /// Volumes stay. Without docker, nothing.
 fn compose_down(dir: &str) {
     let docker = |args: &[&str]| match Command::new("docker").args(args).output() {
@@ -158,12 +158,18 @@ fn compose_down(dir: &str) {
     if ids.is_empty() {
         return;
     }
-    // Each container's network IDs and configured network name, with its project.
+    // Each container's configured network name, kept only if it never
+    // started, and its attached network IDs, each with its project.
     let on = "{{$p := index .Config.Labels \"com.docker.compose.project\"}}\
-        {{.HostConfig.NetworkMode}}\t{{$p}}{{println}}\
-        {{range .NetworkSettings.Networks}}{{.NetworkID}}\t{{$p}}{{println}}{{end}}";
+        {{.State.Status}}\t{{.HostConfig.NetworkMode}}\t{{$p}}{{println}}\
+        {{range .NetworkSettings.Networks}}attached\t{{.NetworkID}}\t{{$p}}{{println}}{{end}}";
     let on = docker(&[&["inspect", "--format", on][..], &ids].concat());
-    let on: BTreeSet<(&str, &str)> = on.lines().filter_map(|l| l.split_once('\t')).collect();
+    let on: BTreeSet<(&str, &str)> = (on.lines())
+        .filter_map(|l| match l.split('\t').collect::<Vec<_>>()[..] {
+            ["created" | "attached", network, p] => Some((network, p)),
+            _ => None,
+        })
+        .collect();
     docker(&[&["rm", "-f"][..], &ids].concat());
     let format = "{{.ID}}\t{{.Name}}\t{{.Label \"com.docker.compose.project\"}}";
     let listed = docker(&["network", "ls", "--no-trunc", "--format", format]);
