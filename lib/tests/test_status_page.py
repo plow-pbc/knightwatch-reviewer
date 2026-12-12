@@ -100,7 +100,7 @@ class TestCollect(unittest.TestCase):
         snap = self.snap()
         self.assertEqual({r["pr"]: r["worker"] for r in snap["runs"]}[12], "3")
         self.assertTrue(snap["image"]["os"])
-        self.assertEqual(snap["image"]["models"], [pipeline.DEFAULT_MODEL, pipeline.CRITIC_MODEL])
+        self.assertEqual(snap["image"]["models"], [pipeline.MODEL])
 
     def test_windows_count_final_reviews_and_latest_verdict_per_pr(self):
         # Aborted rounds (no aggregator output) aren't reviews. Last 28d: PR 7's latest round approves.
@@ -140,7 +140,7 @@ def run(pr, age, repo="o/r", total=450, finished=True, span=None, queued=None, l
 
 def src(runs, **over):
     base = {"snapshot": {"collected_at": NOW, "accounts": [], "queue": {"specs": []}, "runs": runs,
-                         "image": {"os": "Debian GNU/Linux 12 (bookworm)", "models": ["gpt-6.2-sol", "gpt-6-luna"]}},
+                         "image": {"os": "Debian GNU/Linux 12 (bookworm)", "models": ["gpt-6.3-astra"]}},
             "bakeoff": {"specs": {"security": {"n": 10, "pub": 4, "after": 3}}, "weekly": {}, "critiques": [], "rows": 10, "crit": 0, "loved": 0, "holdup": []},
             "prompt_edits": {"security": [[NOW - 86400, "tune security"]]},
             "gh": {"core": {"limit": 5000, "remaining": 900, "reset": NOW + 60}, "graphql": {"limit": 5000, "remaining": 4998, "reset": NOW + 60}},

@@ -677,22 +677,14 @@ class TestRunCodex(unittest.TestCase):
         )
 
     @patch("pipeline.subprocess.Popen")
-    def test_codex_argv_pins_model_per_kind(self, mock_popen):
-        """Per-kind model routing must reach codex (regression fence): the
-        critic pass runs on the cheap/fast gpt-6-luna tier; specialists,
-        standalones, and the aggregator all run on the flagship gpt-6.2-sol."""
-        cases = {
-            "intent": "model=gpt-6.2-sol",
-            "security": "model=gpt-6.2-sol",
-            "aggregator": "model=gpt-6.2-sol",
-            "critic-security": "model=gpt-6-luna",
-        }
-        for name, model_pin in cases.items():
+    def test_codex_argv_pins_the_flagship_for_every_kind(self, mock_popen):
+        """Every agent kind, critics included, reaches codex on gpt-6.3-astra."""
+        for name in ("intent", "security", "aggregator", "critic-security"):
             with self.subTest(name=name):
                 mock_popen.side_effect = _make_codex_stub(plan={name: (0, "### Probe 1\nstub\n")})
                 pipeline.run_codex(name, str(self.repo_dir), "PROMPT", str(self._agent_dir(name)))
                 argv = mock_popen.call_args[0][0]
-                self.assertIn(model_pin, argv)
+                self.assertIn("model=gpt-6.3-astra", argv)
                 self.assertIn("--dangerously-bypass-approvals-and-sandbox", argv)
 
     @patch("pipeline.subprocess.Popen")
