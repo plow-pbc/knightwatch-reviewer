@@ -126,7 +126,7 @@ refresh_queue() {
     local FORCE_REVIEW FORCE_WHOLE_PR TRIGGER_USER TRIGGER_BODY
     local REVIEWED_AT_ISO COMMENTS_JSON WHOLE_TRIGGER INCREMENTAL_TRIGGER
     local TRIGGER_JSON LAST_COMMIT_DATE LAST_COMMIT_TS AGE_SECS spec WAIT_SINCE
-    local PR_UPDATED_AT SEEN_UPDATED_FILE LAST_SEEN_UPDATED_AT SEEN_KEY
+    local PR_UPDATED_AT PR_CHANGED_FILES SEEN_UPDATED_FILE LAST_SEEN_UPDATED_AT SEEN_KEY
     local DECLINED_ALREADY DECLINE_ERR DECLINE_HEADER LIVE_SHA
     while IFS= read -r PR_JSON; do
         REPO=$(echo "$PR_JSON" | jq -r '.repository.nameWithOwner')
@@ -136,6 +136,7 @@ refresh_queue() {
         PR_SHA=$(echo "$PR_JSON" | jq -r '.headRefOid')
         PR_UPDATED_AT=$(echo "$PR_JSON" | jq -r '.updatedAt // ""')
         PR_AUTHOR=$(echo "$PR_JSON" | jq -r '.author.login // ""')
+        PR_CHANGED_FILES=$(echo "$PR_JSON" | jq -r '.changedFiles')
         PR_ID="${REPO}#${PR_NUM}"
 
         # In-flight guard: skip a PR whose review is already running. Eligibility
@@ -223,6 +224,12 @@ refresh_queue() {
                 && { [ "$KNOWN_SHA" = "$PR_SHA" ] || ! is_allowlisted_author "$REPO" "$PR_AUTHOR"; }; then
             continue
         fi
+        # Ahead of the trigger read: an open /<prefix>-review never closes on a
+        # PR with nothing to review, so it would otherwise dispatch every tick.
+        # GitHub recomputes changedFiles against the current base, retargets
+        # included. No watermark: a base push can reopen the diff without
+        # moving updatedAt.
+        [ "$PR_CHANGED_FILES" = 0 ] && continue
 
         # Can this author's PR be READ without anyone asking? ADMISSIBLE, never
         # "trusted": nothing derived here may gate execution — the worker
