@@ -700,8 +700,21 @@ fn a_finished_review_keeps_its_planned_folder() {
         (&json!(false), &json!(true))
     );
     assert_eq!(sous["deniedMcpServers"][1]["serverName"], "switchboard");
-    let codex = &opened_with["cooks"]["codex"]["config"]["plugins"];
-    assert_eq!(codex["switchboard@switchboard"]["enabled"], false);
+    let codex = &opened_with["cooks"]["codex"]["config"];
+    assert_eq!(
+        codex["plugins"]["switchboard@switchboard"]["enabled"],
+        false
+    );
+    // No Rex: neither its session hook nor its skill reaches a Codex cook.
+    assert_eq!(codex["features"]["hooks"], false);
+    let rex = |dir: &Path| json!({"path": dir.join("rex/SKILL.md"), "enabled": false});
+    assert_eq!(
+        codex["skills"]["config"],
+        json!([
+            rex(&fx.home.join(".agents/skills")),
+            rex(&fx.home.join(".codex/skills"))
+        ])
+    );
     assert!(opened_with["cooks"].get("claude").is_none());
     // Opened in the review folder, which is in no repository: kitchen names
     // its wiki after that folder, not after the reviewed repo.
