@@ -127,6 +127,7 @@ chmod +x "$HOME/.local/bin/gh"
 cat > "$HOME/.local/bin/codex" <<'CODEXSTUB'
 #!/bin/bash
 cat >/dev/null   # drain the prompt on stdin
+printf '%s\n' "$@" | grep -q '^model=.' || exit 1   # an unread pin passes model=
 echo "codex"
 echo "<COMMENT_REVIEW_MISTAKES>"
 echo "- stub mistake line"
@@ -141,7 +142,8 @@ CODEXSTUB
 chmod +x "$HOME/.local/bin/codex"
 
 export REVIEWER_LIB_DIR="$TMPDIR/lib"
-mkdir -p "$REVIEWER_LIB_DIR"
+mkdir -p "$REVIEWER_LIB_DIR" "$TMPDIR/prompts"
+cp "$PROJECT_ROOT/prompts/model.txt"    "$TMPDIR/prompts/model.txt"
 cp "$PROJECT_ROOT/lib/bootstrap.sh"     "$REVIEWER_LIB_DIR/bootstrap.sh"  # sources the core below
 cp "$PROJECT_ROOT/lib/auth.sh"          "$REVIEWER_LIB_DIR/auth.sh"
 cp "$PROJECT_ROOT/lib/gh-retry.sh"      "$REVIEWER_LIB_DIR/gh-retry.sh"   # auth.sh sources it
