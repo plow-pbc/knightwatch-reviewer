@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
-# Publishes knightwatch release v0.1.0-N from main on github.com/$REPO when a
-# binary input changed since the highest published release; otherwise exits 0
-# and does nothing. It builds and tests a pinned commit in a temporary worktree
-# and tags exactly that commit, numbered above every release and v0.1.0-N tag.
-#
+# Publishes knightwatch v0.1.0-N, built and tested in a temporary worktree at
+# the commit main has on github.com/$REPO, if a binary input changed since the
+# highest published release; N goes above every release and v0.1.0-N tag.
 #   cli/release.sh [--dry-run [--from REV] [--to REV]]
-#
-# --dry-run builds and tests but only prints the tag, the target commit, the
-# assets and the gh command it would run. --from replaces the last release's
-# commit and --to replaces main, to check change detection on any range.
+# --dry-run prints what it would publish; --from and --to replace the last
+# release and main, to check any range.
 set -euo pipefail
 
 REPO=plow-pbc/knightwatch-reviewer
@@ -30,22 +26,26 @@ if ! $dry && [ -n "$from$to" ]; then
 fi
 
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+. lib/gh-retry.sh
 if [ -z "$to" ]; then
-    git fetch --quiet "$URL" main
-    to=FETCH_HEAD
+    to=$(git ls-remote "$URL" refs/heads/main | cut -f1)
+    git fetch --quiet "$URL" "$to"
 fi
 target=$(git rev-parse --verify "$to^{commit}")
 
-last=$(gh release list --repo "$REPO" --limit 1000 --json tagName,isDraft --jq '[.[]
-    | select(.isDraft | not) | .tagName | capture("^v0[.]1[.]0-(?<n>[0-9]+)$").n | tonumber] | max // empty')
-tagged=$(git ls-remote --tags "$URL" 'refs/tags/v0.1.0-*' | sed -n 's|.*/v0\.1\.0-\([0-9]*\)$|\1|p' | sort -n | tail -n 1)
+highest_build() {
+    sed -n 's|^\(refs/tags/\)\{0,1\}v0[.]1[.]0-\([0-9][0-9]*\)$|\2|p' | sort -n | tail -n 1
+}
+last=$(gh release list --repo "$REPO" --limit 1000 --json tagName,isDraft \
+    --jq '.[] | select(.isDraft | not) | .tagName' | highest_build)
+tagged=$(git ls-remote --tags --refs "$URL" 'refs/tags/v0.1.0-*' | cut -f2 | highest_build)
 build=$(( (${last:-0} > ${tagged:-0} ? ${last:-0} : ${tagged:-0}) + 1 ))
 tag="v0.1.0-$build"
 
 base="$from"
 if [ -z "$base" ] && [ -n "$last" ]; then
-    git fetch --quiet "$URL" "refs/tags/v0.1.0-$last"
-    base=FETCH_HEAD
+    base=$(git ls-remote "$URL" "refs/tags/v0.1.0-$last" "refs/tags/v0.1.0-$last^{}" | awk 'END { print $1 }')
+    git fetch --quiet "$URL" "$base"
 fi
 if [ -n "$base" ]; then
     base=$(git rev-parse --verify "$base^{commit}")
@@ -78,17 +78,16 @@ if [ "$version" != "knightwatch 0.1.0 ($build)" ]; then
 fi
 (cd "$work/out" && shasum -a 256 knightwatch-darwin-arm64 > SHA256SUMS)
 
-cmd=(gh release create "$tag" --repo "$REPO" --target "$target"
-    --title "$version" --notes "Built from $target."
-    "$work/out/knightwatch-darwin-arm64" "$work/out/SHA256SUMS")
+# Without --force, the push fails if the tag already names another commit.
+push=(git push --quiet "$URL" "$target:refs/tags/$tag")
+create=(gh release create "$tag" --repo "$REPO" --verify-tag --title "$version"
+    --notes "Built from $target." "$work/out/knightwatch-darwin-arm64" "$work/out/SHA256SUMS")
 if $dry; then
     echo "release (dry run): $tag at $target, which prints '$version'"
-    echo "assets:"
-    (cd "$work/out" && sed 's/^/  /' SHA256SUMS)
-    printf 'would run:'
-    printf ' %q' "${cmd[@]}"
-    echo
+    sed 's/^/  /' "$work/out/SHA256SUMS"
+    printf 'would run:'; printf ' %q' "${push[@]}"; printf ' &&'; printf ' %q' "${create[@]}"; echo
     exit 0
 fi
-"${cmd[@]}"
+"${push[@]}"
+"${create[@]}"
 echo "release: published $tag at $target"
