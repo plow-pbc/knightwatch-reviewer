@@ -5,6 +5,7 @@
 
 use crate::complexity;
 use crate::plan::{Plan, put};
+use crate::storage::read_optional;
 use crate::{formats, guidance, prompts};
 use std::collections::BTreeMap;
 use std::fs;
@@ -84,22 +85,23 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
     };
     let out = folder.join("out");
     let path = out.join(format!("{step}-a{n}.md"));
-    let outcome = if path.is_file() {
-        crate::models::record(folder, &plan, step, n)?;
-        let text = fs::read_to_string(&path)
-            .map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
-        let outcome = check_and_stage(&plan, folder, step, &text)?;
-        if !matches!(outcome, Outcome::Retry(_)) {
-            put(&folder.join("accepted").join(format!("{step}.md")), &text)?;
+    // A cook that ended may leave a blank file: that is no output either.
+    let text = read_optional(&path)?.filter(|t| !(ended && t.trim().is_empty()));
+    let outcome = match text {
+        Some(text) => {
+            crate::models::record(folder, &plan, step, n)?;
+            let outcome = check_and_stage(&plan, folder, step, &text)?;
+            if !matches!(outcome, Outcome::Retry(_)) {
+                put(&folder.join("accepted").join(format!("{step}.md")), &text)?;
+            }
+            outcome
         }
-        outcome
-    } else if ended {
-        let why =
-            fs::read_to_string(out.join(format!("{step}-a{n}.ended.txt"))).unwrap_or_default();
-        let why = Some(why.trim()).filter(|w| !w.is_empty());
-        Outcome::Ended(why.unwrap_or("kitchen gave no reason").into())
-    } else {
-        Outcome::Retry(format!("no output file out/{step}-a{n}.md"))
+        None if ended => {
+            let why = read_optional(&out.join(format!("{step}-a{n}.ended.txt")))?;
+            let why = why.filter(|w| !w.trim().is_empty());
+            Outcome::Ended(why.map_or("kitchen gave no reason".into(), |w| w.trim().into()))
+        }
+        None => Outcome::Retry(format!("no output file out/{step}-a{n}.md")),
     };
     log(folder, step, Some(n), &outcome)?;
     Ok(outcome)
@@ -180,24 +182,28 @@ fn specialist_file(scratch: &Path, angle: &str) -> PathBuf {
     scratch.join("specialists").join(format!("{angle}.md"))
 }
 
+/// `accept.log`'s `<time> <step> <attempt> <outcome>` lines, as step and
+/// outcome.
+pub fn log_entries(log: &str) -> impl Iterator<Item = (&str, &str)> {
+    log.lines().filter_map(|line| {
+        let mut parts = line.splitn(4, ' ').skip(1);
+        Some((parts.next()?, parts.nth(1)?))
+    })
+}
+
 /// Each step whose last attempt before any giving up ended without running,
 /// with kitchen's reason.
-pub fn ended(folder: &Path) -> BTreeMap<String, String> {
-    let log = fs::read_to_string(folder.join("accept.log")).unwrap_or_default();
+pub fn ended(folder: &Path) -> Result<BTreeMap<String, String>, String> {
+    let log = read_optional(&folder.join("accept.log"))?.unwrap_or_default();
     let mut ended = BTreeMap::new();
-    for line in log.lines() {
-        // `<time> <step> <attempt> <outcome>`
-        let mut parts = line.splitn(4, ' ').skip(1);
-        let (Some(step), Some(outcome)) = (parts.next(), parts.nth(1)) else {
-            continue;
-        };
+    for (step, outcome) in log_entries(&log) {
         match outcome.strip_prefix("ended: ") {
             Some(why) => ended.insert(step.to_string(), why.to_string()),
             None if outcome == "gave up" => None,
             None => ended.remove(step),
         };
     }
-    ended
+    Ok(ended)
 }
 
 fn log(folder: &Path, step: &str, attempt: Option<u32>, outcome: &Outcome) -> Result<(), String> {

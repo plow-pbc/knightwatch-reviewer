@@ -279,6 +279,7 @@ fi
 skip=$(cat "{k}/never-starts" 2>/dev/null || true)
 if [ -n "$skip" ]; then
   for a in 1 2; do
+    : > "$folder/out/$skip-a$a.md"
     echo 'tmux: create window failed: fork failed' > "$folder/out/$skip-a$a.ended.txt"
     "$kw" accept "$folder" "$skip" $a --ended || true
   done
@@ -649,12 +650,7 @@ fn a_step_that_ended_without_output_posts_nothing_and_is_not_reused() {
     for step in ["copy", "dead-code-search"] {
         fs::write(fx.kh.join("never-starts"), step).unwrap();
         let out = fx.command().args(["review", "pr", &url]).output().unwrap();
-        assert_eq!(
-            out.status.code(),
-            Some(1),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert_eq!(out.status.code(), Some(1));
         let result: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(
             (&result["verdict"], &result["comment"], &result["reasons"]),
@@ -677,9 +673,6 @@ fn a_step_that_ended_without_output_posts_nothing_and_is_not_reused() {
         .unwrap();
     let plan: Value = serde_json::from_slice(&fs::read(folder.join("plan.json")).unwrap()).unwrap();
     assert_eq!(plan["frozen_intent"], Value::Null);
-    println!(
-        "ended without output: exit 1, review_infra_failed, nothing posted; rerun APPROVED, unfrozen"
-    );
 }
 
 #[test]

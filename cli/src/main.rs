@@ -66,8 +66,8 @@ Output: one JSON object on stdout.
   review  pr, head_sha, verdict, reasons, pending (leftovers on an
           approval), report (the HTML report's path), findings (the final
           editor's review, accepted/aggregator.md, or null), comment (the
-          URL of the comment posted; null if the verdict was already
-          posted, or, with a stderr line, if posting failed). A branch
+          posted comment's URL, or null if no comment was posted; stderr
+          says if posting failed). A branch
           review has pr and comment null, plus branch, base_sha and
           uncommitted_changes (true if uncommitted changes went unseen).
   check   pr, head_sha, verdict, reasons, findings, reviews (newest
@@ -256,15 +256,10 @@ fn review(
     };
     let (mut result, body) = review::finalize(target, &folder, &at)?;
     let _watch = Watch::new(&stop, None);
-    // Posted unless this verdict of the review is already on the PR, or
-    // the machine, not the code, kept a reviewer from running.
-    let infra = result["reasons"]
-        .as_array()
-        .is_some_and(|rs| rs.iter().any(|r| r["code"] == review::INFRA_FAILED));
-    let post =
-        post && !infra && storage::posted_verdict(&folder).as_deref() != result["verdict"].as_str();
-    let to = pr_url.filter(|_| post);
-    result["comment"] = match to.map(|url| github::post_review(&pr::gh, url, &body)) {
+    // Posted unless this verdict of the review is already on the PR.
+    let post = post && storage::posted_verdict(&folder).as_deref() != result["verdict"].as_str();
+    let to = pr_url.zip(body).filter(|_| post);
+    result["comment"] = match to.map(|(url, body)| github::post_review(&pr::gh, url, &body)) {
         Some(Ok(url)) => {
             if let Err(e) = storage::record_post(&folder, &result["verdict"], &url) {
                 print_error(&e);
