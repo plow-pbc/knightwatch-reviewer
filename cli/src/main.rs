@@ -51,7 +51,8 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       required human review or an out-of-date branch can still block it.
       Sign in with gh to run status.
   knightwatch --version
-      The version and the commit it was built from (-dirty: with changes).
+      The version and the commit it was built from (-dirty: with local
+      changes to its build inputs).
 
 Running it as an agent:
   A review runs in a private kitchen of its own (yours gets no tickets or
@@ -64,7 +65,7 @@ Running it as an agent:
   repeat. Branch reviews run side by side. Never run merge without the
   human's explicit OK for that PR; APPROVED is not permission to merge.
 
-Output: one JSON object on stdout.
+Output for review, check, merge, and status: one JSON object on stdout.
   review  pr, head_sha, verdict, reasons, pending (leftovers on an
           approval), report (the HTML report's path), findings (the final
           editor's review, accepted/aggregator.md, or null), comment (the

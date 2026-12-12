@@ -1,8 +1,18 @@
 //! Records the commit the binary is built from as `KNIGHTWATCH_COMMIT`: the
-//! full SHA, `-dirty` when the checkout has changes, or `unknown commit`
-//! outside a git checkout.
+//! full SHA, `-dirty` when the build inputs have local changes, or
+//! `unknown commit` outside a git checkout.
 
 use std::process::Command;
+
+/// What the binary is built from, ../prompts and ../lib included.
+const INPUTS: [&str; 6] = [
+    "build.rs",
+    "src",
+    "Cargo.toml",
+    "Cargo.lock",
+    "../prompts",
+    "../lib",
+];
 
 fn git(args: &[&str]) -> Option<String> {
     let out = Command::new("git").args(args).output().ok()?;
@@ -12,21 +22,17 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 fn main() {
-    // The binary embeds ../prompts and ../lib, so a change there can make it dirty.
-    for path in ["src", "Cargo.toml", "Cargo.lock", "../prompts", "../lib"] {
+    for path in INPUTS {
         println!("cargo:rerun-if-changed={path}");
     }
-    for name in ["HEAD", "index"] {
+    let branch = git(&["symbolic-ref", "--quiet", "HEAD"]);
+    for name in ["HEAD", "index"].into_iter().chain(branch.as_deref()) {
         if let Some(path) = git(&["rev-parse", "--git-path", name]) {
             println!("cargo:rerun-if-changed={path}");
         }
     }
-    if let Some(path) = git(&["rev-parse", "--symbolic-full-name", "HEAD"])
-        .and_then(|r| git(&["rev-parse", "--git-path", &r]))
-    {
-        println!("cargo:rerun-if-changed={path}");
-    }
-    let commit = match (git(&["rev-parse", "HEAD"]), git(&["status", "--porcelain"])) {
+    let status = [&["status", "--porcelain", "--"][..], &INPUTS].concat();
+    let commit = match (git(&["rev-parse", "HEAD"]), git(&status)) {
         (Some(sha), Some(status)) if status.is_empty() => sha,
         (Some(sha), Some(_)) => format!("{sha}-dirty"),
         _ => "unknown commit".to_string(),
