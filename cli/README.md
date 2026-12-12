@@ -46,7 +46,7 @@ A full review takes about 4 minutes under 500 changed lines, about 7 above.
 
 `knightwatch --help` is the complete guide for people and AI agents: commands, how long a review takes and how to run one, the JSON output, every reason a commit isn't approved and what to do about it, and where results are kept.
 
-- **`knightwatch review pr <PR URL> [--guidance "TEXT"] [--force] [--no-post]`**
+- **`knightwatch review pr <PR URL> [--guidance "TEXT"] [--force] [--no-post] [--changes-only]`**
   Runs a full review of the PR's latest commit, posts the result to the PR, and prints the verdict. While it runs, it prints a progress line on stderr as each step is done (`knightwatch: 6/18 steps done (2m10s)`). If that commit's latest review is complete, ran against the PR's current base branch and with the same guidance, it answers from that review in seconds, without starting a kitchen, and posts it only if that verdict isn't on the PR yet (it never posted); `--force` runs a new review anyway. `--no-post` makes no GitHub write at all: `comment` is `null`, and `report.html` and `comment.md` are still saved. `--guidance` is free text—for example:
   ```bash
   knightwatch review pr https://github.com/owner/repo/pull/42 \
@@ -55,7 +55,7 @@ A full review takes about 4 minutes under 500 changed lines, about 7 above.
   knightwatch review pr https://github.com/owner/repo/pull/42 \
     --guidance "start the app with just dev and check the login page"
   ```
-  `--guidance` is the only way the tool runs code. `knightwatch review <PR URL>`, without `pr`, exits 2. A second `review pr` of a PR that is already under review waits for that review (stderr says so), then looks the PR up and answers as above.
+  `--guidance` is the only way the tool runs code. A re-review covers the whole PR afresh, like the hosted `/srosro-review`: the reviewers see the full diff, and effort and which specialists run follow its size, while earlier rounds' findings are still carried forward. `--changes-only` reviews just what changed since the CLI's latest completed review of the PR, like `/srosro-update-review` (a fresh run reviews the full diff when there is no clean delta: after a rebase, a merge or a new base, or on an unchanged head); a changes-only review of a commit is reused only by another `--changes-only` run, while a whole-PR review answers either. `knightwatch review <PR URL>`, without `pr`, exits 2. A second `review pr` of a PR that is already under review waits for that review (stderr says so), then looks the PR up and answers as above.
 
 - **`knightwatch review branch [--head COMMIT] [--base REF] [--description FILE] [--guidance "TEXT"]`**
   An advisory review of one commit of the branch checked out here (`--head`, default `HEAD`), against `--base` (default `origin/<default branch>`), with no PR. It runs in a worktree of its own, so you can keep committing; each run reviews the full diff afresh. `--description` is the future PR description (intent and declared size). It posts nothing, `check` and `merge` never count it, and its JSON has `pr: null` plus `branch`, `base_sha` and `uncommitted_changes`.

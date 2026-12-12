@@ -52,6 +52,8 @@ pub struct Finished {
 
 pub struct Options<'a> {
     pub guidance: Option<&'a str>,
+    /// Review only what changed since the latest earlier review.
+    pub changes_only: bool,
     pub deadline: Duration,
 }
 
@@ -90,7 +92,7 @@ pub fn run(
     fs::create_dir_all(&folder.path)
         .map_err(|e| format!("couldn't create {}: {e}", folder.path.display()))?;
     let wt = Worktree::create(target, home, &review_id)?;
-    let staged = stage::stage(target, &wt, &earlier, home, gh)?;
+    let staged = stage::stage(target, &wt, &earlier, options.changes_only, home, gh)?;
     let specialists = prompts::specialists()
         .iter()
         .map(|(s, _)| s.clone())
@@ -104,6 +106,7 @@ pub fn run(
         knightwatch: std::env::current_exe().map_err(|e| e.to_string())?,
         specialists,
         re_review: !earlier.is_empty(),
+        whole_pr: matches!(staged.scope, stage::Scope::First | stage::Scope::Whole),
         frozen_intent,
         guidance: options.guidance.map(str::to_owned),
         pr_body: target.body.clone(),
@@ -351,6 +354,7 @@ pub fn finalize(
     let mut saved = result.clone();
     saved["at"] = json!(at);
     saved["guidance"] = json!(plan.guidance);
+    saved["whole_pr"] = json!(plan.whole_pr);
     saved["base"] = json!(target.base());
     save(&folder.join("verdict.json"), &format!("{saved}\n"))?;
     // A copy for the reader; the post uses `md` itself.

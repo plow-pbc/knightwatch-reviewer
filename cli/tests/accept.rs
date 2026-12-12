@@ -37,6 +37,7 @@ impl Review {
             knightwatch: env!("CARGO_BIN_EXE_knightwatch").into(),
             specialists: vec!["shape".into(), "copy".into()],
             re_review: true,
+            whole_pr: true,
             frozen_intent: frozen_intent.map(String::from),
             guidance: None,
             pr_body: BODY.into(),

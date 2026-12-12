@@ -36,15 +36,16 @@ pub struct EarlierReview {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
     First,
-    /// The head is the earlier review's commit: the full diff afresh.
-    Whole {
-        known: String,
-    },
-    /// The head descends from it with no merges since: only `known..head`.
+    /// The full diff afresh: the default re-review, as the fleet's
+    /// `/<prefix>-review`.
+    Whole,
+    /// Changes only, as `/<prefix>-update-review`: the head descends from it
+    /// with no merges since, so only `known..head`.
     Incremental {
         known: String,
     },
-    /// Anything else, such as a rebase: the full diff, with a note.
+    /// Changes only, but anything else, such as a rebase: the full diff,
+    /// with a note.
     Fallback {
         known: String,
     },
@@ -62,11 +63,14 @@ pub struct Staged {
 /// Writes the review material into `.codex-scratch/`, replacing any the PR
 /// carries, and sibling copies into `.siblings/`. `earlier` is the PR's earlier reviews, oldest first; `home` is
 /// the user's home. An empty diff is an error. A branch review reads
-/// nothing from GitHub.
+/// nothing from GitHub. A re-review covers the whole PR unless
+/// `changes_only`, which reviews only what changed since the latest earlier
+/// review when that range is clean.
 pub fn stage(
     target: &Target,
     wt: &Worktree,
     earlier: &[EarlierReview],
+    changes_only: bool,
     home: &Path,
     gh: Gh,
 ) -> Result<Staged, String> {
@@ -75,7 +79,7 @@ pub fn stage(
     let full_range = format!("{base}...{head}");
     let latest = earlier.last();
     let known = latest.map(|e| (e.sha.as_str(), e.base.as_deref()));
-    let scope = scope(dir, known, target.base(), head);
+    let scope = scope(dir, known, target.base(), head, changes_only);
     let range = match &scope {
         Scope::Incremental { known } => format!("{known}..{head}"),
         _ => full_range.clone(),
@@ -214,18 +218,25 @@ fn diff(dir: &Path, extra: &[&str], range: &str) -> Result<String, String> {
     git::run(dir, &args).map(|s| trim(&s).to_string())
 }
 
-/// From the latest earlier review's commit and base branch. A new base can
-/// change what the PR adds outside `known..head`, so only the same base
-/// gives an incremental review.
-fn scope(dir: &Path, known: Option<(&str, Option<&str>)>, base: Option<&str>, head: &str) -> Scope {
+/// From the latest earlier review's commit and base branch. Only
+/// `changes_only` reviews `known..head`, and only from the same base: a new
+/// base can change what the PR adds outside that range.
+fn scope(
+    dir: &Path,
+    known: Option<(&str, Option<&str>)>,
+    base: Option<&str>,
+    head: &str,
+    changes_only: bool,
+) -> Scope {
     let Some((known, known_base)) = known else {
         return Scope::First;
     };
+    if known == head || !changes_only {
+        return Scope::Whole;
+    }
     let range = format!("{known}..{head}");
     let known = known.to_string();
-    if known == head {
-        Scope::Whole { known }
-    } else if known_base == base
+    if known_base == base
         && git::ok(dir, &["merge-base", "--is-ancestor", &known, head])
         && git::run(dir, &["log", "--merges", "--pretty=format:%H", &range])
             .is_ok_and(|s| s.trim().is_empty())
@@ -241,7 +252,7 @@ fn review_task(scope: &Scope, approved: bool) -> String {
     let short = |s: &str| s.get(..7).unwrap_or(s).to_string();
     match scope {
         Scope::First => "Review the diff at .codex-scratch/diff.patch against the standards in .codex-scratch/standards.md.".into(),
-        Scope::Whole { .. } => "Whole-PR re-review (the head is unchanged since your previous review). Review the FULL PR diff at .codex-scratch/diff.patch against the standards in .codex-scratch/standards.md — evaluate the entire diff afresh, not just whether prior findings were addressed. Your prior review is in .codex-scratch/previous-review.md, older rounds in .codex-scratch/prior-reviews.md, and the operator thread in .codex-scratch/pr-comments.md — use them for carry-forward, argue-once, and operator-decline arbitration.".into(),
+        Scope::Whole => "Whole-PR re-review. Review the FULL PR diff at .codex-scratch/diff.patch against the standards in .codex-scratch/standards.md — evaluate the entire diff afresh, not just whether prior findings were addressed. Your prior review is in .codex-scratch/previous-review.md, older rounds in .codex-scratch/prior-reviews.md, and the operator thread in .codex-scratch/pr-comments.md — use them for carry-forward, argue-once, and operator-decline arbitration.".into(),
         Scope::Incremental { known } => format!(
             "Re-review: the author has pushed new commits since your previous review (at {}, approved={approved}). Your prior review is in .codex-scratch/previous-review.md. The incremental diff since that review is in .codex-scratch/diff.patch; the full PR diff is in .codex-scratch/full-diff.patch (consult it when verifying whether prior findings are addressed). Assess whether the new commits address your prior concerns, then produce an updated review.",
             short(known)
