@@ -2176,21 +2176,24 @@ class TestRunPipeline(unittest.TestCase):
     @patch("pipeline.subprocess.Popen")
     def test_specialist_per_call_bounce_degrades_like_timeout(self, mock_popen):
         """A per-call codex bounce on one angle — 'model at capacity' (Issue B /
-        cncorp-plow#825), or a 429 that survives run_codex's one retry
-        (aiworthusing#143, 2026-10-14) — degrades that angle via the rc=124
-        soft-degrade path and the review COMPLETES rather than aborting. Per-call,
-        not account-wide, so it writes NO pause sentinel."""
-        for label, terminal in (
+        cncorp-plow#825), a 429 that survives run_codex's one retry
+        (aiworthusing#143, 2026-10-14), or OpenAI's cyber-safety filter refusing
+        the security specialist in either first-party stderr shape — degrades that
+        angle via the rc=124 soft-degrade path and the review COMPLETES rather
+        than aborting. Per-call, not account-wide, so it writes NO pause sentinel."""
+        for label, agent, angle, terminal in (
             # Realistic err.txt from the capacity incident: the diagnostic twice,
             # then codex's token-usage footer.
-            ("capacity", _codex_capacity_with_usage_footer()),
-            ("429", _codex_rate_limit_line() * 2),
+            ("capacity", "critic-shape", "shape", _codex_capacity_with_usage_footer()),
+            ("429", "critic-shape", "shape", _codex_rate_limit_line() * 2),
+            ("cyber-two-line", "security", "security", _codex_cyber_refusal_lines()),
+            ("cyber-current", "security", "security", _codex_cyber_refusal_with_usage_footer()),
         ):
             with self.subTest(bounce=label):
                 self.tearDown()
                 self.setUp()
-                def inject(name, out_path, terminal=terminal):
-                    if name == "critic-shape":
+                def inject(name, out_path, agent=agent, terminal=terminal):
+                    if name == agent:
                         out_path.parent.mkdir(parents=True, exist_ok=True)
                         (out_path.parent / "err.txt").write_text(
                             "tool: inspecting the diff...\n" + terminal
@@ -2200,14 +2203,14 @@ class TestRunPipeline(unittest.TestCase):
                         "intent": (0, "Inferred intent: stub.\n"),
                         "dead-code-search": (0, "dc\n"),
                         "shape": (0, "### Probe 1\nreal shape finding\n"),
-                        "critic-shape": (1, ""),  # every attempt bounces; err.txt says why
+                        agent: (1, ""),  # every attempt bounces; err.txt says why
                         "aggregator": (0, "# Review\nVERDICT: APPROVE\n"),
                     },
                     before_write=inject,
                 )
                 rc = self._run()
                 self.assertEqual(rc, 0)  # degraded + completed, not aborted
-                self.assertIn("shape", (self.run_dir / "_wave_b_timeouts.txt").read_text())
+                self.assertIn(angle, (self.run_dir / "_wave_b_timeouts.txt").read_text())
                 self.assertTrue((self.run_dir / "agents" / "aggregator" / "output.md").exists())
                 self.assertFalse((self.run_dir / "_codex_rate_limit.txt").exists())
                 self.assertFalse((self.run_dir / "_codex_quota.txt").exists())
@@ -2244,41 +2247,6 @@ class TestRunPipeline(unittest.TestCase):
                 self.assertIn("real shape finding",
                               (self.run_dir / "agents" / "shape" / "output.md").read_text())
                 self.assertFalse((self.run_dir / "_codex_rate_limit.txt").exists())
-
-    @patch("pipeline.subprocess.Popen")
-    def test_cyber_refusal_degrades_like_capacity_not_abort(self, mock_popen):
-        """OpenAI's cyber-safety filter refusing the security specialist (rc=1, the
-        refusal as codex's terminal stderr diagnostic) degrades just that angle via
-        the rc=124 soft-degrade path and the review COMPLETES — it must NOT
-        hard-abort the whole pipeline. Per-call refusal → no account-wide pause
-        sentinel. Covers both first-party shapes: the older two-line form ending in
-        the program URL, and the current single line ahead of the usage footer."""
-        for label, refusal in (
-            ("two-line", _codex_cyber_refusal_lines()),
-            ("current", _codex_cyber_refusal_with_usage_footer()),
-        ):
-            with self.subTest(shape=label):
-                self.tearDown()
-                self.setUp()
-                def inject_refusal(name, out_path, refusal=refusal):
-                    if name == "security":
-                        out_path.parent.mkdir(parents=True, exist_ok=True)
-                        (out_path.parent / "err.txt").write_text("tool: scanning auth paths...\n" + refusal)
-                mock_popen.side_effect = _make_codex_stub(
-                    plan={
-                        "intent": (0, "Inferred intent: stub.\n"),
-                        "dead-code-search": (0, "dc\n"),
-                        "security": (1, ""),  # exits non-zero; err.txt carries the refusal
-                        "aggregator": (0, "# Review\nVERDICT: APPROVE\n"),
-                    },
-                    before_write=inject_refusal,
-                )
-                rc = self._run()
-                self.assertEqual(rc, 0)  # degraded + completed, not aborted
-                self.assertIn("security", (self.run_dir / "_wave_b_timeouts.txt").read_text())
-                self.assertTrue((self.run_dir / "agents" / "aggregator" / "output.md").exists())
-                self.assertFalse((self.run_dir / "_codex_rate_limit.txt").exists())
-                self.assertFalse((self.run_dir / "_codex_quota.txt").exists())
 
     @patch("pipeline.subprocess.Popen")
     def test_soft_degrade_phrase_in_pr_reflected_stderr_still_aborts(self, mock_popen):

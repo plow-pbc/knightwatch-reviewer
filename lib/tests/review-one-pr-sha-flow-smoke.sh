@@ -1697,6 +1697,26 @@ if ! grep -qF "$LOC_LINE12" "$IN12/reeval-status.md"; then
     exit 1
 fi
 
+# ===== Scenario 12b: a partial prior round does not narrow the next one =====
+# The prior posted round dropped security. Diffing only from its head would let
+# a small follow-up fall under security's floor, so the next review must take
+# the full PR diff even though a clean incremental exists.
+echo "  scenario: prior round dropped a specialist → next review evaluates the full PR..."
+STATE12B="$TMPDIR/state-12b"
+seed_state_dir "$STATE12B"
+git clone -q "$GITHUB_BARE" "$STATE12B/repos/test-org_probe-repo"
+mkdir -p "$STATE12B/runs/$SEED12_ID"
+cp -r "$STATE12/runs/$SEED12_ID/." "$STATE12B/runs/$SEED12_ID/"
+echo "security" > "$STATE12B/runs/$SEED12_ID/_wave_b_timeouts.txt"
+GH_STUB_TRUSTED_USERS="someuser" run_worker_in_state "$STATE12B" \
+    "test-org/probe-repo" "1" "$NEW_PR_SHA" "feat/test" "Partial prior" "false" "someuser" || true
+RUN12B=$(find "$STATE12B/runs" -maxdepth 1 -type d -name 'test-org_probe-repo__1__*' ! -name "$SEED12_ID" | head -1)
+if ! grep -q "FULL PR diff" "$RUN12B/inputs/review-task.md" 2>/dev/null; then
+    echo "FAIL: scenario 12b — review after a partial round narrowed to the incremental diff"
+    [ -f "$RUN12B/run.log" ] && { echo "--- run.log ---"; tail -n 30 "$RUN12B/run.log"; }
+    exit 1
+fi
+
 # ===== Scenario 17: `just test` in its own clone, overlapped with the LLM stages =====
 # (a) Isolation: run_just_test chowns its tree to the test user, so the tree
 #     codex reads must be a different one. The fake test recipe records where
@@ -1960,4 +1980,4 @@ grep -q -- "-u reviewer-test" "$REAP19" \
     || { echo "FAIL: scenario 19 — aborted on the missing row without reaping; a detached test descendant outlives the run"; exit 1; }
 echo "  scenario 19 (a missing outcome row still reaps the shared uid) ok"
 
-echo "  PASS (21 scenarios: SHA race + non-default-base + canonical alignment + worker dedup gate + requester-gate skip + metadata-lookup guard pre-allocation abort + placeholder reuse anti-spam + codex 429 backoff + usage-cap quota placeholder w/ pool status + both-sentinel fatal-auth precedence + convention-repo scratch staging + repo-env seed→trusted mirror + repo-env seed fail-loud + pre-spend superseded abort + whole-PR re-review keeps memory + test clone isolation/overlap/timings + allowlisted author reviewed w/o execution + allowlist admits no third party + test-job fail-fast still reports + missing outcome row still reaps)"
+echo "  PASS (22 scenarios: SHA race + non-default-base + canonical alignment + worker dedup gate + requester-gate skip + metadata-lookup guard pre-allocation abort + placeholder reuse anti-spam + codex 429 backoff + usage-cap quota placeholder w/ pool status + both-sentinel fatal-auth precedence + convention-repo scratch staging + repo-env seed→trusted mirror + repo-env seed fail-loud + pre-spend superseded abort + whole-PR re-review keeps memory + partial prior round reviews full PR + test clone isolation/overlap/timings + allowlisted author reviewed w/o execution + allowlist admits no third party + test-job fail-fast still reports + missing outcome row still reaps)"
