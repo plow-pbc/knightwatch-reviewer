@@ -1,13 +1,19 @@
 //! `knightwatch update`: replaces the running executable with the latest
 //! GitHub release, never while a review is running.
 
-use std::fs;
+use std::fs::{self, TryLockError};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
+use crate::storage::open_lock;
+
 const REPO: &str = "plow-pbc/knightwatch-reviewer";
 const ASSET: &str = "knightwatch-darwin-arm64";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const TAG_PREFIX: &str = concat!("v", env!("CARGO_PKG_VERSION"), "-");
+/// Held shared by every review and exclusively by `update`.
+const LOCK: &str = "update.lock";
 
 /// Fetches `url`, into `to` if given, else returning the body.
 pub type Get<'a> = &'a dyn Fn(&str, Option<&Path>) -> Result<String, String>;
@@ -26,23 +32,17 @@ pub fn curl(url: &str, to: Option<&Path>) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// The lock every review holds shared and `update` takes exclusively.
-fn lock_file(home: &Path) -> Result<fs::File, String> {
-    let dir = home.join(".knightwatch/locks");
-    let path = dir.join("update.lock");
-    let fail = |e: std::io::Error| format!("couldn't lock {}: {e}", path.display());
-    fs::create_dir_all(&dir).map_err(fail)?;
-    let mut open = fs::OpenOptions::new();
-    open.create(true).write(true).truncate(false);
-    open.open(&path).map_err(fail)
-}
-
-/// Keeps `update` from replacing the binary until the returned file closes.
+/// Keeps `update` from replacing the binary until the returned file closes;
+/// refuses while an update is replacing it.
 pub fn hold_for_review(home: &Path) -> Result<fs::File, String> {
-    let file = lock_file(home)?;
-    file.lock_shared()
-        .map_err(|e| format!("couldn't lock for the review: {e}"))?;
-    Ok(file)
+    let file = open_lock(home, Path::new(LOCK))?;
+    match file.try_lock_shared() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => {
+            Err("knightwatch is being updated; run the review again in a minute".into())
+        }
+        Err(TryLockError::Error(e)) => Err(format!("couldn't lock for the review: {e}")),
+    }
 }
 
 /// Replaces `exe`, running build `build` (None for a local build), with
@@ -58,24 +58,20 @@ pub fn run(
     if build.is_none() && !force {
         return Ok("this is a local build; --force replaces it with the latest release".into());
     }
-    let lock = lock_file(home)?;
+    let lock = open_lock(home, Path::new(LOCK))?;
     match lock.try_lock() {
+        Err(TryLockError::WouldBlock) => return Ok("a review is running; update skipped".into()),
+        Err(TryLockError::Error(e)) => return Err(format!("couldn't lock for the update: {e}")),
         Ok(()) => {}
-        Err(fs::TryLockError::WouldBlock) => {
-            return Ok("a review is running; update skipped".into());
-        }
-        Err(fs::TryLockError::Error(e)) => {
-            return Err(format!("couldn't lock for the update: {e}"));
-        }
     }
     let api = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let latest: serde_json::Value = serde_json::from_str(&get(&api, None)?)
         .map_err(|e| format!("{api} answered something other than JSON: {e}"))?;
     let tag = latest["tag_name"].as_str().unwrap_or_default();
-    let n: u32 = (tag.strip_prefix("v0.1.0-").and_then(|n| n.parse().ok()))
-        .ok_or_else(|| format!("the latest release's tag is {tag:?}, not v0.1.0-N"))?;
+    let n: u32 = (tag.strip_prefix(TAG_PREFIX).and_then(|n| n.parse().ok()))
+        .ok_or_else(|| format!("the latest release's tag is {tag:?}, not {TAG_PREFIX}N"))?;
     if !force && build >= Some(n) {
-        return Ok(format!("already current at 0.1.0 ({n})"));
+        return Ok(format!("already current at {VERSION} ({n})"));
     }
     let base = format!("https://github.com/{REPO}/releases/download/{tag}");
     let sums = get(&format!("{base}/SHA256SUMS"), None)?;
@@ -98,11 +94,11 @@ pub fn run(
     let got = got.split_whitespace().next().unwrap_or_default();
     if !out.status.success() || want.is_empty() || got != want {
         return Err(format!(
-            "{tag}'s {ASSET} has sha256 {got}, not {want} as its SHA256SUMS says; kept {}",
+            "SHA-256 verification failed for {tag}'s {ASSET}; kept {}",
             exe.display()
         ));
     }
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o755)).map_err(fail)?;
     tmp.persist(exe).map_err(|e| fail(e.error))?;
-    Ok(format!("updated {} to 0.1.0 ({n})", exe.display()))
+    Ok(format!("updated {} to {VERSION} ({n})", exe.display()))
 }

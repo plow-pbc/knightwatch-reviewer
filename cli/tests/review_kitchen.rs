@@ -1107,9 +1107,8 @@ fn pr_and_branch_reviews_keep_update_from_replacing_the_binary() {
     fx.answer(&["review", "pr", URL], "Adds b.");
     checkout(&fx);
     let out = fx.in_checkout(&["review", "branch"]);
-    assert_eq!(
-        out.status.code(),
-        Some(0),
+    assert!(
+        out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -1130,13 +1129,12 @@ fn wrong_review_forms_and_branch_refusals_exit_2_with_one_line() {
             "{args:?}: {stderr}"
         );
         assert!(!stderr.contains("SECRET"));
-        // Nothing but the lock that keeps update out.
-        let made = fs::read_dir(fx.home.join(".knightwatch"))
+        let mut made = fs::read_dir(fx.home.join(".knightwatch"))
             .into_iter()
             .flatten();
         assert!(
-            made.map(|e| e.unwrap().file_name())
-                .all(|name| name == "locks")
+            made.all(|e| e.unwrap().file_name() == "locks"),
+            "only update's lock"
         );
         stderr
     };
