@@ -69,9 +69,12 @@ A full review takes about 4 minutes under 500 changed lines, about 7 above.
 - **`knightwatch status <PR URL> [<PR URL>...]`**
   Read-only: for each PR, in one GitHub call, whether it is ready to merge and, if not, every reason why (`draft`, `closed`, `merged`, `ci_failing`, `ci_pending`, `hosted_not_approved`, `needs_owner_ok`, `conflict`, `mergeable_unknown`). Only the `knightwatch` commit status that hosted knightwatch's account (`srosro`) set on the head counts as approval (`hosted`: `APPROVED`, `NOT APPROVED`, `PENDING` or `null`); a CLI review is shown as `cli` but never makes a PR ready. `merged_at` is GitHub's ISO-8601 merge time for a merged PR, `null` otherwise. GitHub still decides the merge itself. Prints `{"prs": [...]}`, one row per URL, and exits 0 whenever it prints, ready or not; a PR GitHub can't answer for fully gets an `error` row instead.
 
+- **`knightwatch update [--force]`**
+  Replaces the running executable with the latest GitHub release if it is newer, after checking its sha256 against the release's `SHA256SUMS` (a mismatch keeps the old binary). A local build changes only with `--force`, which installs the latest release whatever this build is. While any review runs, it changes nothing, says so and exits 0. Prints one line, not JSON.
+
 ## Output and exit codes
 
-Every command prints one JSON object on stdout.
+Every command except `update` prints one JSON object on stdout.
 
 | Exit code | Meaning |
 | --- | --- |

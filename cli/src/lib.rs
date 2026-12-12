@@ -24,6 +24,7 @@ pub mod stage;
 pub mod status;
 pub mod storage;
 pub mod target;
+pub mod update;
 pub mod worktree;
 
 /// Exit codes: approved or merged; not approved; anything else.

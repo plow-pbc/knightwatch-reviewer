@@ -83,7 +83,8 @@ fi
 push=(git -c credential.helper= -c 'credential.helper=!gh auth git-credential'
     push --quiet "$URL" "$target:refs/tags/$tag")
 create=(gh release create "$tag" --repo "$REPO" --verify-tag --title "$version"
-    --notes "Built from $target." "$work/out/knightwatch-darwin-arm64" "$work/out/SHA256SUMS")
+    --notes "Built from $target." "$work/out/knightwatch-darwin-arm64" "$work/out/SHA256SUMS"
+    "$work/src/cli/install.sh")
 if $dry; then
     echo "release (dry run): $tag at $target, which prints '$version'"
     sed 's/^/  /' "$work/out/SHA256SUMS"
