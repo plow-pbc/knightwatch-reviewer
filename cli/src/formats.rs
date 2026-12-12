@@ -12,7 +12,7 @@ static FENCE: LazyLock<Regex> =
 static PROBE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^### Probe (\d+)\b").unwrap());
 static PROBE_START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^### Probe ").unwrap());
 static PROBE_CONTRACT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^### Probe |^No probes\.$").unwrap());
+    LazyLock::new(|| Regex::new(r"(?m)^### Probe \d+\b|^No probes\.$").unwrap());
 static CRITIC_H2: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^## Critic counter-arguments\s*$").unwrap());
 static ESTIMATE: LazyLock<Regex> =

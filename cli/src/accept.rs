@@ -132,7 +132,9 @@ fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result
             complexity::stage(folder, &scratch, &budget)?;
         }
         "dead-code-search" | "momentum" => {
-            if text.trim().is_empty() {
+            // Headings alone are a report the cook never wrote.
+            let heading_or_blank = |l: &str| l.trim().is_empty() || l.starts_with('#');
+            if text.lines().all(heading_or_blank) {
                 return Ok(Outcome::Retry("the output is empty".into()));
             }
             let name = if step == "momentum" {

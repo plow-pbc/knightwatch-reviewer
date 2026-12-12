@@ -233,6 +233,19 @@ fn a_cook_that_ended_without_output_carries_kitchens_reason() {
     assert_eq!(ended("intent", 1, "interrupted"), (0, "ok\n".into()));
     let ended = knightwatch::accept::ended(&r.folder).unwrap();
     assert_eq!(ended.keys().collect::<Vec<_>>(), ["copy"]);
+    // An unfinished probe heading is no 'No probes.' answer, and a pre-pass
+    // report that stops at its heading reports nothing.
+    let r = Review::new();
+    r.out("copy-a1.md", "### Probe ");
+    r.out(
+        "dead-code-search-a1.md",
+        "## Static-tool candidates (verified)\n\n",
+    );
+    for step in ["copy", "dead-code-search"] {
+        r.out(&format!("{step}-a1.ended.txt"), why);
+        let out = r.accept(&[step, "1", "--ended"]);
+        assert_eq!(out, (1, format!("ended: {why}\n")), "{step}");
+    }
     let unreadable = Review::new();
     fs::create_dir(unreadable.folder.join("accept.log")).unwrap();
     assert!(knightwatch::accept::ended(&unreadable.folder).is_err());
@@ -246,6 +259,8 @@ fn dead_code_and_momentum_need_any_output() {
         ("momentum", "momentum.md"),
     ] {
         r.out(&format!("{step}-a1.md"), " \n\n");
+        assert_eq!(retry(r.accept(&[step, "1"])), "the output is empty");
+        r.out(&format!("{step}-a1.md"), "# Heading\n\n## Another\n");
         assert_eq!(retry(r.accept(&[step, "1"])), "the output is empty");
         r.out(&format!("{step}-a2.md"), "found things\n");
         assert_eq!(r.accept(&[step, "2"]), (0, "ok\n".into()));

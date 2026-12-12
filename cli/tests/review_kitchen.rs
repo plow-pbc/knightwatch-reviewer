@@ -108,7 +108,7 @@ case "$1" in
   ticket) if [ "$(cat "{k}/stall" 2>/dev/null)" = ticket ]; then exec sleep 30; fi
           folder=$(cat "{k}/cwd")
           if [ -x "{k}/sous" ]; then "{k}/sous" "$folder" || exit 1; fi
-          if [ -f "{k}/finish" ]; then echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"; fi
+          if [ -f "{k}/finish" ]; then echo '{{"done":true}}' > "$folder/result.json"; fi
           echo '{{}}' ;;
   close) echo '{{"closed":true}}' ;;
   status) cat "{k}/status" 2>/dev/null || echo '{{"agents":[]}}' ;;
@@ -279,7 +279,7 @@ fi
 skip=$(cat "{k}/never-starts" 2>/dev/null || true)
 if [ -n "$skip" ]; then
   for a in 1 2; do
-    case $skip in copy) echo 'Half a review.' ;; esac > "$folder/out/$skip-a$a.md"
+    case $skip in copy) echo 'Half a review.' > "$folder/out/$skip-a$a.md" ;; esac
     echo 'tmux: create window failed: fork failed' > "$folder/out/$skip-a$a.ended.txt"
     "$kw" accept "$folder" "$skip" $a --ended || true
   done
@@ -293,7 +293,7 @@ for step in contract-drift copy data-integrity security shape tests; do
 done
 printf 'The change is ready.\n\nVERDICT: APPROVE\n' > "$folder/out/aggregator-a1.md"
 "$kw" accept "$folder" aggregator 1
-echo '{{"done":true,"gave_up":[]}}' > "$folder/result.json"
+echo '{{"done":true}}' > "$folder/result.json"
 "#,
                 env!("CARGO_BIN_EXE_knightwatch"),
                 k = self.kh.display(),
@@ -646,7 +646,7 @@ fn a_step_that_ended_without_output_posts_nothing_and_is_not_reused() {
     let fx = Fx::new();
     fx.install_approving_sous();
     let url = URL.to_string();
-    // A specialist the verdict needs leaves a draft; a pre-pass, a blank file.
+    // A specialist the verdict needs leaves a draft; a pre-pass, no file.
     for step in ["copy", "dead-code-search"] {
         fs::write(fx.kh.join("never-starts"), step).unwrap();
         let out = fx.command().args(["review", "pr", &url]).output().unwrap();
@@ -658,7 +658,7 @@ fn a_step_that_ended_without_output_posts_nothing_and_is_not_reused() {
                 &json!("NOT APPROVED"),
                 &Value::Null,
                 &json!([{"code": "review_infra_failed",
-                    "message": format!("Review steps ended without output: {step} (tmux: create window failed: fork failed).")}])
+                    "message": format!("Review steps did not finish: {step} (tmux: create window failed: fork failed).")}])
             )
         );
         assert!(!fx.kh.join("posts").exists());
