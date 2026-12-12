@@ -68,6 +68,7 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
         // A cook that ended left at most a draft, never finished output:
         // kitchen says why it stopped.
         Report::Ended(n) => {
+            crate::models::record(folder, &plan, step, n, true)?;
             let why = read_optional(&folder.join("out").join(format!("{step}-a{n}.ended.txt")))?
                 .filter(|w| !w.trim().is_empty());
             let outcome =
@@ -95,7 +96,7 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
     let path = folder.join("out").join(format!("{step}-a{n}.md"));
     let outcome = match read_optional(&path)? {
         Some(text) => {
-            crate::models::record(folder, &plan, step, n)?;
+            crate::models::record(folder, &plan, step, n, false)?;
             let outcome = check_and_stage(&plan, folder, step, &text)?;
             if !matches!(outcome, Outcome::Retry(_)) {
                 put(&folder.join("accepted").join(format!("{step}.md")), &text)?;

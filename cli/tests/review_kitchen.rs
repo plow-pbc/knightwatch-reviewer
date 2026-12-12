@@ -279,7 +279,8 @@ fi
 skip=$(cat "{k}/never-starts" 2>/dev/null || true)
 if [ -n "$skip" ]; then
   for a in 1 2; do
-    case $skip in copy) printf 'Read the copy.\n\nNo probes.\n' > "$folder/out/$skip-a$a.md" ;; esac
+    case $skip in copy) printf 'Read the copy.\n\nNo probes.\n' > "$folder/out/$skip-a$a.md"
+      session "$worktree" copy-a$a gpt-6.2-sol high ;; esac
     echo 'tmux: create window failed: fork failed' > "$folder/out/$skip-a$a.ended.txt"
     "$kw" accept "$folder" "$skip" $a --ended || true
   done
@@ -664,6 +665,18 @@ fn a_step_that_ended_without_output_posts_nothing_and_is_not_reused() {
         assert!(!fx.kh.join("posts").exists());
         let report = Path::new(result["report"].as_str().unwrap());
         assert!(report.with_file_name("comment.md").is_file());
+        // A cook whose session shows it ran keeps its model; one that never
+        // started has none.
+        let models: Value =
+            serde_json::from_slice(&fs::read(report.with_file_name("models.json")).unwrap())
+                .unwrap();
+        let ran =
+            json!({"attempt": 2, "model": "gpt-6.2-sol", "effort": "high", "source": "codex"});
+        assert_eq!(
+            models.get(step),
+            (step == "copy").then_some(&ran),
+            "{models}"
+        );
     }
     // Once cooks start again, the next review runs afresh, with an intent
     // and budget of its own.
