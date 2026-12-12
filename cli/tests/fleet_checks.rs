@@ -83,11 +83,18 @@ fn effort_agrees_with_the_fleet() {
 }
 
 #[test]
-fn the_playbook_names_the_model_the_fleet_pins() {
+fn the_playbook_names_the_models_the_fleet_pins() {
+    let playbook = knightwatch::plan::playbook();
     let model = python("print(pipeline.MODEL)", &[]);
     let model = model.trim();
     assert!(
-        knightwatch::plan::playbook().contains(&format!("`MODEL` is `{model}` for every step.")),
+        playbook.contains(&format!("`MODEL` is `{model}` for every step")),
         "the playbook doesn't name {model}"
+    );
+    let pins = python("print(pipeline.model_for('security'))", &[]);
+    let security = pins.trim();
+    assert!(
+        playbook.contains(&format!("`security`, which runs on `{security}`")),
+        "the playbook doesn't run security on {security}"
     );
 }
