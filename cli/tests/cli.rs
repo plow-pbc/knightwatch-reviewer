@@ -843,10 +843,15 @@ fn a_changes_only_review_is_reused_only_by_a_changes_only_run() {
     finalize(&pr, &delta, "2026-12-04T09:35:00Z").unwrap();
     assert_eq!((reuse(false), reuse(true)), (None, Some(delta.clone())));
 
-    // Saved before the field existed, when changes-only was the default.
-    let verdict = delta.join("verdict.json");
-    let mut saved: Value = serde_json::from_slice(&fs::read(&verdict).unwrap()).unwrap();
-    saved.as_object_mut().unwrap().remove("changes_only");
-    fs::write(&verdict, saved.to_string()).unwrap();
+    // Saved before the field existed, when changes-only was the default;
+    // a --changes-only cache hit finalizes it again.
+    for file in ["plan.json", "verdict.json"] {
+        let path = delta.join(file);
+        let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        saved.as_object_mut().unwrap().remove("changes_only");
+        fs::write(&path, saved.to_string()).unwrap();
+    }
+    assert_eq!((reuse(false), reuse(true)), (None, Some(delta.clone())));
+    finalize(&pr, &delta, "2026-12-04T09:35:00Z").unwrap();
     assert_eq!((reuse(false), reuse(true)), (None, Some(delta)));
 }
