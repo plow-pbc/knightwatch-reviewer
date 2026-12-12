@@ -11,8 +11,7 @@ static FENCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?ms)^```[^\n]*\n.*?^```[ \t]*$").unwrap());
 static PROBE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^### Probe (\d+)\b").unwrap());
 static PROBE_START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^### Probe ").unwrap());
-static PROBE_CONTRACT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^### Probe \d+\b|^No probes\.$").unwrap());
+static NO_PROBES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^No probes\.$").unwrap());
 static CRITIC_H2: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^## Critic counter-arguments\s*$").unwrap());
 static ESTIMATE: LazyLock<Regex> =
@@ -77,10 +76,21 @@ fn blocks(protected: &str) -> (&str, Vec<(Option<String>, &str)>) {
 
 pub fn check_specialist(text: &str) -> Result<(), String> {
     let p = protect(text).0;
-    if !PROBE_CONTRACT.is_match(&p) {
+    let (_, blocks) = blocks(&p);
+    if blocks.is_empty() && !NO_PROBES.is_match(&p) {
         return Err("the output has neither '### Probe N' blocks nor the 'No probes.' line".into());
     }
-    check_specialist_ids(text)
+    check_specialist_ids(text)?;
+    let unfinished = |(id, block): &(Option<String>, &str)| {
+        id.is_none()
+            || block
+                .split_once('\n')
+                .is_none_or(|(_, body)| body.trim().is_empty())
+    };
+    if blocks.iter().any(unfinished) {
+        return Err("a probe is unfinished: each needs '### Probe N' and a body".into());
+    }
+    Ok(())
 }
 
 fn check_specialist_ids(text: &str) -> Result<(), String> {
@@ -275,6 +285,11 @@ mod tests {
                 .contains("duplicate")
         );
         assert!(check_specialist("nothing here").is_err());
+        // An unfinished probe is no probe, and no 'No probes.' either.
+        let more = format!("{PROBE}### Probe 2\n \n");
+        for draft in ["### Probe ", "### Probe 1", "### Probe x\nbody\n", &more] {
+            assert!(check_specialist(draft).is_err(), "{draft}");
+        }
         // A header inside a fence is data.
         assert!(check_specialist("```\n### Probe 1\n```\n").is_err());
         assert!(check_specialist(&format!("{PROBE}```md\n### Probe 1\n```\n")).is_ok());
