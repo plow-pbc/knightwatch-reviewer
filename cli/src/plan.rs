@@ -34,6 +34,10 @@ pub struct Plan {
     /// Specialists that clear their floor, in the fleet's order.
     pub specialists: Vec<String>,
     pub re_review: bool,
+    /// Reviewed only the changes since an earlier review, so a later
+    /// whole-PR run of the head doesn't reuse it.
+    #[serde(default)]
+    pub changes_only: bool,
     /// An earlier review's `Inferred intent:` line. It stays the staged
     /// intent, and its budget stays frozen; the intent cook still runs and
     /// its output must still pass.

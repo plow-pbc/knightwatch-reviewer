@@ -238,7 +238,7 @@ fn review(
     let saved = match pr_url.filter(|_| !force) {
         None => None,
         Some(url) => storage::History::load(&home, url)?
-            .reusable(target, guidance)
+            .reusable(target, guidance, changes_only)
             .map(|(at, folder)| (at, folder.to_path_buf())),
     };
     let (folder, at) = match saved {
