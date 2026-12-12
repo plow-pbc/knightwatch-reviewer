@@ -206,8 +206,9 @@ for repo in "${REPOS[@]}"; do
     declare -A pr_paths_cache=()
     declare -A pr_files_cache=()
     declare -A pr_files_ok_cache=()
-    declare -A pr_post_paths_cache=()
-    declare -A pr_post_paths_ok_cache=()
+    declare -A pr_commits_cache=()
+    declare -A pr_commits_ok_cache=()
+    declare -A sha_paths_cache=()
 
     # Pass 1: walk substantive bot reviews. Each row is one (review × specialist).
     # The roster marker drives row creation; probe parsing drives flag updates.
@@ -272,50 +273,46 @@ for repo in "${REPOS[@]}"; do
             set_max_severity "$DB_FILE" "$repo" "$review_id" "$specialist" "${spec_max_sev[$specialist]}"
         done
         unset spec_max_sev
-        # Per-PR set of paths touched by commits LANDING AFTER the review's
-        # created_at — fetched lazily (once per cache_key) and intersected
-        # with each specialist's cited paths to drive `edited_after`. A
-        # pulls/commits or commits/<sha> failure logs WARN and marks
-        # post_paths_ok=0; downstream skips both clear and recompute so a
-        # transient failure can't erase a previously-correct edited_after.
-        post_review_key="${cache_key}#after#${created_at}"
-        if [[ -z "${pr_post_paths_cache[$post_review_key]+set}" ]]; then
-            post_paths=""
-            post_paths_ok=1
-            if commits_json=$(gh api --paginate "repos/$repo/pulls/$pr_num/commits" 2>>"$LOG_FILE"); then
-                # committer.date (not author.date) is the "landed on branch" timestamp —
-                # rebased or prewritten commits keep their original author.date but get
-                # a fresh committer.date when they land, which is what "after the review"
-                # needs to mean for Edited to count correctly.
-                shas=$(printf '%s\n' "$commits_json" \
-                    | jq -rs --arg t "$created_at" 'add // [] | .[] | select(.commit.committer.date > $t) | .sha')
-                while IFS= read -r sha; do
-                    [ -z "$sha" ] && continue
-                    if commit_json=$(gh api "repos/$repo/commits/$sha" 2>>"$LOG_FILE"); then
-                        # Emit both filename AND previous_filename so a post-review
-                        # rename (commit changes old.py → new.py) still matches a
-                        # probe citing the pre-rename path.
-                        commit_paths=$(printf '%s\n' "$commit_json" | jq -r '.files[]? | (.filename, .previous_filename // empty)')
-                        post_paths=$(printf '%s\n%s\n' "$post_paths" "$commit_paths")
-                    else
-                        log "WARN: gh api commits/$sha failed for $repo"
-                        post_paths_ok=0
-                        fetch_failures=$((fetch_failures + 1))
-                        repo_failures=$((repo_failures + 1))
-                    fi
-                done <<< "$shas"
-                post_paths=$(printf '%s\n' "$post_paths" | grep -v '^$' | sort -u || true)
-            else
+        # Paths touched by commits LANDING AFTER the review's created_at, intersected
+        # with each specialist's cited paths to drive `edited_after`. The PR's commit
+        # list and each commit's files are fetched once and shared by every review of
+        # the PR: a PR reviewed N times would otherwise refetch every commit N times.
+        # A pulls/commits or commits/<sha> failure logs WARN and marks post_paths_ok=0;
+        # downstream skips both clear and recompute so a transient failure can't erase
+        # a previously-correct edited_after.
+        if [[ -z "${pr_commits_ok_cache[$cache_key]+set}" ]]; then
+            pr_commits_ok_cache["$cache_key"]=1
+            # committer.date (not author.date) is the "landed on branch" timestamp —
+            # rebased or prewritten commits keep their original author.date but get
+            # a fresh committer.date when they land.
+            pr_commits_cache["$cache_key"]=$(gh api --paginate "repos/$repo/pulls/$pr_num/commits" \
+                --jq '.[] | [.commit.committer.date, .sha] | @tsv' 2>>"$LOG_FILE") || {
                 log "WARN: gh api pulls/commits failed for $repo#$pr_num"
-                post_paths_ok=0
+                pr_commits_ok_cache["$cache_key"]=0
                 fetch_failures=$((fetch_failures + 1))
                 repo_failures=$((repo_failures + 1))
-            fi
-            pr_post_paths_cache["$post_review_key"]="$post_paths"
-            pr_post_paths_ok_cache["$post_review_key"]="$post_paths_ok"
+            }
         fi
-        post_paths="${pr_post_paths_cache[$post_review_key]}"
-        post_paths_ok="${pr_post_paths_ok_cache[$post_review_key]}"
+        post_paths_ok="${pr_commits_ok_cache[$cache_key]}"
+        post_paths=""
+        while IFS= read -r sha; do
+            [ -z "$sha" ] && continue
+            if [[ -z "${sha_paths_cache[$sha]+set}" ]]; then
+                if commit_json=$(gh api "repos/$repo/commits/$sha" 2>>"$LOG_FILE"); then
+                    # Both filename AND previous_filename, so a post-review rename
+                    # (old.py → new.py) still matches a probe citing the pre-rename path.
+                    sha_paths_cache["$sha"]=$(printf '%s\n' "$commit_json" | jq -r '.files[]? | (.filename, .previous_filename // empty)')
+                else
+                    log "WARN: gh api commits/$sha failed for $repo"
+                    post_paths_ok=0
+                    fetch_failures=$((fetch_failures + 1))
+                    repo_failures=$((repo_failures + 1))
+                    continue
+                fi
+            fi
+            post_paths=$(printf '%s\n%s\n' "$post_paths" "${sha_paths_cache[$sha]}")
+        done < <(printf '%s\n' "${pr_commits_cache[$cache_key]}" | awk -F'\t' -v t="$created_at" '$1 > t {print $2}')
+        post_paths=$(printf '%s\n' "$post_paths" | grep -v '^$' | sort -u || true)
 
         if [ "$pr_files_ok" = "1" ]; then
             # Clear stale Applied/+LOC before recomputing — handles the rewalk
