@@ -86,6 +86,9 @@ def _active_specialists(diff_loc: int | None) -> tuple[list[str], list[str]]:
 # refuses it).
 MODEL, *_pins = (Path(__file__).resolve().parent.parent / "prompts" / "model.txt").read_text().splitlines()
 MODEL_PINS = dict(line.split() for line in _pins)
+_AGENTS = {*SPECIALISTS, *STANDALONE_AGENTS, "aggregator", *(f"critic-{s}" for s in SPECIALISTS)}
+if _unknown := sorted(MODEL_PINS.keys() - _AGENTS):
+    raise ValueError(f"prompts/model.txt pins {_unknown}, which name no agent")
 
 
 def model_for(name: str) -> str:
