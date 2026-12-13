@@ -232,7 +232,7 @@ format_review_scope() {
             printf '📋 Re-review of changes from `%s` to `%s` (`git diff %s..%s`)' "$from" "$to" "$from" "$to" ;;
         fallback:*)
             sha="${scope#fallback:}"
-            printf '📋 Re-review at `%s` — clean incremental unavailable for `%s` (rebase, force-push, merge from base branch, new base branch, or a skipped specialist); evaluated full PR' "${head_sha:0:7}" "${sha:0:7}" ;;
+            printf '📋 Re-review at `%s` — clean incremental unavailable for `%s`; evaluated full PR' "${head_sha:0:7}" "${sha:0:7}" ;;
         *)
             printf 'format_review_scope: unknown scope "%s" — internal invariant violated\n' "$scope" >&2
             return 1
@@ -943,6 +943,20 @@ latest_author_visible_review_sha() {
 
 # review_sha_for_run RUN_DIR — the head that run reviewed.
 review_sha_for_run() { jq -r '.reviewed_sha // .sha // empty' "$1/meta.json" 2>/dev/null; }
+
+# review_base_for_run RUN_DIR — the base branch that run diffed against.
+review_base_for_run() { jq -r '.base_ref // empty' "$1/meta.json" 2>/dev/null; }
+
+# latest_review_covers <state_dir> <repo_slug> <pr_num> <head_sha> <base_ref>
+#   exit 0 iff the latest author-visible review read <head_sha> against
+#   <base_ref>. The same-head skip gates ask this rather than compare SHAs: a
+#   retarget keeps the head but changes the PR's diff.
+latest_review_covers() {
+    local latest
+    latest=$(_latest_author_visible_run_dir "$1" "$2" "$3" "")
+    [ -n "$latest" ] && [ "$(review_sha_for_run "$latest")" = "$4" ] \
+        && [ "$(review_base_for_run "$latest")" = "$5" ]
+}
 
 # review_approved_for_run RUN_DIR
 #   stdout: "true" if that round actually approved (per review_is_approval —

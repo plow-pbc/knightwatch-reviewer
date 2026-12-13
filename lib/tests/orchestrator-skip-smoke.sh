@@ -137,7 +137,7 @@ if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
         # MOCK_PR_UPDATED_AT to a fixed value to exercise the gate.
         upd="${MOCK_PR_UPDATED_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ).$RANDOM}"
         auth="${MOCK_PR_AUTHOR:-${BOT_USER:-someuser}}"
-        echo "[{\"number\":1,\"title\":\"Test PR\",\"headRefName\":\"feat/test\",\"headRefOid\":\"abc123\",\"updatedAt\":\"$upd\",\"changedFiles\":${MOCK_CHANGED_FILES:-1},\"author\":{\"login\":\"$auth\"}}]"
+        echo "[{\"number\":1,\"title\":\"Test PR\",\"headRefName\":\"feat/test\",\"headRefOid\":\"abc123\",\"baseRefName\":\"main\",\"updatedAt\":\"$upd\",\"changedFiles\":${MOCK_CHANGED_FILES:-1},\"author\":{\"login\":\"$auth\"}}]"
     else
         echo '[]'
     fi
@@ -299,7 +299,7 @@ chmod +x "$REVIEWER_LIB_DIR/review-one-pr.sh"
 # reviewed_sha=abc123.
 seed_run() {
     local slug="$1" pr="$2" ts="$3" sha="$4" verdict="${5:-COMMENT}"
-    local started_at="${6:-2026-04-29T14:00:00Z}"
+    local started_at="${6:-2026-04-29T14:00:00Z}" base="${7:-main}"
     local rd="$STATE_DIR/runs/${slug}__${pr}__${ts}__${sha:0:7}"
     mkdir -p "$rd/agents/aggregator"
     printf '## prior review\n\nVERDICT: %s\n' "$verdict" > "$rd/agents/aggregator/output.md"
@@ -308,7 +308,7 @@ seed_run() {
     # remain for KNOWN_SHA + author-visible filtering. All three live in
     # the SAME meta.json so a regression that re-routes any of the three
     # back to state.json shows up here.
-    printf '{"status":"completed","posted_at":"2026-04-29T15:00:00Z","started_at":"%s","reviewed_sha":"%s"}' "$started_at" "$sha" > "$rd/meta.json"
+    printf '{"status":"completed","posted_at":"2026-04-29T15:00:00Z","started_at":"%s","reviewed_sha":"%s","base_ref":"%s"}' "$started_at" "$sha" "$base" > "$rd/meta.json"
     echo "$rd"
 }
 clear_seeded_runs() {
@@ -456,6 +456,21 @@ fi
 # commented on. This is the assertion that keeps the bot from becoming noisy
 # on every tracked repo.
 assert_decline_posts 0 "scenario 1 (decline gating)"
+
+# Scenario 1b: same SHA, retargeted since that review → dispatch. The head the
+# prior round read is unchanged, but it read it against another base branch.
+echo "  scenario 1b: same SHA, base branch changed since the review..."
+clear_seeded_runs
+seed_run "cncorp_plow" "1" "20260429T100000000Z" "abc123" "COMMENT" "2026-04-29T14:00:00Z" "dev" >/dev/null
+run_orchestrator
+n=$(count_dispatches)
+clear_seeded_runs
+seed_run "cncorp_plow" "1" "20260429T100000000Z" "abc123" "COMMENT" >/dev/null
+if [ "$n" -ne 1 ]; then
+    echo "FAIL scenario 1b: a retargeted PR was skipped as already reviewed (expected 1 dispatch, got $n)"
+    echo "--- log ---"; cat "$LOG_FILE"
+    exit 1
+fi
 
 # Scenario 2: same SHA, bare @<bot> mention → no dispatch. @-mentions are
 # not triggers in the new model — only /srosro-review and

@@ -697,6 +697,7 @@ cat > "$GATE_RUN_DIR/meta.json" <<EOF
 {
   "pr_id": "test-org/probe-repo#1",
   "reviewed_sha": "$NEW_PR_SHA",
+  "base_ref": "main",
   "posted_at": "2026-01-01T00:00:00Z"
 }
 EOF
@@ -1697,50 +1698,34 @@ if ! grep -qF "$LOC_LINE12" "$IN12/reeval-status.md"; then
     exit 1
 fi
 
-# ===== Scenario 12b: a prior round that ran without an angle does not narrow the next one =====
-# The prior posted round timed out security, or skipped it under its floor.
-# Either way security never saw that round's commits, so the next review must
-# take the full PR diff even though a clean incremental exists.
-for SENTINEL in _wave_b_timeouts.txt _skipped_angles.txt; do
-    echo "  scenario: prior round lacked security ($SENTINEL) → next review evaluates the full PR..."
-    STATE12B="$TMPDIR/state-12b$SENTINEL"
+# ===== Scenario 12b: when a prior round does not narrow the next one to its increment =====
+# A prior round that timed out security or skipped it under its floor never had
+# security read its commits; one that diffed against another base branch saw
+# commits that are new against this one, and if the head has not moved since,
+# the retarget alone must still earn a review. Each takes the full PR diff;
+# the same-base row proves the clean incremental is otherwise taken. Rows:
+# prior head (old|new):prior base:sentinel:want. The gh stub's PR targets main.
+for row in "old:main:_wave_b_timeouts.txt:full" "old:main:_skipped_angles.txt:full" \
+           "old:main::narrow" "old:dev::full" "new:dev::full"; do
+    IFS=: read -r prior_head prior_base sentinel want <<<"$row"
+    prior_sha=$OLD_PR_SHA; [ "$prior_head" = new ] && prior_sha=$NEW_PR_SHA
+    echo "  scenario: prior round at $prior_head head, base '$prior_base'${sentinel:+, $sentinel} → $want diff..."
+    STATE12B="$TMPDIR/state-12b-${row//[:.]/-}"
     seed_state_dir "$STATE12B"
     git clone -q "$GITHUB_BARE" "$STATE12B/repos/test-org_probe-repo"
     mkdir -p "$STATE12B/runs/$SEED12_ID"
     cp -r "$STATE12/runs/$SEED12_ID/." "$STATE12B/runs/$SEED12_ID/"
-    echo "security" > "$STATE12B/runs/$SEED12_ID/$SENTINEL"
+    jq --arg b "$prior_base" --arg s "$prior_sha" '.base_ref = $b | .reviewed_sha = $s' \
+        "$STATE12/runs/$SEED12_ID/meta.json" > "$STATE12B/runs/$SEED12_ID/meta.json"
+    [ -n "$sentinel" ] && echo "security" > "$STATE12B/runs/$SEED12_ID/$sentinel"
     GH_STUB_TRUSTED_USERS="someuser" run_worker_in_state "$STATE12B" \
-        "test-org/probe-repo" "1" "$NEW_PR_SHA" "feat/test" "Partial prior" "false" "someuser" || true
+        "test-org/probe-repo" "1" "$NEW_PR_SHA" "feat/test" "Prior round" "false" "someuser" || true
     RUN12B=$(find "$STATE12B/runs" -maxdepth 1 -type d -name 'test-org_probe-repo__1__*' ! -name "$SEED12_ID" | head -1)
-    if ! cmp -s "$RUN12B/inputs/diff.patch" "$RUN12B/inputs/full-diff.patch"; then
-        echo "FAIL: scenario 12b ($SENTINEL) — review after a round without security narrowed to the incremental diff"
-        [ -f "$RUN12B/run.log" ] && { echo "--- run.log ---"; tail -n 30 "$RUN12B/run.log"; }
-        exit 1
-    fi
-done
-
-# ===== Scenario 12c: a retargeted PR is not narrowed to the commits since the last round =====
-# The prior round diffed against another base branch: commits it saw there are
-# new against this base, so the review takes the full PR diff. The control row
-# (same base) proves the clean incremental is otherwise taken.
-for row in "main:narrow" "dev:full"; do   # the gh stub's PR targets main
-    prior_base="${row%%:*}" want="${row##*:}"
-    echo "  scenario: prior round's base '$prior_base' → $want diff..."
-    STATE12C="$TMPDIR/state-12c-$want"
-    seed_state_dir "$STATE12C"
-    git clone -q "$GITHUB_BARE" "$STATE12C/repos/test-org_probe-repo"
-    mkdir -p "$STATE12C/runs/$SEED12_ID"
-    cp -r "$STATE12/runs/$SEED12_ID/." "$STATE12C/runs/$SEED12_ID/"
-    jq --arg b "$prior_base" '.base_ref = $b' "$STATE12C/runs/$SEED12_ID/meta.json" > "$STATE12C/meta.tmp" \
-        && mv "$STATE12C/meta.tmp" "$STATE12C/runs/$SEED12_ID/meta.json"
-    GH_STUB_TRUSTED_USERS="someuser" run_worker_in_state "$STATE12C" \
-        "test-org/probe-repo" "1" "$NEW_PR_SHA" "feat/test" "Retargeted" "false" "someuser" || true
-    RUN12C=$(find "$STATE12C/runs" -maxdepth 1 -type d -name 'test-org_probe-repo__1__*' ! -name "$SEED12_ID" | head -1)
-    got=narrow
-    cmp -s "$RUN12C/inputs/diff.patch" "$RUN12C/inputs/full-diff.patch" && got=full
+    cmp -s "$RUN12B/inputs/diff.patch" "$RUN12B/inputs/full-diff.patch"
+    case $? in 0) got=full ;; 1) got=narrow ;; *) got="no staged diff (worker skipped or aborted)" ;; esac
     if [ "$got" != "$want" ]; then
-        echo "FAIL: scenario 12c — prior base '$prior_base': expected the $want diff, got $got"
-        [ -f "$RUN12C/run.log" ] && { echo "--- run.log ---"; tail -n 30 "$RUN12C/run.log"; }
+        echo "FAIL: scenario 12b ($row) — expected the $want diff, got $got"
+        [ -f "$RUN12B/run.log" ] && { echo "--- run.log ---"; tail -n 30 "$RUN12B/run.log"; }
         exit 1
     fi
 done
@@ -2008,4 +1993,4 @@ grep -q -- "-u reviewer-test" "$REAP19" \
     || { echo "FAIL: scenario 19 — aborted on the missing row without reaping; a detached test descendant outlives the run"; exit 1; }
 echo "  scenario 19 (a missing outcome row still reaps the shared uid) ok"
 
-echo "  PASS (23 scenarios: SHA race + non-default-base + canonical alignment + worker dedup gate + requester-gate skip + metadata-lookup guard pre-allocation abort + placeholder reuse anti-spam + codex 429 backoff + usage-cap quota placeholder w/ pool status + both-sentinel fatal-auth precedence + convention-repo scratch staging + repo-env seed→trusted mirror + repo-env seed fail-loud + pre-spend superseded abort + whole-PR re-review keeps memory + prior round without an angle reviews full PR + retargeted PR reviews full PR + test clone isolation/overlap/timings + allowlisted author reviewed w/o execution + allowlist admits no third party + test-job fail-fast still reports + missing outcome row still reaps)"
+echo "  PASS (22 scenarios: SHA race + non-default-base + canonical alignment + worker dedup gate + requester-gate skip + metadata-lookup guard pre-allocation abort + placeholder reuse anti-spam + codex 429 backoff + usage-cap quota placeholder w/ pool status + both-sentinel fatal-auth precedence + convention-repo scratch staging + repo-env seed→trusted mirror + repo-env seed fail-loud + pre-spend superseded abort + whole-PR re-review keeps memory + prior round without an angle or on another base reviews full PR + test clone isolation/overlap/timings + allowlisted author reviewed w/o execution + allowlist admits no third party + test-job fail-fast still reports + missing outcome row still reaps)"
