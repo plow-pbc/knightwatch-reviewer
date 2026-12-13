@@ -232,7 +232,7 @@ format_review_scope() {
             printf '📋 Re-review of changes from `%s` to `%s` (`git diff %s..%s`)' "$from" "$to" "$from" "$to" ;;
         fallback:*)
             sha="${scope#fallback:}"
-            printf '📋 Re-review at `%s` — clean incremental unavailable for `%s` (rebase, force-push, merge from base branch, or a skipped specialist); evaluated full PR' "${head_sha:0:7}" "${sha:0:7}" ;;
+            printf '📋 Re-review at `%s` — clean incremental unavailable for `%s`; evaluated full PR' "${head_sha:0:7}" "${sha:0:7}" ;;
         *)
             printf 'format_review_scope: unknown scope "%s" — internal invariant violated\n' "$scope" >&2
             return 1
@@ -925,24 +925,21 @@ _latest_author_visible_run_dir() {
     printf '%s' "$latest"
 }
 
-# latest_author_visible_review_sha <state_dir> <repo_slug> <pr_num> <current_run_dir>
-#   stdout: reviewed SHA of the most recent author-visible prior review,
-#   or empty if no prior author-visible run exists.
-#
-# SHA preference matches author_visible_rounds: .reviewed_sha (post-
-# checkout HEAD the worker actually evaluated) wins over .sha
-# (orchestrator-enumerated, can drift from HEAD on a fast-cadence race).
-# The scheduling gates' read; the worker reads review_sha_for_run on its
-# already-selected PREV_RUN_DIR.
-latest_author_visible_review_sha() {
-    local latest
-    latest=$(_latest_author_visible_run_dir "$1" "$2" "$3" "$4")
-    [ -z "$latest" ] && return 0
-    review_sha_for_run "$latest"
-}
-
-# review_sha_for_run RUN_DIR — the head that run reviewed.
+# review_sha_for_run RUN_DIR — the head that run reviewed. .reviewed_sha (the
+# post-checkout HEAD the worker evaluated) wins over .sha (the enumerated head,
+# which can drift on a fast-cadence race), as in author_visible_rounds.
 review_sha_for_run() { jq -r '.reviewed_sha // .sha // empty' "$1/meta.json" 2>/dev/null; }
+
+# review_base_for_run RUN_DIR — the base branch that run diffed against.
+review_base_for_run() { jq -r '.base_ref // empty' "$1/meta.json" 2>/dev/null; }
+
+# review_covers RUN_DIR HEAD_SHA BASE_REF
+#   exit 0 iff RUN_DIR (empty for none) read HEAD_SHA against BASE_REF. The
+#   same-head skip gates ask this rather than compare SHAs: a retarget keeps
+#   the head but changes the PR's diff.
+review_covers() {
+    [ -n "$1" ] && [ "$(review_sha_for_run "$1")" = "$2" ] && [ "$(review_base_for_run "$1")" = "$3" ]
+}
 
 # review_approved_for_run RUN_DIR
 #   stdout: "true" if that round actually approved (per review_is_approval —
@@ -1008,10 +1005,8 @@ review_approved_for_run() {
     fi
 }
 
-# latest_author_visible_review_started_at <state_dir> <repo_slug> <pr_num> <current_run_dir>
-#   stdout: ISO 8601 timestamp from meta.json's `started_at` field of the
-#           latest author-visible run, or empty if no prior author-visible
-#           run exists.
+# review_started_at_for_run RUN_DIR
+#   stdout: ISO 8601 timestamp from that run's meta.json `started_at`.
 #
 # Used by review.sh's slash-command cutoff logic ("are there /srosro-*
 # comments newer than the last review?"). Replaces a stale
@@ -1027,13 +1022,7 @@ review_approved_for_run() {
 # lib/review-one-pr.sh. posted_at is later (after gh succeeds), so a
 # /srosro-review posted DURING the review would fall before posted_at
 # and be silently lost on the next tick if we keyed off it.
-latest_author_visible_review_started_at() {
-    local state_dir="$1" repo_slug="$2" pr_num="$3" current_run_dir="$4"
-    local latest
-    latest=$(_latest_author_visible_run_dir "$state_dir" "$repo_slug" "$pr_num" "$current_run_dir")
-    [ -z "$latest" ] && return 0
-    jq -r '.started_at // empty' "$latest/meta.json" 2>/dev/null
-}
+review_started_at_for_run() { jq -r '.started_at // empty' "$1/meta.json" 2>/dev/null; }
 
 # author_visible_rounds <state_dir> <repo_slug> <pr_num> <current_run_dir>
 #   stdout: one line per author-visible round, format: <ts>\t<sha>

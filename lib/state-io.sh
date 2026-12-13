@@ -7,7 +7,7 @@
 # ~/.pr-reviewer/state.json — the legacy "what did we last review?" cache.
 # That cache was retired in PR #38; every runtime-decision seam now reads
 # runs/<id>/meta.json + agents/aggregator/output.md via lib/run-dir.sh's
-# latest_author_visible_review_* projection family. state.json is no longer
+# latest-author-visible-run projections. state.json is no longer
 # read or written by any production code path. The filename "state-io.sh"
 # is preserved because the seen_* + log helpers below are still sourced
 # from many callers; renaming it would churn every entrypoint for no win.
