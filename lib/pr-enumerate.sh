@@ -20,7 +20,7 @@
 # On success: prints one JSON array on stdout (possibly empty), exits 0.
 # Output shape per element:
 #   {"repository":{"nameWithOwner":"owner/name"},
-#    "number":N, "title":"…", "headRefName":"…", "headRefOid":"…", "updatedAt":"…",
+#    "number":N, "title":"…", "headRefName":"…", "headRefOid":"…", "baseRefName":"…", "updatedAt":"…",
 #    "changedFiles":N, "author":{"login":"…"}}
 #   enumerate_open_prs_with_poller_inputs additionally carries, on the
 #   ORGS/graphql path only:
@@ -123,7 +123,7 @@ query(\$q: String!, \$after: String) {
     pageInfo { hasNextPage endCursor }
     nodes {
       ... on PullRequest {
-        number title headRefName headRefOid updatedAt changedFiles
+        number title headRefName headRefOid baseRefName updatedAt changedFiles
         author { login }
         repository { nameWithOwner }${1:-}
       }
@@ -225,7 +225,7 @@ _enumerate_open_prs() {
         owner="${repo%%/*}"
         owner_in_orgs "$owner" && continue
         if ! raw=$(gh pr list --repo "$repo" \
-                --json number,title,headRefName,headRefOid,updatedAt,changedFiles,author \
+                --json number,title,headRefName,headRefOid,baseRefName,updatedAt,changedFiles,author \
                 --state open --limit 200 2>/dev/null); then
             return 1
         fi

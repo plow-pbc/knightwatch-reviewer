@@ -579,8 +579,8 @@ if ! fetch_err=$(git -C "$CANONICAL_DIR" fetch origin "+refs/pull/$PR_NUM/head:$
 fi
 
 # --- worker-level dedup gate -------------------------------------------------
-# Mirrors the dispatcher's gate at review.sh:217 (PR_SHA == KNOWN_SHA &&
-# !FORCE_WHOLE_PR → skip), but uses the FETCHED head SHA — the truth as
+# Mirrors the dispatcher's same-head gate in review.sh (review_covers
+# && !FORCE_WHOLE_PR → skip), but uses the FETCHED head SHA — the truth as
 # of this worker's point in time — not the dispatcher's stale enumeration.
 # The dispatcher reads meta.json BEFORE an in-flight worker's finalize_run
 # has committed the new SHA back, so two ticks targeting the same trigger
@@ -591,11 +591,12 @@ fi
 # the empty-diff path at line ~626 — noisy on the PR for no useful signal.
 if [ "$FORCE_WHOLE_PR" != "true" ]; then
     FETCHED_HEAD_SHA=$(git -C "$CANONICAL_DIR" rev-parse "refs/heads/$PR_BRANCH" 2>/dev/null)
-    KNOWN_SHA_GATE=$(latest_author_visible_review_sha "$STATE_DIR" "${REPO//\//_}" "$PR_NUM" "")
-    if [ -n "$FETCHED_HEAD_SHA" ] && [ "$FETCHED_HEAD_SHA" = "$KNOWN_SHA_GATE" ]; then
+    if [ -n "$FETCHED_HEAD_SHA" ] \
+        && review_covers "$(_latest_author_visible_run_dir "$STATE_DIR" "${REPO//\//_}" "$PR_NUM" "")" \
+            "$FETCHED_HEAD_SHA" "$BASE_REF"; then
         # Same clean-skip discard as the fetch-failure branch above.
         discard_empty_run_dir "$RUN_DIR" && LOG_FILE="$STATE_DIR/orchestrator.log"
-        log "$PR_ID: fetched head $FETCHED_HEAD_SHA already reviewed by concurrent worker — skipping cleanly"
+        log "$PR_ID: fetched head $FETCHED_HEAD_SHA already reviewed against $BASE_REF — skipping cleanly"
         exit 0
     fi
 fi
@@ -920,22 +921,25 @@ fi
 
 # Optimization: use a local incremental diff for KID_INPUT_DIFF ONLY
 # when (a) the prior reviewed SHA is still on the branch's history,
-# (b) no merge commits exist in the incremental range, AND (c) the prior
-# round covered every specialist. Rebase/force-push or a merge from main
-# would leak merge-from-main content or misframe an off-branch SHA; an angle
-# the prior round timed out or skipped under its floor never saw that round's
-# commits, and an increment past them would never show it. Any of these
+# (b) no merge commits exist in the incremental range, (c) the prior round
+# covered every specialist, AND (d) it diffed against the same base branch.
+# Rebase/force-push or a merge from main would leak merge-from-main content or
+# misframe an off-branch SHA; a retarget makes commits the prior round saw
+# against the old base new against this one; an angle the prior round timed
+# out or skipped under its floor never saw that round's commits, and an
+# increment past them would never show it. Any of these
 # leaves KID_INPUT_DIFF as the full PR diff and lets `prepend_review_header`
 # emit a `fallback:<sha>` scope disclosure (via REVIEW_SCOPE).
 if [ -n "$KNOWN_SHA" ] && [ "$FORCE_WHOLE_PR" != "true" ]; then
     if [ ! -s "$PREV_RUN_DIR/_wave_b_timeouts.txt" ] && [ ! -s "$PREV_RUN_DIR/_skipped_angles.txt" ] \
-        && is_clean_incremental_available "$REPO_DIR" "$KNOWN_SHA"; then
+        && is_clean_incremental_available "$REPO_DIR" "$KNOWN_SHA" \
+        && [ "$(review_base_for_run "$PREV_RUN_DIR")" = "$BASE_REF" ]; then
         KID_INPUT_DIFF=$(git -C "$REPO_DIR" diff "$KNOWN_SHA..$REVIEWED_SHA")
         PR_DIFF_LOC=$(changed_lines "$KNOWN_SHA..$REVIEWED_SHA")
         log "$PR_ID: clean incremental diff since ${KNOWN_SHA:0:7} = ${PR_DIFF_LOC} changed lines (effort scales on this; specialist floors stay on the full PR's ${FULL_PR_LOC})"
     else
         USED_FALLBACK=true
-        log "$PR_ID: incremental not clean (rebased, merged-from-main, or partial review since ${KNOWN_SHA:0:7}); using full PR diff"
+        log "$PR_ID: clean incremental unavailable for ${KNOWN_SHA:0:7}; using full PR diff"
     fi
 fi
 
@@ -963,7 +967,7 @@ case "$REVIEW_SCOPE" in
         REVIEW_TASK="Re-review: the author has pushed new commits since your previous review (at ${KNOWN_SHA:0:7}, approved=$PREV_APPROVED). Your prior review is in .codex-scratch/previous-review.md. The incremental diff since that review is in .codex-scratch/diff.patch; the full PR diff is in .codex-scratch/full-diff.patch (consult it when verifying whether prior findings are addressed). Assess whether the new commits address your prior concerns, then produce an updated review."
         ;;
     fallback:*)
-        REVIEW_TASK="Re-review (clean incremental unavailable for ${KNOWN_SHA:0:7} — rebase/force-push evicted it from the branch's history, the branch merged origin/${BASE_REF} since, or that review skipped a specialist). Your prior review is in .codex-scratch/previous-review.md. Because the incremental view is unavailable, .codex-scratch/diff.patch contains the FULL PR diff (identical to .codex-scratch/full-diff.patch) — evaluate accordingly. Assess whether the current state addresses your prior concerns, then produce an updated review."
+        REVIEW_TASK="Re-review (clean incremental unavailable for ${KNOWN_SHA:0:7}). Your prior review is in .codex-scratch/previous-review.md. Because the incremental view is unavailable, .codex-scratch/diff.patch contains the FULL PR diff (identical to .codex-scratch/full-diff.patch) — evaluate accordingly. Assess whether the current state addresses your prior concerns, then produce an updated review."
         ;;
 esac
 
