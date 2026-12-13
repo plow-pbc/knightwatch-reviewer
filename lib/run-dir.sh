@@ -232,7 +232,7 @@ format_review_scope() {
             printf '📋 Re-review of changes from `%s` to `%s` (`git diff %s..%s`)' "$from" "$to" "$from" "$to" ;;
         fallback:*)
             sha="${scope#fallback:}"
-            printf '📋 Re-review at `%s` — clean incremental unavailable for `%s` (rebase, force-push, merge from base branch, or a skipped specialist); evaluated full PR' "${head_sha:0:7}" "${sha:0:7}" ;;
+            printf '📋 Re-review at `%s` — clean incremental unavailable for `%s` (rebase, force-push, merge from base branch, new base branch, or a skipped specialist); evaluated full PR' "${head_sha:0:7}" "${sha:0:7}" ;;
         *)
             printf 'format_review_scope: unknown scope "%s" — internal invariant violated\n' "$scope" >&2
             return 1

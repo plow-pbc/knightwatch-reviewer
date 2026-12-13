@@ -917,21 +917,24 @@ fi
 
 # Optimization: use a local incremental diff for KID_INPUT_DIFF ONLY
 # when (a) the prior reviewed SHA is still on the branch's history,
-# (b) no merge commits exist in the incremental range, AND (c) the prior
-# round covered every specialist. Rebase/force-push or a merge from main
-# would leak merge-from-main content or misframe an off-branch SHA; a
+# (b) no merge commits exist in the incremental range, (c) the prior round
+# covered every specialist, AND (d) it diffed against the same base branch.
+# Rebase/force-push or a merge from main would leak merge-from-main content or
+# misframe an off-branch SHA; a retarget makes commits the prior round saw
+# against the old base new against this one; a
 # partial prior round left its commits unreviewed by the dropped angle, and
 # a small increment could then fall under that angle's floor. Any of these
 # leaves KID_INPUT_DIFF as the full PR diff and lets `prepend_review_header`
 # emit a `fallback:<sha>` scope disclosure (via REVIEW_SCOPE).
 if [ -n "$KNOWN_SHA" ] && [ "$FORCE_WHOLE_PR" != "true" ]; then
-    if [ ! -s "$PREV_RUN_DIR/_wave_b_timeouts.txt" ] && is_clean_incremental_available "$REPO_DIR" "$KNOWN_SHA"; then
+    if [ ! -s "$PREV_RUN_DIR/_wave_b_timeouts.txt" ] && is_clean_incremental_available "$REPO_DIR" "$KNOWN_SHA" \
+        && [ "$(jq -r '.base_ref // empty' "$PREV_RUN_DIR/meta.json" 2>/dev/null)" = "$BASE_REF" ]; then
         KID_INPUT_DIFF=$(git -C "$REPO_DIR" diff "$KNOWN_SHA..$REVIEWED_SHA")
         PR_DIFF_LOC=$(changed_lines "$KNOWN_SHA..$REVIEWED_SHA")
         log "$PR_ID: clean incremental diff since ${KNOWN_SHA:0:7} = ${PR_DIFF_LOC} changed lines (effort + specialist floors scale on this, not the full PR)"
     else
         USED_FALLBACK=true
-        log "$PR_ID: incremental not clean (rebased, merged-from-main, or partial review since ${KNOWN_SHA:0:7}); using full PR diff"
+        log "$PR_ID: incremental not clean (rebased, merged-from-main, retargeted, or partial review since ${KNOWN_SHA:0:7}); using full PR diff"
     fi
 fi
 

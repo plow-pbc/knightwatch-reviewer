@@ -1663,7 +1663,7 @@ git clone -q "$GITHUB_BARE" "$STATE12/repos/test-org_probe-repo"
 SEED12_ID="test-org_probe-repo__1__20260101T000000000Z__oldpr12"
 mkdir -p "$STATE12/runs/$SEED12_ID/agents/aggregator"
 printf 'Prior round probe: seed-marker-unbounded-retry\n\nVERDICT: COMMENT\n' > "$STATE12/runs/$SEED12_ID/agents/aggregator/output.md"
-printf '{"pr_id":"test-org/probe-repo#1","reviewed_sha":"%s","status":"completed","posted_at":"2026-01-01T00:00:00Z"}' \
+printf '{"pr_id":"test-org/probe-repo#1","reviewed_sha":"%s","base_ref":"main","status":"completed","posted_at":"2026-01-01T00:00:00Z"}' \
     "$OLD_PR_SHA" > "$STATE12/runs/$SEED12_ID/meta.json"
 COMMENTS12="$TMPDIR/issue-comments-12.json"
 printf '[{"user":{"login":"test-user"},"body":"Declining seed-marker-unbounded-retry: the retry bound is intentional.","created_at":"2026-01-02T00:00:00Z"}]' > "$COMMENTS12"
@@ -1716,6 +1716,32 @@ if ! cmp -s "$RUN12B/inputs/diff.patch" "$RUN12B/inputs/full-diff.patch"; then
     [ -f "$RUN12B/run.log" ] && { echo "--- run.log ---"; tail -n 30 "$RUN12B/run.log"; }
     exit 1
 fi
+
+# ===== Scenario 12c: a retargeted PR is not narrowed to the commits since the last round =====
+# The prior round diffed against another base branch: commits it saw there are
+# new against this base, so the review takes the full PR diff. The control row
+# (same base) proves the clean incremental is otherwise taken.
+for row in "main:narrow" "dev:full"; do   # the gh stub's PR targets main
+    prior_base="${row%%:*}" want="${row##*:}"
+    echo "  scenario: prior round's base '$prior_base' → $want diff..."
+    STATE12C="$TMPDIR/state-12c-$want"
+    seed_state_dir "$STATE12C"
+    git clone -q "$GITHUB_BARE" "$STATE12C/repos/test-org_probe-repo"
+    mkdir -p "$STATE12C/runs/$SEED12_ID"
+    cp -r "$STATE12/runs/$SEED12_ID/." "$STATE12C/runs/$SEED12_ID/"
+    jq --arg b "$prior_base" '.base_ref = $b' "$STATE12C/runs/$SEED12_ID/meta.json" > "$STATE12C/meta.tmp" \
+        && mv "$STATE12C/meta.tmp" "$STATE12C/runs/$SEED12_ID/meta.json"
+    GH_STUB_TRUSTED_USERS="someuser" run_worker_in_state "$STATE12C" \
+        "test-org/probe-repo" "1" "$NEW_PR_SHA" "feat/test" "Retargeted" "false" "someuser" || true
+    RUN12C=$(find "$STATE12C/runs" -maxdepth 1 -type d -name 'test-org_probe-repo__1__*' ! -name "$SEED12_ID" | head -1)
+    got=narrow
+    cmp -s "$RUN12C/inputs/diff.patch" "$RUN12C/inputs/full-diff.patch" && got=full
+    if [ "$got" != "$want" ]; then
+        echo "FAIL: scenario 12c — prior base '$prior_base': expected the $want diff, got $got"
+        [ -f "$RUN12C/run.log" ] && { echo "--- run.log ---"; tail -n 30 "$RUN12C/run.log"; }
+        exit 1
+    fi
+done
 
 # ===== Scenario 17: `just test` in its own clone, overlapped with the LLM stages =====
 # (a) Isolation: run_just_test chowns its tree to the test user, so the tree
@@ -1980,4 +2006,4 @@ grep -q -- "-u reviewer-test" "$REAP19" \
     || { echo "FAIL: scenario 19 — aborted on the missing row without reaping; a detached test descendant outlives the run"; exit 1; }
 echo "  scenario 19 (a missing outcome row still reaps the shared uid) ok"
 
-echo "  PASS (22 scenarios: SHA race + non-default-base + canonical alignment + worker dedup gate + requester-gate skip + metadata-lookup guard pre-allocation abort + placeholder reuse anti-spam + codex 429 backoff + usage-cap quota placeholder w/ pool status + both-sentinel fatal-auth precedence + convention-repo scratch staging + repo-env seed→trusted mirror + repo-env seed fail-loud + pre-spend superseded abort + whole-PR re-review keeps memory + partial prior round reviews full PR + test clone isolation/overlap/timings + allowlisted author reviewed w/o execution + allowlist admits no third party + test-job fail-fast still reports + missing outcome row still reaps)"
+echo "  PASS (23 scenarios: SHA race + non-default-base + canonical alignment + worker dedup gate + requester-gate skip + metadata-lookup guard pre-allocation abort + placeholder reuse anti-spam + codex 429 backoff + usage-cap quota placeholder w/ pool status + both-sentinel fatal-auth precedence + convention-repo scratch staging + repo-env seed→trusted mirror + repo-env seed fail-loud + pre-spend superseded abort + whole-PR re-review keeps memory + partial prior round reviews full PR + retargeted PR reviews full PR + test clone isolation/overlap/timings + allowlisted author reviewed w/o execution + allowlist admits no third party + test-job fail-fast still reports + missing outcome row still reaps)"
