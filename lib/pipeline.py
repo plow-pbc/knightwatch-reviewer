@@ -37,9 +37,9 @@ def _reasoning_effort(diff_loc: int) -> str:
 
 
 # The specialist roster, in fan-out order, keyed to each angle's changed-line
-# floor. A specialist whose floor exceeds the reviewed diff's LOC does not
-# run (nor its critic); its prompt goes to the aggregator as a
-# missed-opportunity screen (skipped-angles.md). Floors come
+# floor. A specialist whose floor exceeds the whole PR's LOC (FULL_PR_LOC, never
+# a re-review's increment) does not run (nor its critic); its prompt goes to
+# the aggregator as a missed-opportunity screen (skipped-angles.md). Floors come
 # from the bakeoff's applied-finding yield by diff size (2026-09-04 join of
 # 50,608 specialist runs): contract-drift pays at any size; security /
 # data-integrity / tests clear 10% from 20 LOC; architecture-refined from 50;
@@ -84,8 +84,16 @@ def _active_specialists(diff_loc: int | None) -> tuple[list[str], list[str]]:
 # timer: its first line is every agent's model, and each later `<agent> <model>`
 # line moves that agent alone (security has its own: the default model often
 # refuses it).
-MODEL, *_pins = (Path(__file__).resolve().parent.parent / "prompts" / "model.txt").read_text().splitlines()
-MODEL_PINS = dict(line.split() for line in _pins)
+def _model_pins(text: str) -> tuple[str, dict[str, str]]:
+    model, *pins = text.splitlines()
+    pinned = dict(line.split() for line in pins)
+    agents = {*SPECIALISTS, *STANDALONE_AGENTS, "aggregator", *(f"critic-{s}" for s in SPECIALISTS)}
+    if unknown := sorted(pinned.keys() - agents):
+        raise ValueError(f"prompts/model.txt pins {unknown}, which name no agent")
+    return model, pinned
+
+
+MODEL, MODEL_PINS = _model_pins((Path(__file__).resolve().parent.parent / "prompts" / "model.txt").read_text())
 
 
 def model_for(name: str) -> str:
@@ -1098,11 +1106,12 @@ def run_pipeline(
     scratch = repo / ".codex-scratch"
     scratch.mkdir(parents=True, exist_ok=True)
 
-    # One effort for the whole review, scaled to PR size (see _reasoning_effort).
-    # Absent/empty PR_DIFF_LOC → high (safe default, pre-existing behavior).
+    # One effort for the whole review, scaled to the reviewed diff (see
+    # _reasoning_effort); floors read the whole PR. Absent → high / every angle.
     raw_loc = os.environ.get("PR_DIFF_LOC")
     effort = _reasoning_effort(int(raw_loc)) if raw_loc else "high"
-    diff_loc = int(raw_loc) if raw_loc else None
+    raw_full = os.environ.get("FULL_PR_LOC")
+    diff_loc = int(raw_full) if raw_full else None
     active, skipped = _active_specialists(diff_loc)
     if skipped:
         _stage_scratch(scratch / "skipped-angles.md",

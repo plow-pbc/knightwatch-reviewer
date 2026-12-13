@@ -293,6 +293,13 @@ class TestActiveSpecialists(unittest.TestCase):
                 self.assertEqual(skipped, want_skipped)
 
 
+class TestModelPins(unittest.TestCase):
+    def test_pin_naming_no_agent_is_refused(self):
+        """A typo'd pin would otherwise run that agent on the default model."""
+        with self.assertRaises(ValueError):
+            pipeline._model_pins("m-default\nsecurty m-pinned\n")
+
+
 class TestValidateScopeEstimate(unittest.TestCase):
     def test_accepts_signed_estimates_and_legacy_double_sign(self):
         cases = {
@@ -1714,7 +1721,7 @@ class TestRunPipeline(unittest.TestCase):
             "dead-code-search": (0, "dc\n"),
             "aggregator": (0, "# Review\nVERDICT: APPROVE\n"),
         })
-        with patch.dict(os.environ, {"PR_DIFF_LOC": "12"}):
+        with patch.dict(os.environ, {"PR_DIFF_LOC": "12", "FULL_PR_LOC": "12"}):
             self.assertEqual(self._run(), 0)
         ran = {s for s in pipeline.SPECIALISTS if (self.run_dir / "agents" / s / "output.md").exists()}
         self.assertEqual(ran, {"contract-drift", "shape", "copy"})
@@ -1733,7 +1740,10 @@ class TestRunPipeline(unittest.TestCase):
 
     @patch("pipeline.subprocess.Popen")
     def test_unknown_or_large_diff_runs_every_specialist_and_stages_nothing(self, mock_popen):
-        for env in ({}, {"PR_DIFF_LOC": "500"}):
+        # The last row is a re-review: a 4-line push onto a PR that has grown
+        # past every floor still runs every angle on those 4 lines.
+        for env in ({}, {"PR_DIFF_LOC": "500", "FULL_PR_LOC": "500"},
+                    {"PR_DIFF_LOC": "4", "FULL_PR_LOC": "500"}):
             with self.subTest(env=env):
                 mock_popen.side_effect = _make_codex_stub({
                     "intent": (0, "Inferred intent: stub.\n"),
@@ -1743,6 +1753,7 @@ class TestRunPipeline(unittest.TestCase):
                 with patch.dict(os.environ, env, clear=False):
                     if not env:
                         os.environ.pop("PR_DIFF_LOC", None)
+                        os.environ.pop("FULL_PR_LOC", None)
                     self.assertEqual(self._run(), 0)
                 for s in pipeline.SPECIALISTS:
                     self.assertTrue((self.run_dir / "agents" / s / "output.md").exists(), s)
