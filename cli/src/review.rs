@@ -98,8 +98,7 @@ pub fn run(
         .map(|(s, _)| s.clone())
         .filter(|s| !staged.skipped.contains(&s.as_str()))
         .collect();
-    let size = size::measure(&wt.dir, &format!("{}...{}", wt.base_sha, wt.head_sha))?;
-    size::save(&folder.path, &size)?;
+    size::save(&folder.path, &staged.size)?;
     let plan = Plan {
         review_folder: folder.path.clone(),
         worktree: wt.dir.clone(),
@@ -110,7 +109,7 @@ pub fn run(
         frozen_intent,
         guidance: options.guidance.map(str::to_owned),
         pr_body: target.body.clone(),
-        net_lines: size.net(),
+        net_lines: staged.size.net(),
         changed_lines: staged.changed_lines,
     };
     plan.write(&target.facts())?;

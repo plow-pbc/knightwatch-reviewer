@@ -52,12 +52,26 @@ impl Size {
         size
     }
 
-    /// Additions minus deletions.
-    pub fn net(&self) -> i64 {
+    /// Every kind's lines together.
+    pub fn total(&self) -> Lines {
         [self.code, self.tests, self.docs, self.other]
             .iter()
-            .map(|l| l.added as i64 - l.removed as i64)
-            .sum()
+            .fold(Lines::default(), |t, l| Lines {
+                added: t.added + l.added,
+                removed: t.removed + l.removed,
+            })
+    }
+
+    /// Additions minus deletions.
+    pub fn net(&self) -> i64 {
+        let t = self.total();
+        t.added as i64 - t.removed as i64
+    }
+
+    /// Additions plus deletions.
+    pub fn changed_lines(&self) -> u64 {
+        let t = self.total();
+        t.added + t.removed
     }
 
     /// `3 files · code +40 −2 · tests +25 −0 · docs +4 −1 · other +0 −0`.

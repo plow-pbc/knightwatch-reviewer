@@ -2,6 +2,7 @@
 //! into the worktree's `.codex-scratch/` under the names the prompts use.
 
 use crate::github::{self, Gh};
+use crate::size::{self, Size};
 use crate::target::{Kind, Target};
 use crate::worktree::Worktree;
 use crate::{git, prompts, rounds, siblings};
@@ -58,6 +59,8 @@ pub struct Staged {
     pub changed_lines: u64,
     /// Specialists under their floor, which don't run.
     pub skipped: Vec<&'static str>,
+    /// The whole PR's size, whatever the scope.
+    pub size: Size,
 }
 
 /// Writes the review material into `.codex-scratch/`, replacing any the PR
@@ -90,7 +93,13 @@ pub fn stage(
             "there is nothing to review: the diff {range} is empty"
         ));
     }
-    let changed_lines = sum_numstat(&diff(dir, &["--numstat"], &range)?);
+    // Floors read the whole PR, never a re-review's increment: a PR grown by
+    // small pushes still reaches every angle it has outgrown.
+    let size = size::measure(dir, &full_range)?;
+    let changed_lines = match scope {
+        Scope::Incremental { .. } => size::measure(dir, &range)?.changed_lines(),
+        _ => size.changed_lines(),
+    };
     let commits = git::run(
         dir,
         &["log", "--pretty=format:%h %s", &format!("{base}..{head}")],
@@ -108,7 +117,8 @@ pub fn stage(
     let listed = at_policy(dir, policy, ".knightwatch/siblings");
     let own = format!("{}/{}", target.owner, target.repo);
     let search_roots = siblings::copy(dir, home, &listed, &own)?;
-    let skipped = under_floor(changed_lines);
+    let pr_lines = size.changed_lines();
+    let skipped = under_floor(pr_lines);
 
     // A banner needs earlier rounds, so a first review reads no comments.
     let hosted = match (latest, pr) {
@@ -155,7 +165,7 @@ pub fn stage(
         ),
     ];
     if !skipped.is_empty() {
-        files.push(("skipped-angles.md", skipped_angles(changed_lines, &skipped)));
+        files.push(("skipped-angles.md", skipped_angles(pr_lines, &skipped)));
     }
     if latest.is_some() {
         files.push(("prior-reviews.md", rounds::prior_reviews(earlier)));
@@ -178,10 +188,11 @@ pub fn stage(
         scope,
         changed_lines,
         skipped,
+        size,
     })
 }
 
-/// Specialists whose floor is above `changed_lines`, in run order.
+/// Specialists whose floor is above the PR's `changed_lines`, in run order.
 pub fn under_floor(changed_lines: u64) -> Vec<&'static str> {
     prompts::specialists()
         .iter()
@@ -262,16 +273,6 @@ fn review_task(scope: &Scope, approved: bool) -> String {
             short(known)
         ),
     }
-}
-
-/// Additions and deletions over `git diff --numstat` output; binary files
-/// (`-`) count zero.
-fn sum_numstat(numstat: &str) -> u64 {
-    numstat
-        .lines()
-        .flat_map(|line| line.split('\t').take(2))
-        .filter_map(|n| n.parse::<u64>().ok())
-        .sum()
 }
 
 /// `REVIEW.md` at the `policy` commit; the fleet's default when there is
@@ -422,11 +423,6 @@ mod tests {
             String::from_utf8(out.stdout).unwrap(),
             skipped_angles(12, &skipped)
         );
-    }
-
-    #[test]
-    fn numstat_counts_binary_files_as_zero() {
-        assert_eq!(sum_numstat("3\t1\ta.rs\n-\t-\tlogo.png\n10\t0\tb.rs\n"), 14);
     }
 
     #[test]

@@ -893,13 +893,16 @@ fi
 # --numstat, the same LOC shape lib/loc-trend.sh uses — exact, and immune to
 # the +/- content-line miscount a unified-diff regex parse would introduce.
 # pipeline.py scales codex reasoning effort down to medium under SMALL_PR_LOC
-# and skips specialists under their SPECIALIST_MIN_LOC floor. Full PR here;
-# recomputed over the incremental range below when the re-review is clean.
+# (PR_DIFF_LOC: the reviewed diff, recomputed over the incremental range below
+# when the re-review is clean) and skips specialists under their
+# SPECIALIST_MIN_LOC floor (FULL_PR_LOC: always the whole PR, so a PR grown by
+# small pushes still reaches every angle it has outgrown).
 # (Binary files report `-`/`-`, which awk sums as 0 — correct, they have no
 # line count.)
 changed_lines() { git -C "$REPO_DIR" diff --numstat "$1" 2>/dev/null | awk '{a += $1; d += $2} END {print a + d + 0}'; }
-PR_DIFF_LOC=$(changed_lines "$BASE_REF_SHA...$REVIEWED_SHA")
-log "$PR_ID: full PR diff size = ${#FULL_PR_DIFF} bytes, ${PR_DIFF_LOC} changed lines"
+FULL_PR_LOC=$(changed_lines "$BASE_REF_SHA...$REVIEWED_SHA")
+PR_DIFF_LOC=$FULL_PR_LOC
+log "$PR_ID: full PR diff size = ${#FULL_PR_DIFF} bytes, ${FULL_PR_LOC} changed lines"
 KID_INPUT_DIFF="$FULL_PR_DIFF"
 
 # "What did the author see last?" — every value comes from one selected
@@ -921,17 +924,18 @@ fi
 # covered every specialist, AND (d) it diffed against the same base branch.
 # Rebase/force-push or a merge from main would leak merge-from-main content or
 # misframe an off-branch SHA; a retarget makes commits the prior round saw
-# against the old base new against this one; a
-# partial prior round left its commits unreviewed by the dropped angle, and
-# a small increment could then fall under that angle's floor. Any of these
+# against the old base new against this one; an angle the prior round timed
+# out or skipped under its floor never saw that round's commits, and an
+# increment past them would never show it. Any of these
 # leaves KID_INPUT_DIFF as the full PR diff and lets `prepend_review_header`
 # emit a `fallback:<sha>` scope disclosure (via REVIEW_SCOPE).
 if [ -n "$KNOWN_SHA" ] && [ "$FORCE_WHOLE_PR" != "true" ]; then
-    if [ ! -s "$PREV_RUN_DIR/_wave_b_timeouts.txt" ] && is_clean_incremental_available "$REPO_DIR" "$KNOWN_SHA" \
+    if [ ! -s "$PREV_RUN_DIR/_wave_b_timeouts.txt" ] && [ ! -s "$PREV_RUN_DIR/_skipped_angles.txt" ] \
+        && is_clean_incremental_available "$REPO_DIR" "$KNOWN_SHA" \
         && [ "$(jq -r '.base_ref // empty' "$PREV_RUN_DIR/meta.json" 2>/dev/null)" = "$BASE_REF" ]; then
         KID_INPUT_DIFF=$(git -C "$REPO_DIR" diff "$KNOWN_SHA..$REVIEWED_SHA")
         PR_DIFF_LOC=$(changed_lines "$KNOWN_SHA..$REVIEWED_SHA")
-        log "$PR_ID: clean incremental diff since ${KNOWN_SHA:0:7} = ${PR_DIFF_LOC} changed lines (effort + specialist floors scale on this, not the full PR)"
+        log "$PR_ID: clean incremental diff since ${KNOWN_SHA:0:7} = ${PR_DIFF_LOC} changed lines (effort scales on this; specialist floors stay on the full PR's ${FULL_PR_LOC})"
     else
         USED_FALLBACK=true
         log "$PR_ID: incremental not clean (rebased, merged-from-main, retargeted, or partial review since ${KNOWN_SHA:0:7}); using full PR diff"
@@ -1743,6 +1747,7 @@ PR_URL="$PR_URL" \
 PR_AUTHOR="$PR_AUTHOR" \
 REPO_VISIBILITY="$REPO_VISIBILITY" \
 PR_DIFF_LOC="$PR_DIFF_LOC" \
+FULL_PR_LOC="$FULL_PR_LOC" \
 PROMPTS_DIR="$PROMPTS_DIR" \
 LOG_FILE="$LOG_FILE" \
 OPERATOR_NAME="${OPERATOR_NAME:-Sam}" \
@@ -1972,7 +1977,7 @@ COVERAGE_NOTE=$(format_coverage_note "${SEARCH_ROOTS:-}" "$REPO_VISIBILITY")
 [ -n "$COVERAGE_NOTE" ] && REVIEW_NOTES+=("$COVERAGE_NOTE")
 # Small-diff lane: angles under their changed-line floor did not run
 # (pipeline.py names them in _skipped_angles.txt; the aggregator screened them).
-SKIPPED_ANGLES_NOTE=$(skipped_angles_note_for_run "$RUN_DIR" "$PR_DIFF_LOC")
+SKIPPED_ANGLES_NOTE=$(skipped_angles_note_for_run "$RUN_DIR" "$FULL_PR_LOC")
 [ -n "$SKIPPED_ANGLES_NOTE" ] && REVIEW_NOTES+=("$SKIPPED_ANGLES_NOTE")
 # Strict typing stays guarded: empty STRICT_TYPING_NOTE means the repo
 # either has no strict-typing check configured (per-repo strict-typing.sh

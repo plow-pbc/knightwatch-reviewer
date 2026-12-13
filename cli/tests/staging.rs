@@ -422,7 +422,8 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
         assert_eq!(diff.contains("+fn f0() {}"), has_earlier_diff);
         assert!(diff.contains("+fn d() {}"));
         assert_eq!(whole.as_ref(), Some(&full));
-        assert_eq!(!staged.skipped.contains(&"security"), has_earlier_diff);
+        // Floors read the whole PR, so a small push still gets every angle.
+        assert!(staged.skipped.is_empty(), "{:?}", staged.skipped);
         assert_eq!(plan::effort("security", lines), effort);
         assert!(task.starts_with(&task_prefix), "{task}");
         assert!(previous.contains("Looks close."));
