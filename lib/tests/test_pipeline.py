@@ -293,6 +293,25 @@ class TestActiveSpecialists(unittest.TestCase):
                 self.assertEqual(skipped, want_skipped)
 
 
+class TestModelPins(unittest.TestCase):
+    def test_pin_naming_no_agent_fails_the_import(self):
+        """A typo'd pin would otherwise run that agent on the default model."""
+        lib = Path(pipeline.__file__).resolve().parent
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "lib").mkdir()
+            (root / "prompts").mkdir()
+            for f in ("pipeline.py", "complexity.py"):
+                (root / "lib" / f).write_text((lib / f).read_text())
+            (root / "prompts" / "specialists.json").write_text(
+                (lib.parent / "prompts" / "specialists.json").read_text())
+            (root / "prompts" / "model.txt").write_text("m-default\nsecurty m-pinned\n")
+            r = subprocess.run([sys.executable, "-c", "import pipeline"], cwd=root / "lib",
+                               capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("['securty'], which name no agent", r.stderr)
+
+
 class TestValidateScopeEstimate(unittest.TestCase):
     def test_accepts_signed_estimates_and_legacy_double_sign(self):
         cases = {
