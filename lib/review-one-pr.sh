@@ -922,13 +922,14 @@ fi
 # when (a) the prior reviewed SHA is still on the branch's history,
 # (b) no merge commits exist in the incremental range, AND (c) the prior
 # round covered every specialist. Rebase/force-push or a merge from main
-# would leak merge-from-main content or misframe an off-branch SHA; a
-# partial prior round left its commits unreviewed by the dropped angle, which
-# an increment past them would never show it. Any of these
+# would leak merge-from-main content or misframe an off-branch SHA; an angle
+# the prior round timed out or skipped under its floor never saw that round's
+# commits, and an increment past them would never show it. Any of these
 # leaves KID_INPUT_DIFF as the full PR diff and lets `prepend_review_header`
 # emit a `fallback:<sha>` scope disclosure (via REVIEW_SCOPE).
 if [ -n "$KNOWN_SHA" ] && [ "$FORCE_WHOLE_PR" != "true" ]; then
-    if [ ! -s "$PREV_RUN_DIR/_wave_b_timeouts.txt" ] && is_clean_incremental_available "$REPO_DIR" "$KNOWN_SHA"; then
+    if [ ! -s "$PREV_RUN_DIR/_wave_b_timeouts.txt" ] && [ ! -s "$PREV_RUN_DIR/_skipped_angles.txt" ] \
+        && is_clean_incremental_available "$REPO_DIR" "$KNOWN_SHA"; then
         KID_INPUT_DIFF=$(git -C "$REPO_DIR" diff "$KNOWN_SHA..$REVIEWED_SHA")
         PR_DIFF_LOC=$(changed_lines "$KNOWN_SHA..$REVIEWED_SHA")
         log "$PR_ID: clean incremental diff since ${KNOWN_SHA:0:7} = ${PR_DIFF_LOC} changed lines (effort scales on this; specialist floors stay on the full PR's ${FULL_PR_LOC})"
