@@ -119,7 +119,7 @@ refresh_queue() {
     # No early empty-list return: an empty ALL_PRS yields zero specs below
     # (jq '.[]' on [] emits nothing), and the single tail write handles the
     # 0-eligible case — one writer, not two copies of the same empty write.
-    local PR_JSON REPO PR_NUM PR_TITLE PR_BRANCH PR_SHA PR_ID
+    local PR_JSON REPO PR_NUM PR_TITLE PR_BRANCH PR_SHA PR_BASE PR_ID
     local PR_AUTHOR AUTHOR_TRUST_RC AUTHOR_ADMISSIBLE REQUESTER_TRUSTED _cand _cand_rc
     local VOUCH_INDETERMINATE NOTICED_ALREADY NOTICE_ERR NOTICE_BODY SKIP_REASON REQUESTER_LOGIN
     local TICK_FETCHED_AT_ISO REPO_SLUG_FOR_GATE KNOWN_SHA
@@ -134,6 +134,7 @@ refresh_queue() {
         PR_TITLE=$(echo "$PR_JSON" | jq -r '.title // ""')
         PR_BRANCH=$(echo "$PR_JSON" | jq -r '.headRefName')
         PR_SHA=$(echo "$PR_JSON" | jq -r '.headRefOid')
+        PR_BASE=$(echo "$PR_JSON" | jq -r '.baseRefName')
         PR_UPDATED_AT=$(echo "$PR_JSON" | jq -r '.updatedAt // ""')
         PR_AUTHOR=$(echo "$PR_JSON" | jq -r '.author.login // ""')
         PR_CHANGED_FILES=$(echo "$PR_JSON" | jq -r '.changedFiles')
@@ -419,7 +420,8 @@ refresh_queue() {
             fi
         fi
 
-        # Skip if SHA unchanged and not whole-PR-forced. /srosro-update-review
+        # Skip if head and base are unchanged and not whole-PR-forced (a retarget
+        # leaves the head alone but changes the diff). /srosro-update-review
         # on an unchanged SHA would otherwise spawn a worker that runs
         # `git diff KNOWN_SHA..HEAD`, gets an empty diff (KNOWN_SHA == HEAD),
         # and aborts in lib/review-one-pr.sh. /srosro-review
@@ -438,7 +440,8 @@ refresh_queue() {
         # (the new commits). Marking triggers consumed on skip would
         # require a state schema change for a low-impact edge case at our
         # scale.
-        if [ "$PR_SHA" = "$KNOWN_SHA" ] && [ "$FORCE_WHOLE_PR" = "false" ]; then
+        if [ "$FORCE_WHOLE_PR" = "false" ] \
+            && latest_review_covers "$STATE_DIR" "$REPO_SLUG_FOR_GATE" "$PR_NUM" "$PR_SHA" "$PR_BASE"; then
             # Say so when a trigger is what we're swallowing. Without this the
             # skip is indistinguishable from "the orchestrator never saw the
             # PR" in the log, and answering "why didn't we get another review?"
