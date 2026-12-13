@@ -140,6 +140,9 @@ for org in "${ORGS[@]}"; do
     fi
     while IFS= read -r name; do
         [ -n "$name" ] || continue
+        # A security advisory's temporary private fork has no issues API and
+        # is deleted when the advisory publishes: nothing to review or learn.
+        [[ "$name" =~ -ghsa(-[0-9a-z]{4}){3}$ ]] && continue
         DISCOVERED["$org/$name"]=1
     done <<< "$out"
 done
