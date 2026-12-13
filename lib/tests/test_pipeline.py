@@ -293,6 +293,13 @@ class TestActiveSpecialists(unittest.TestCase):
                 self.assertEqual(skipped, want_skipped)
 
 
+class TestModelPins(unittest.TestCase):
+    def test_pin_naming_no_agent_is_refused(self):
+        """A typo'd pin would otherwise run that agent on the default model."""
+        with self.assertRaises(ValueError):
+            pipeline._model_pins("m-default\nsecurty m-pinned\n")
+
+
 class TestValidateScopeEstimate(unittest.TestCase):
     def test_accepts_signed_estimates_and_legacy_double_sign(self):
         cases = {

@@ -84,8 +84,16 @@ def _active_specialists(diff_loc: int | None) -> tuple[list[str], list[str]]:
 # timer: its first line is every agent's model, and each later `<agent> <model>`
 # line moves that agent alone (security has its own: the default model often
 # refuses it).
-MODEL, *_pins = (Path(__file__).resolve().parent.parent / "prompts" / "model.txt").read_text().splitlines()
-MODEL_PINS = dict(line.split() for line in _pins)
+def _model_pins(text: str) -> tuple[str, dict[str, str]]:
+    model, *pins = text.splitlines()
+    pinned = dict(line.split() for line in pins)
+    agents = {*SPECIALISTS, *STANDALONE_AGENTS, "aggregator", *(f"critic-{s}" for s in SPECIALISTS)}
+    if unknown := sorted(pinned.keys() - agents):
+        raise ValueError(f"prompts/model.txt pins {unknown}, which name no agent")
+    return model, pinned
+
+
+MODEL, MODEL_PINS = _model_pins((Path(__file__).resolve().parent.parent / "prompts" / "model.txt").read_text())
 
 
 def model_for(name: str) -> str:

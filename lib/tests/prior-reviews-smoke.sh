@@ -267,66 +267,29 @@ if [ "$result" != "fedcba9876543210fedcba9876543210fedcba98" ]; then
     exit 1
 fi
 
-# ---- scenario 9: review_approved_for_run — VERDICT: APPROVE → true ----
-echo "  scenario 9: review_approved_for_run — APPROVE → true..."
-result=$(review_approved_for_run "$sha_run_b")
-if [ "$result" != "true" ]; then
-    echo "FAIL: scenario 9 — expected 'true' for VERDICT: APPROVE, got: '$result'"
-    exit 1
-fi
-
-# ---- scenario 9b: review_approved_for_run — VERDICT: APPROVE — pending: ... → true ----
-# Aggregator contract permits "VERDICT: APPROVE — pending: <items>". The
-# helper anchors on `^VERDICT: APPROVE` so the pending suffix doesn't
-# downgrade the verdict to "false" (a false-negative would force a
-# spurious "not approved" handoff to the next round's prompt).
-echo "  scenario 9b: review_approved_for_run — APPROVE with pending → true..."
-APPR_PR=701
-appr_current=$(make_run "$REPO_SLUG" "$APPR_PR" "20260429T120000000Z" "eeeeeee" "## current run for approve-pending test")
-appr_run=$(make_run "$REPO_SLUG" "$APPR_PR" "20260429T100000000Z" "4444444" \
-    "## approve-pending review body
-some text
-VERDICT: APPROVE — pending: refactor X")
-result=$(review_approved_for_run "$appr_run")
-if [ "$result" != "true" ]; then
-    echo "FAIL: scenario 9b — expected 'true' for APPROVE with pending, got: '$result'"
-    exit 1
-fi
-
-# ---- scenario 9c: review_approved_for_run — VERDICT: COMMENT → false ----
-echo "  scenario 9c: review_approved_for_run — COMMENT → false..."
-COMM_PR=702
-comm_current=$(make_run "$REPO_SLUG" "$COMM_PR" "20260429T120000000Z" "fffffff" "## current run for comment test")
-comm_run=$(make_run "$REPO_SLUG" "$COMM_PR" "20260429T100000000Z" "5555556" \
-    "## comment review body
-findings here
-VERDICT: COMMENT")
-result=$(review_approved_for_run "$comm_run")
-if [ "$result" != "false" ]; then
-    echo "FAIL: scenario 9c — expected 'false' for VERDICT: COMMENT, got: '$result'"
-    exit 1
-fi
-
-# ---- scenario 9d: review_approved_for_run — partial coverage (APPROVE + timeout sentinel) → false ----
-# Single-source-of-truth fence (PR #121): a review whose aggregator line said
-# APPROVE but had a specialist time out (a _wave_b_timeouts.txt sentinel in the
-# run dir) is NOT an approval. The worker withholds the GitHub approval AND the
-# carried-forward projection must read "false" — both route through
-# review_is_approval, so a partial round can't read approved here while the
-# worker declined to submit it.
-echo "  scenario 9d: review_approved_for_run — partial coverage (APPROVE + sentinel) → false..."
-PART_PR=703
-part_current=$(make_run "$REPO_SLUG" "$PART_PR" "20260429T120000000Z" "7777778" "## current run for partial-coverage test")
-part_prior=$(make_run "$REPO_SLUG" "$PART_PR" "20260429T100000000Z" "6666667" \
-    "## partial review body
-security angle skipped
-VERDICT: APPROVE")
-printf 'security\n' > "$part_prior/_wave_b_timeouts.txt"
-result=$(review_approved_for_run "$part_prior")
-if [ "$result" != "false" ]; then
-    echo "FAIL: scenario 9d — expected 'false' for partial-coverage APPROVE, got: '$result'"
-    exit 1
-fi
+# ---- scenario 9: review_approved_for_run — verdict line × coverage ----
+# The helper anchors on `^VERDICT: APPROVE`, so the aggregator's permitted
+# "— pending: <items>" suffix still approves. A partial round (a
+# _wave_b_timeouts.txt sentinel) never approves: the worker withholds the
+# GitHub approval and this projection must agree, both via review_is_approval.
+echo "  scenario 9: review_approved_for_run — verdict × coverage table..."
+i=0
+while IFS='|' read -r verdict timeouts want; do
+    i=$((i + 1))
+    rd=$(make_run "$REPO_SLUG" 701 "20260429T10000${i}000Z" "900000$i" "## review body
+$verdict")
+    [ -z "$timeouts" ] || printf '%s\n' "$timeouts" > "$rd/_wave_b_timeouts.txt"
+    result=$(review_approved_for_run "$rd")
+    if [ "$result" != "$want" ]; then
+        echo "FAIL: scenario 9 — '$verdict' (timeouts: ${timeouts:-none}) expected '$want', got: '$result'"
+        exit 1
+    fi
+done <<'ROWS'
+VERDICT: APPROVE||true
+VERDICT: APPROVE — pending: refactor X||true
+VERDICT: COMMENT||false
+VERDICT: APPROVE|security|false
+ROWS
 
 # ---- scenario 10: no prior author-visible runs → sha empty ----
 # Empty KNOWN_SHA drives REVIEW_SCOPE=first via compute_review_scope and lets
@@ -373,4 +336,4 @@ if [ -n "$result" ]; then
     exit 1
 fi
 
-echo "  PASS (19 scenarios: no-runs, self-excluded, chronological-prior, aborted-skipped, no-meta-skipped, posted-but-aborted-INCLUDED, legacy-completed-no-posted-at-INCLUDED, foreign-pr-filtered, latest-author-visible-run, latest-empty-on-first-review, sha-reviewed_sha-precedence, sha-falls-back-to-sha, approved-APPROVE-true, approved-APPROVE-pending-true, approved-COMMENT-false, approved-partial-coverage-false, no-prior-empty, started_at-latest-wins, started_at-empty-no-prior)"
+echo "  PASS (16 scenarios: no-runs, self-excluded, chronological-prior, aborted-skipped, no-meta-skipped, posted-but-aborted-INCLUDED, legacy-completed-no-posted-at-INCLUDED, foreign-pr-filtered, latest-author-visible-run, latest-empty-on-first-review, sha-reviewed_sha-precedence, sha-falls-back-to-sha, approved-verdict-table, no-prior-empty, started_at-latest-wins, started_at-empty-no-prior)"
