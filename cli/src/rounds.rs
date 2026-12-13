@@ -4,6 +4,7 @@
 //! `lib/review-one-pr.sh`).
 
 use crate::git;
+use crate::size;
 use crate::stage::EarlierReview;
 use std::path::Path;
 use std::process::Command;
@@ -65,11 +66,8 @@ fn adds_dels(dir: &Path, base: &str, sha: &str) -> Option<(u64, u64)> {
     if !git::ok(dir, &["cat-file", "-e", &format!("{sha}^{{commit}}")]) {
         return None;
     }
-    let numstat = diff_text(dir, "--numstat", &format!("{base}...{sha}"))?;
-    Some(numstat.lines().fold((0, 0), |(a, d), line| {
-        let mut f = line.split('\t').map(|n| n.parse::<u64>().unwrap_or(0));
-        (a + f.next().unwrap_or(0), d + f.next().unwrap_or(0))
-    }))
+    let t = size::measure(dir, &format!("{base}...{sha}")).ok()?.total();
+    Some((t.added, t.removed))
 }
 
 /// `loc-trend.md` (`compute_loc_trend`): a row per earlier reviewed commit
