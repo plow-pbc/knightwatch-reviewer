@@ -32,7 +32,7 @@ REVIEWER_LIB_DIR="${REVIEWER_LIB_DIR:-$HOME/.pr-reviewer/lib}"
 . "$REVIEWER_LIB_DIR/bootstrap.sh"
 require_tracked_targets
 . "$REVIEWER_LIB_DIR/locking.sh"
-# run-dir.sh exposes the latest_author_visible_review_* projection family
+# run-dir.sh selects the latest author-visible run and projects it (review_*_for_run)
 # — the single source of truth for "what did we last review?" state. The
 # orchestrator's KNOWN_SHA gate reads from runs/<id>/meta.json (not
 # state.json) so a transient write failure after a successful `gh pr
@@ -122,7 +122,7 @@ refresh_queue() {
     local PR_JSON REPO PR_NUM PR_TITLE PR_BRANCH PR_SHA PR_BASE PR_ID
     local PR_AUTHOR AUTHOR_TRUST_RC AUTHOR_ADMISSIBLE REQUESTER_TRUSTED _cand _cand_rc
     local VOUCH_INDETERMINATE NOTICED_ALREADY NOTICE_ERR NOTICE_BODY SKIP_REASON REQUESTER_LOGIN
-    local TICK_FETCHED_AT_ISO REPO_SLUG_FOR_GATE KNOWN_SHA
+    local TICK_FETCHED_AT_ISO REPO_SLUG_FOR_GATE KNOWN_SHA PREV_RUN_DIR
     local FORCE_REVIEW FORCE_WHOLE_PR TRIGGER_USER TRIGGER_BODY
     local REVIEWED_AT_ISO COMMENTS_JSON WHOLE_TRIGGER INCREMENTAL_TRIGGER
     local TRIGGER_JSON LAST_COMMIT_DATE LAST_COMMIT_TS AGE_SECS spec WAIT_SINCE
@@ -173,7 +173,12 @@ refresh_queue() {
         # second write that can fail and leave a stale "have we reviewed
         # this SHA?" answer driving an infinite dispatch loop.
         REPO_SLUG_FOR_GATE="${REPO//\//_}"
-        KNOWN_SHA=$(latest_author_visible_review_sha "$STATE_DIR" "$REPO_SLUG_FOR_GATE" "$PR_NUM" "")
+        PREV_RUN_DIR=$(_latest_author_visible_run_dir "$STATE_DIR" "$REPO_SLUG_FOR_GATE" "$PR_NUM" "")
+        KNOWN_SHA="" REVIEWED_AT_ISO=""
+        if [ -n "$PREV_RUN_DIR" ]; then
+            KNOWN_SHA=$(review_sha_for_run "$PREV_RUN_DIR")
+            REVIEWED_AT_ISO=$(review_started_at_for_run "$PREV_RUN_DIR")
+        fi
 
         # Idle-skip: avoid the per-PR comment-fetch (a core gh call, made below for
         # every already-reviewed PR purely to detect /<prefix>-* triggers) when the
@@ -272,15 +277,13 @@ refresh_queue() {
         # never be read. The idle-skip above keeps it cheap: an unreviewable PR is
         # only re-read when its updatedAt moves, which is when a vouch arrives.
         if [ -n "$KNOWN_SHA" ] || [ "$AUTHOR_ADMISSIBLE" != true ] || is_review_on_request "$REPO"; then
-            # Cutoff timestamp sources from runs/ (meta.json.started_at)
+            # The cutoff (REVIEWED_AT_ISO, read above) is meta.json.started_at
             # — single source of truth since state.json was retired in
             # PR #38. started_at is stamped at run init (line ~165 of
             # lib/review-one-pr.sh) BEFORE the worker can crash, so a
             # /srosro-review posted while a review is in flight always
             # falls AFTER the recorded started_at and re-qualifies for
-            # the next tick. Helper returns ISO 8601 directly —
-            # meta.json.started_at is already in that format.
-            REVIEWED_AT_ISO=$(latest_author_visible_review_started_at "$STATE_DIR" "$REPO_SLUG_FOR_GATE" "$PR_NUM" "")
+            # the next tick.
             # Fail loud on a transient gh outage rather than treating
             # "API broken" as "no comments" and silently missing a
             # /srosro-update-review trigger. Same wrapper shape as
@@ -441,7 +444,7 @@ refresh_queue() {
         # require a state schema change for a low-impact edge case at our
         # scale.
         if [ "$FORCE_WHOLE_PR" = "false" ] \
-            && latest_review_covers "$STATE_DIR" "$REPO_SLUG_FOR_GATE" "$PR_NUM" "$PR_SHA" "$PR_BASE"; then
+            && review_covers "$PREV_RUN_DIR" "$PR_SHA" "$PR_BASE"; then
             # Say so when a trigger is what we're swallowing. Without this the
             # skip is indistinguishable from "the orchestrator never saw the
             # PR" in the log, and answering "why didn't we get another review?"

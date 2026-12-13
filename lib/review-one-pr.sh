@@ -579,7 +579,7 @@ if ! fetch_err=$(git -C "$CANONICAL_DIR" fetch origin "+refs/pull/$PR_NUM/head:$
 fi
 
 # --- worker-level dedup gate -------------------------------------------------
-# Mirrors the dispatcher's same-head gate in review.sh (latest_review_covers
+# Mirrors the dispatcher's same-head gate in review.sh (review_covers
 # && !FORCE_WHOLE_PR → skip), but uses the FETCHED head SHA — the truth as
 # of this worker's point in time — not the dispatcher's stale enumeration.
 # The dispatcher reads meta.json BEFORE an in-flight worker's finalize_run
@@ -592,10 +592,11 @@ fi
 if [ "$FORCE_WHOLE_PR" != "true" ]; then
     FETCHED_HEAD_SHA=$(git -C "$CANONICAL_DIR" rev-parse "refs/heads/$PR_BRANCH" 2>/dev/null)
     if [ -n "$FETCHED_HEAD_SHA" ] \
-        && latest_review_covers "$STATE_DIR" "${REPO//\//_}" "$PR_NUM" "$FETCHED_HEAD_SHA" "$BASE_REF"; then
+        && review_covers "$(_latest_author_visible_run_dir "$STATE_DIR" "${REPO//\//_}" "$PR_NUM" "")" \
+            "$FETCHED_HEAD_SHA" "$BASE_REF"; then
         # Same clean-skip discard as the fetch-failure branch above.
         discard_empty_run_dir "$RUN_DIR" && LOG_FILE="$STATE_DIR/orchestrator.log"
-        log "$PR_ID: fetched head $FETCHED_HEAD_SHA already reviewed by concurrent worker — skipping cleanly"
+        log "$PR_ID: fetched head $FETCHED_HEAD_SHA already reviewed against $BASE_REF — skipping cleanly"
         exit 0
     fi
 fi

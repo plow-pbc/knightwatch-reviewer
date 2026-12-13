@@ -733,7 +733,7 @@ if [ "$GATE_EC" -ne 0 ]; then
     [ -f "$GATE_LOG" ] && { echo "--- orchestrator.log ---"; cat "$GATE_LOG"; }
     exit 1
 fi
-if ! grep -q "fetched head .* already reviewed by concurrent worker" "$GATE_LOG"; then
+if ! grep -q "fetched head .* already reviewed against main" "$GATE_LOG"; then
     echo "FAIL: scenario 4 — orchestrator.log missing the post-fetch dedup-gate skip line"
     [ -f "$GATE_LOG" ] && { echo "--- orchestrator.log ---"; cat "$GATE_LOG"; }
     exit 1
