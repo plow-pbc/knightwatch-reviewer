@@ -291,9 +291,8 @@ chmod +x "$REVIEWER_LIB_DIR/review-one-pr.sh"
 . "$REVIEWER_LIB_DIR/state-io.sh"
 
 # Seed runs/ with an author-visible run for this PR. The orchestrator's
-# dispatch gate (KNOWN_SHA via latest_author_visible_review_sha) and
-# slash-command cutoff (started_at via
-# latest_author_visible_review_started_at) read exclusively from runs/
+# dispatch gate (KNOWN_SHA via review_sha_for_run) and slash-command
+# cutoff (review_started_at_for_run) read exclusively from runs/
 # — state.json was retired entirely in PR #38. Most scenarios want
 # "we already reviewed abc123" → seed a posted run with
 # reviewed_sha=abc123.
@@ -304,7 +303,7 @@ seed_run() {
     mkdir -p "$rd/agents/aggregator"
     printf '## prior review\n\nVERDICT: %s\n' "$verdict" > "$rd/agents/aggregator/output.md"
     # started_at is what review.sh's slash-command cutoff now reads (via
-    # latest_author_visible_review_started_at). posted_at + reviewed_sha
+    # review_started_at_for_run). posted_at + reviewed_sha
     # remain for KNOWN_SHA + author-visible filtering. All three live in
     # the SAME meta.json so a regression that re-routes any of the three
     # back to state.json shows up here.
@@ -456,21 +455,6 @@ fi
 # commented on. This is the assertion that keeps the bot from becoming noisy
 # on every tracked repo.
 assert_decline_posts 0 "scenario 1 (decline gating)"
-
-# Scenario 1b: same SHA, retargeted since that review → dispatch. The head the
-# prior round read is unchanged, but it read it against another base branch.
-echo "  scenario 1b: same SHA, base branch changed since the review..."
-clear_seeded_runs
-seed_run "cncorp_plow" "1" "20260429T100000000Z" "abc123" "COMMENT" "2026-04-29T14:00:00Z" "dev" >/dev/null
-run_orchestrator
-n=$(count_dispatches)
-clear_seeded_runs
-seed_run "cncorp_plow" "1" "20260429T100000000Z" "abc123" "COMMENT" >/dev/null
-if [ "$n" -ne 1 ]; then
-    echo "FAIL scenario 1b: a retargeted PR was skipped as already reviewed (expected 1 dispatch, got $n)"
-    echo "--- log ---"; cat "$LOG_FILE"
-    exit 1
-fi
 
 # Scenario 2: same SHA, bare @<bot> mention → no dispatch. @-mentions are
 # not triggers in the new model — only /srosro-review and
@@ -1068,38 +1052,27 @@ fi
 # already reviewed. No /srosro-* trigger comments. Expect 0 dispatches.
 # A regression that re-routes the gate to a stale state.json reader
 # would dispatch here.
-echo "  scenario 15: runs/ shows HEAD reviewed → no dispatch (infinite-loop fence)..."
+# The same gate's other two outcomes: runs/ reviewed an older SHA (the SHA
+# delta alone dispatches, no trigger needed; the stub's 2020-era commit date
+# clears the cooldown), or reviewed HEAD against another base branch (a
+# retarget changes the diff without moving the head). Rows: prior sha:prior
+# base:expected dispatches.
 unset MOCK_COMMENTS_PAGE1_FILE MOCK_COMMENTS_PAGE2_FILE
 export MOCK_COMMENTS_FILE="$TMPDIR/comments.json"
-clear_seeded_runs
-# runs/ correctly reports the actually-reviewed SHA (HEAD = abc123).
-seed_run "cncorp_plow" "1" "20260429T100000000Z" "abc123" "COMMENT" >/dev/null
 echo "[]" > "$MOCK_COMMENTS_FILE"
-run_orchestrator
-n=$(count_dispatches)
-if [ "$n" -ne 0 ]; then
-    echo "FAIL scenario 15 (infinite-dispatch-loop regression): expected 0 dispatches when runs/ shows HEAD already reviewed, got $n — orchestrator likely re-introduced a state.json read at the KNOWN_SHA gate"
-    echo "--- log ---"; cat "$LOG_FILE"
-    exit 1
-fi
-
-# Scenario 16 (changed-SHA dispatch from runs/): runs/ reports OLDER_SHA,
-# HEAD is abc123 — orchestrator must dispatch when runs/ says we
-# reviewed an older SHA than the current HEAD. The SHA delta alone
-# drives dispatch (no /srosro-* trigger comments needed). Cooldown is
-# bypassed because the gh stub returns a 2020-era commit date for
-# /pulls/<n>/commits.
-echo "  scenario 16: runs/ shows OLDER_SHA (HEAD differs) → 1 dispatch..."
-clear_seeded_runs
-seed_run "cncorp_plow" "1" "20260429T100000000Z" "older_sha_999" "COMMENT" >/dev/null
-echo "[]" > "$MOCK_COMMENTS_FILE"
-run_orchestrator
-n=$(count_dispatches)
-if [ "$n" -ne 1 ]; then
-    echo "FAIL scenario 16 (runs/-sourced SHA gate): expected 1 dispatch when runs/ shows older SHA than HEAD, got $n"
-    echo "--- log ---"; cat "$LOG_FILE"
-    exit 1
-fi
+for row in "abc123:main:0" "older_sha_999:main:1" "abc123:dev:1"; do
+    IFS=: read -r sha base want <<<"$row"
+    echo "  scenario 15: runs/ reviewed $sha against $base → $want dispatch(es)..."
+    clear_seeded_runs
+    seed_run "cncorp_plow" "1" "20260429T100000000Z" "$sha" "COMMENT" "2026-04-29T14:00:00Z" "$base" >/dev/null
+    run_orchestrator
+    n=$(count_dispatches)
+    if [ "$n" -ne "$want" ]; then
+        echo "FAIL scenario 15 [$row]: expected $want dispatch(es), got $n"
+        echo "--- log ---"; cat "$LOG_FILE"
+        exit 1
+    fi
+done
 
 # Scenario 17 (slash-cutoff sourced from runs/started_at): the
 # slash-command cutoff ("is this /srosro-review newer than the last
@@ -1143,14 +1116,14 @@ if [ "$n" -ne 0 ]; then
 fi
 
 # Scenario 18: structural fences — review.sh wires
-# latest_author_visible_review_started_at, and NO production code path
+# review_started_at_for_run, and NO production code path
 # (review.sh, lib/review-one-pr.sh) calls state_get/state_set or
 # touches state.json. State.json was retired entirely in PR #38; this
 # guard fails loud if a regression re-introduces any state.json read or
 # write at a runtime-decision seam.
-echo "  scenario 18: review.sh wires latest_author_visible_review_started_at + no state.json residue in production (static gate)..."
-if ! grep -q 'latest_author_visible_review_started_at' "$PROJECT_ROOT/review.sh"; then
-    echo "FAIL scenario 18: review.sh no longer references latest_author_visible_review_started_at — slash-cutoff has been re-routed off runs/, reopens 4th-leak race"
+echo "  scenario 18: review.sh wires review_started_at_for_run + no state.json residue in production (static gate)..."
+if ! grep -q 'review_started_at_for_run' "$PROJECT_ROOT/review.sh"; then
+    echo "FAIL scenario 18: review.sh no longer references review_started_at_for_run — slash-cutoff has been re-routed off runs/, reopens 4th-leak race"
     exit 1
 fi
 # state_get / state_set are deleted; any production CALL site re-introducing
