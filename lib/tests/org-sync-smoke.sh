@@ -210,9 +210,9 @@ ENV
 BASH_ENV="$NO_GH_ENV" run_sync || { echo "FAIL scenario 1a: disabled discovery acquired an unnecessary gh dependency"; cat "$LOG_FILE"; exit 1; }
 
 # --- Scenario 2: discover + clone ---------------------------------------------
-echo "  scenario 2: new repo discovered → cloned, auto file populated, manual preserved..."
+echo "  scenario 2: new repo discovered → cloned, auto file populated, manual preserved, advisory fork skipped..."
 write_baseline_conf '"acme"'
-MOCK_GH_LIST_acme=$'foo\nbar' run_sync || { echo "FAIL scenario 2: org-sync exited non-zero"; cat "$LOG_FILE"; exit 1; }
+MOCK_GH_LIST_acme=$'foo\nbar\nfoo-ghsa-7xm4-8wrp-pf3j' run_sync || { echo "FAIL scenario 2: org-sync exited non-zero"; cat "$LOG_FILE"; exit 1; }
 n=$(count_gh "repo clone")
 [ "$n" -eq 2 ] || { echo "FAIL scenario 2: expected 2 clone calls, got $n"; cat "$STUB_GH_LOG"; exit 1; }
 [ -d "$HOME/services/kwr-repos/foo/.git" ] || { echo "FAIL scenario 2: $HOME/services/kwr-repos/foo not cloned"; exit 1; }
