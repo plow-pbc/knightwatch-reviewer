@@ -108,7 +108,10 @@ pub fn stage(
     let listed = at_policy(dir, policy, ".knightwatch/siblings");
     let own = format!("{}/{}", target.owner, target.repo);
     let search_roots = siblings::copy(dir, home, &listed, &own)?;
-    let skipped = under_floor(changed_lines);
+    // Floors read the whole PR, never a re-review's increment: a PR grown by
+    // small pushes still reaches every angle it has outgrown.
+    let pr_lines = sum_numstat(&diff(dir, &["--numstat"], &full_range)?);
+    let skipped = under_floor(pr_lines);
 
     // A banner needs earlier rounds, so a first review reads no comments.
     let hosted = match (latest, pr) {
@@ -155,7 +158,7 @@ pub fn stage(
         ),
     ];
     if !skipped.is_empty() {
-        files.push(("skipped-angles.md", skipped_angles(changed_lines, &skipped)));
+        files.push(("skipped-angles.md", skipped_angles(pr_lines, &skipped)));
     }
     if latest.is_some() {
         files.push(("prior-reviews.md", rounds::prior_reviews(earlier)));
@@ -181,7 +184,7 @@ pub fn stage(
     })
 }
 
-/// Specialists whose floor is above `changed_lines`, in run order.
+/// Specialists whose floor is above the PR's `changed_lines`, in run order.
 pub fn under_floor(changed_lines: u64) -> Vec<&'static str> {
     prompts::specialists()
         .iter()
