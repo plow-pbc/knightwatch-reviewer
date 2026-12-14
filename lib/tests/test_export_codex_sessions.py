@@ -2,6 +2,7 @@
 import io
 import os
 import sys
+import tarfile
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -28,6 +29,7 @@ class ExportTest(unittest.TestCase):
             _write(src / "2026/10/01/rollout-old.jsonl", "old\n", NOW - ecs.RETAIN_S - 1)
             _write(src / "2026/12/13/notes.txt", "not a rollout\n")
             (src / "2026/12/13/rollout-link.jsonl").symlink_to(secret)
+            os.link(secret, src / "2026/12/13/rollout-hardlink.jsonl")
             (tmp / "elsewhere").mkdir()
             _write(tmp / "elsewhere/rollout-planted.jsonl", "planted\n")
             (src / "2026/12/14").symlink_to(tmp / "elsewhere")
@@ -40,6 +42,16 @@ class ExportTest(unittest.TestCase):
             got = sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file())
             self.assertEqual(got, ["2026/12/13/rollout-new.jsonl"])
             self.assertEqual((dest / got[0]).read_text(), '{"type":"session_meta"}\n')
+
+    def test_unpack_refuses_anything_but_a_rollout_path(self):
+        with TemporaryDirectory() as tmp:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tar:
+                tar.addfile(tarfile.TarInfo("../escape.jsonl"), io.BytesIO())
+            buf.seek(0)
+            with self.assertRaises(ValueError):
+                ecs.unpack(buf, Path(tmp) / "dest")
+            self.assertFalse((Path(tmp) / "escape.jsonl").exists())
 
     def test_prune_drops_rollouts_past_retention(self):
         with TemporaryDirectory() as tmp:
