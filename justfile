@@ -282,6 +282,10 @@ test:
     bash lib/tests/quota-throttle-smoke.sh
 
     echo ""
+    echo "=== cli cargo tests ==="
+    (cd cli && cargo test --quiet)
+
+    echo ""
     echo "all checks passed"
 
 # Render docker-compose.yml from docker/secrets/fleet.conf.

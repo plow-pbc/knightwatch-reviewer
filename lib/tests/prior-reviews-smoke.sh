@@ -224,44 +224,22 @@ if [ -n "$result" ]; then
     exit 1
 fi
 
-# ---- scenario 8: review_sha_for_run — reviewed_sha precedence ----
-# Within meta.json, .reviewed_sha (post-checkout HEAD the worker actually
-# evaluated) wins over .sha (orchestrator-enumerated, can drift).
-echo "  scenario 8: review_sha_for_run — uses .reviewed_sha when present..."
-SHA_PR=601
-shaq_current=$(make_run "$REPO_SLUG" "$SHA_PR" "20260429T120000000Z" "ccccccc" "## current run for sha test")
-sha_run_a=$(make_run "$REPO_SLUG" "$SHA_PR" "20260429T100000000Z" "1111111" "## sha-test review one
-VERDICT: COMMENT")
-sha_run_b=$(make_run "$REPO_SLUG" "$SHA_PR" "20260429T110000000Z" "2222222" "## sha-test review two
-VERDICT: APPROVE")
-# Add reviewed_sha to the LATEST run's meta.json. .reviewed_sha must win
-# over the run-dir-name suffix and over a hypothetical legacy .sha field.
-jq --arg s "abcdef0123456789abcdef0123456789abcdef01" \
-   '. + {reviewed_sha: $s, sha: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}' \
-   "$sha_run_b/meta.json" > "$sha_run_b/meta.json.tmp" && mv "$sha_run_b/meta.json.tmp" "$sha_run_b/meta.json"
-result=$(review_sha_for_run "$(_latest_author_visible_run_dir "$TMPDIR/state" "$REPO_SLUG" "$SHA_PR" "$shaq_current")")
-if [ "$result" != "abcdef0123456789abcdef0123456789abcdef01" ]; then
-    echo "FAIL: scenario 8 — expected reviewed_sha (abcdef...01), got: $result"
-    exit 1
-fi
-
-# ---- scenario 8b: review_sha_for_run — falls back to .sha ----
-# Legacy run pre-dating the .reviewed_sha field. The fallback chain
-# matches author_visible_rounds (the LOC trajectory consumer): both must
-# project the same SHA from the same run.
-echo "  scenario 8b: review_sha_for_run — falls back to .sha when reviewed_sha absent..."
-SHA_PR2=602
-shaq2_current=$(make_run "$REPO_SLUG" "$SHA_PR2" "20260429T120000000Z" "ddddddd" "## current run for sha-fallback test")
-sha2_run=$(make_run "$REPO_SLUG" "$SHA_PR2" "20260429T100000000Z" "3333333" "## fallback review one
-VERDICT: APPROVE")
-# Only .sha, no .reviewed_sha.
-jq '. + {sha: "fedcba9876543210fedcba9876543210fedcba98"}' \
-   "$sha2_run/meta.json" > "$sha2_run/meta.json.tmp" && mv "$sha2_run/meta.json.tmp" "$sha2_run/meta.json"
-result=$(review_sha_for_run "$sha2_run")
-if [ "$result" != "fedcba9876543210fedcba9876543210fedcba98" ]; then
-    echo "FAIL: scenario 8b — expected .sha fallback (fedcba...98), got: $result"
-    exit 1
-fi
+# ---- scenario 8: review_sha_for_run — .reviewed_sha wins, .sha is the fallback ----
+# .reviewed_sha is the post-checkout HEAD the worker evaluated; .sha is the
+# orchestrator-enumerated head, which can drift. Rows: meta fields|want.
+echo "  scenario 8: review_sha_for_run — reviewed_sha precedence table..."
+rd=$(make_run "$REPO_SLUG" 601 "20260429T100000000Z" "1111111" "")
+while IFS='|' read -r fields want; do
+    printf '{"status":"completed",%s}' "$fields" > "$rd/meta.json"
+    result=$(review_sha_for_run "$rd")
+    if [ "$result" != "$want" ]; then
+        echo "FAIL: scenario 8 — meta {$fields}: expected '$want', got '$result'"
+        exit 1
+    fi
+done <<'ROWS'
+"reviewed_sha":"abc","sha":"def"|abc
+"sha":"def"|def
+ROWS
 
 # ---- scenario 9: review_approved_for_run — verdict line × coverage ----
 # The helper anchors on `^VERDICT: APPROVE`, so the aggregator's permitted
@@ -287,10 +265,10 @@ VERDICT: COMMENT||false
 VERDICT: APPROVE|security|false
 ROWS
 
-# ---- scenario 11: review_started_at_for_run on the latest run ----
+# ---- scenario 10: review_started_at_for_run on the latest run ----
 # review.sh's slash-command cutoff reads meta.json.started_at of the run it
 # selected, verbatim (already ISO 8601, no conversion).
-echo "  scenario 11: review_started_at_for_run — returns the latest run's started_at ISO..."
+echo "  scenario 10: review_started_at_for_run — returns the latest run's started_at ISO..."
 TS_PR=801
 ts_current=$(make_run "$REPO_SLUG" "$TS_PR" "20260429T120000000Z" "ggggggg" "## current run for started_at test")
 ts_run_a=$(make_run "$REPO_SLUG" "$TS_PR" "20260429T100000000Z" "1111112" "## ts review one")
@@ -302,8 +280,8 @@ jq --arg s "2026-04-29T11:00:00Z" '. + {started_at: $s}' \
    "$ts_run_b/meta.json" > "$ts_run_b/meta.json.tmp" && mv "$ts_run_b/meta.json.tmp" "$ts_run_b/meta.json"
 result=$(review_started_at_for_run "$(_latest_author_visible_run_dir "$TMPDIR/state" "$REPO_SLUG" "$TS_PR" "$ts_current")")
 if [ "$result" != "2026-04-29T11:00:00Z" ]; then
-    echo "FAIL: scenario 11 — expected latest run's started_at (2026-04-29T11:00:00Z), got: '$result'"
+    echo "FAIL: scenario 10 — expected latest run's started_at (2026-04-29T11:00:00Z), got: '$result'"
     exit 1
 fi
 
-echo "  PASS (14 scenarios: no-runs, self-excluded, chronological-prior, aborted-skipped, no-meta-skipped, posted-but-aborted-INCLUDED, legacy-completed-no-posted-at-INCLUDED, foreign-pr-filtered, latest-author-visible-run, latest-empty-on-first-review, sha-reviewed_sha-precedence, sha-falls-back-to-sha, approved-verdict-table, started_at-latest-wins)"
+echo "  PASS"
