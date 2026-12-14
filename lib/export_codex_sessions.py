@@ -66,10 +66,11 @@ def unpack(stream, sessions_dir):
             with open(path, "wb", opener=lambda p, f: os.open(p, f, 0o600)) as fh:
                 fh.write(tar.extractfile(m).read())
             os.utime(path, (m.mtime, m.mtime))
+    while stream.read(65536):   # tar stops at its end marker; unread padding would block the writer
+        pass
 
 
-def prune(dest, now):
-    """Drop mirrored rollouts older than the retention window."""
+def prune(dest, now):   # drop mirrored rollouts past the retention window
     for path in Path(dest).glob("*/sessions/**/rollout-*.jsonl"):
         if path.stat().st_mtime < now - RETAIN_S:
             path.unlink()

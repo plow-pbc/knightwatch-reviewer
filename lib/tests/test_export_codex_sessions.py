@@ -6,6 +6,7 @@ import tarfile
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import export_codex_sessions as ecs  # noqa: E402
@@ -37,7 +38,8 @@ class ExportTest(unittest.TestCase):
             buf = io.BytesIO()
             ecs.emit(str(src), NOW - ecs.RETAIN_S, buf)
             buf.seek(0)
-            ecs.unpack(buf, dest)
+            ecs.unpack(SimpleNamespace(read=lambda n=-1: buf.read(4096)), dest)   # pipe-sized reads
+            self.assertEqual(buf.read(), b"")   # drained: docker exec blocks on unread padding
 
             got = sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file())
             self.assertEqual(got, ["2026/12/13/rollout-new.jsonl"])
