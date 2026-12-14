@@ -59,7 +59,7 @@ class ExportTest(unittest.TestCase):
             _write(sessions / "2026/10/01/rollout-old.jsonl", "old\n", NOW - ecs.RETAIN_S - 1)
             _write(sessions / "2026/12/13/rollout-new.jsonl", "new\n")
             ecs.prune(tmp, NOW)
-            self.assertFalse((sessions / "2026/10").exists())
+            self.assertFalse((sessions / "2026/10/01/rollout-old.jsonl").exists())
             self.assertTrue((sessions / "2026/12/13/rollout-new.jsonl").exists())
 
 

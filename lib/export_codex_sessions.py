@@ -1,15 +1,11 @@
 """Mirror each reviewer account's Codex rollouts into a host directory.
 
-The OAuth homes are private to the in-container codex-reviewer UID (#346), so a
-host-side usage reporter (tkmx's EXTRA_CODEX_CONFIGS) can no longer read their
-sessions/. Root inside each reviewer can: this file is piped to it
-(`docker exec -i <c> python3 - --emit <cutoff>`) and streams the account's
-recent rollouts as a tar, which the host unpacks into DEST/<account>/sessions.
-
-The child UID writes that tree, so the emitter walks it without following
-links and copies only singly-linked regular files (a hard link could name
-auth.json); the host accepts only regular rollout paths. Run it before the
-reporter, e.g. as its ExecStartPre.
+#346 made the Codex homes private to the in-container codex-reviewer UID, so a
+host usage reporter (tkmx's EXTRA_CODEX_CONFIGS) can't read their sessions/.
+Root in each reviewer runs this file with --emit and streams recent rollouts as
+a tar into DEST/<account>/sessions. That tree is child-written: the emitter
+follows no links and skips hard links (one could name auth.json), and the host
+accepts only regular rollout paths. Run it as the reporter's ExecStartPre.
 """
 import argparse
 import errno
@@ -37,7 +33,9 @@ def _raise(err):
 def emit(root, cutoff, out):
     """Tar every regular rollout-*.jsonl under root modified at or after cutoff."""
     with tarfile.open(fileobj=out, mode="w|") as tar:
-        if not os.path.isdir(root):   # a freshly provisioned account has no sessions yet
+        try:
+            os.stat(root)
+        except FileNotFoundError:   # a freshly provisioned account has no sessions yet
             return
         for dirpath, _dirs, files, dfd in os.fwalk(root, onerror=_raise):
             for name in files:
@@ -71,14 +69,10 @@ def unpack(stream, sessions_dir):
 
 
 def prune(dest, now):
-    """Drop mirrored rollouts older than the retention window, then empty day dirs."""
-    for sessions in Path(dest).glob("*/sessions"):
-        for path in sessions.rglob("rollout-*.jsonl"):
-            if path.stat().st_mtime < now - RETAIN_S:
-                path.unlink()
-        for path in sorted(sessions.rglob("*"), reverse=True):
-            if path.is_dir() and not any(path.iterdir()):
-                path.rmdir()
+    """Drop mirrored rollouts older than the retention window."""
+    for path in Path(dest).glob("*/sessions/**/rollout-*.jsonl"):
+        if path.stat().st_mtime < now - RETAIN_S:
+            path.unlink()
 
 
 def reviewer_accounts():
