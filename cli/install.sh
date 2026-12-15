@@ -15,7 +15,11 @@ fi
 mkdir -p "$dest"
 tmp=$(mktemp "$dest/.knightwatch-install.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
-want=$(curl -q -fsSL "$url/SHA256SUMS" | awk -v a="$asset" '$2 == a { print $1 }')
+if ! sums=$(curl -q -fsSL "$url/SHA256SUMS"); then
+    echo "install.sh: couldn't download SHA256SUMS from the latest release; nothing installed" >&2
+    exit 1
+fi
+want=$(printf '%s\n' "$sums" | awk -v a="$asset" '$2 == a { print $1 }')
 if [ -z "$want" ]; then
     echo "install.sh: the latest release has no $asset for this $(uname -sm); nothing installed" >&2
     exit 1

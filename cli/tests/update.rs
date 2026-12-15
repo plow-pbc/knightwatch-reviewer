@@ -88,24 +88,30 @@ fn assets_are_named_like_uname() {
 }
 
 /// Runs install.sh where `uname -sm` says `uname`, against a latest release
-/// holding a Mac and a Linux binary; returns its exit status and output.
-fn install(uname: &str) -> (bool, String) {
+/// holding a Mac and a Linux binary, and `SHA256SUMS` unless `sums` is false;
+/// returns its exit status and output.
+fn install(uname: &str, sums: bool) -> (bool, String) {
     let dir = tempfile::tempdir().unwrap();
     let (bin, release) = (dir.path().join("bin"), dir.path().join("release"));
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(&release).unwrap();
-    let mut sums = String::new();
-    for asset in ["knightwatch-darwin-arm64", "knightwatch-linux-x86_64"] {
-        let body = format!("#!/bin/sh\necho {asset}\n");
-        fs::write(release.join(asset), &body).unwrap();
-        let out = Command::new("shasum")
-            .args(["-a", "256", asset])
-            .current_dir(&release)
-            .output()
-            .unwrap();
-        sums += &String::from_utf8(out.stdout).unwrap();
+    let assets = [
+        (
+            "knightwatch-darwin-arm64",
+            "81b722be43d86fe7fc8fae37b6f2cfd88306a1a236b13fbc3b07cebbb0de3b8b",
+        ),
+        (
+            "knightwatch-linux-x86_64",
+            "25e739402d1080ace6cdc535a84b8590d366db0c80f30c30f142ad0b4b6653f2",
+        ),
+    ];
+    for (asset, _) in assets {
+        fs::write(release.join(asset), format!("#!/bin/sh\necho {asset}\n")).unwrap();
     }
-    fs::write(release.join("SHA256SUMS"), sums).unwrap();
+    if sums {
+        let lines: String = assets.iter().map(|(a, d)| format!("{d}  {a}\n")).collect();
+        fs::write(release.join("SHA256SUMS"), lines).unwrap();
+    }
     let (s, m) = uname.split_once(' ').unwrap();
     let fakes = [
         (
@@ -142,7 +148,16 @@ fn install_picks_the_asset_for_this_os_and_architecture() {
         ("Linux x86_64", true, "knightwatch-linux-x86_64\n"),
         ("Linux aarch64", false, "has no knightwatch-linux-aarch64"),
     ] {
-        let (got_ok, got) = install(uname);
+        let (got_ok, got) = install(uname, true);
         assert!(got_ok == ok && got.contains(said), "{uname}: {got}");
     }
+}
+
+#[test]
+fn install_reports_a_failed_checksum_download_as_one() {
+    let (ok, said) = install("Linux x86_64", false);
+    assert!(
+        !ok && said.contains("couldn't download SHA256SUMS"),
+        "{said}"
+    );
 }
