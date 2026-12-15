@@ -140,14 +140,7 @@ pub fn run(
         let log = fs::read_to_string(folder.path.join("accept.log")).unwrap_or_default();
         if log.lines().count() > logged {
             logged = log.lines().count();
-            // A specialist with no probes needs no critic: that one is done too.
-            let done: usize = crate::accept::log_entries(&log)
-                .map(|(_, outcome)| match outcome {
-                    "ok" => 1,
-                    o if o.starts_with("ok:") => 2,
-                    _ => 0,
-                })
-                .sum();
+            let done = crate::accept::steps_done(&log);
             let secs = started.elapsed().as_secs();
             eprintln!(
                 "knightwatch: {done}/{total} steps done ({}m{:02}s)",
@@ -232,7 +225,7 @@ pub fn finalize(
         None => missing.extend(intent.then(|| "aggregator".to_string())),
     }
     missing.extend((!intent).then(|| "intent".to_string()));
-    let skipped = crate::accept::skipped(&folder)?;
+    let (ended, skipped) = crate::accept::unfinished(&folder)?;
     let mut partial = Vec::new();
     for step in plan.specialists.iter().filter(|_| intent) {
         let critic = format!("critic-{step}");
@@ -273,7 +266,6 @@ pub fn finalize(
         None
     };
     // Any step, needed or not, whose cook ended without output.
-    let ended = crate::accept::ended(&folder)?;
     missing.retain(|s| !ended.contains_key(s));
     if !ended.is_empty() {
         let why: Vec<_> = ended
@@ -313,6 +305,13 @@ pub fn finalize(
     let models = crate::models::gather(&folder, &plan)?;
     let report = folder.join("report.html");
     let link = target.pr_url().map(|url| url.url());
+    // Readers see this review's verdict, not the final editor's raw line.
+    let shown = aggregator.as_deref().map(|text| {
+        let text = text.trim_end();
+        text.rsplit_once('\n')
+            .filter(|(_, last)| last.starts_with("VERDICT:"))
+            .map_or(text, |(body, _)| body.trim_end())
+    });
     let html = report::render(
         link.as_deref(),
         &target.head_sha,
@@ -321,7 +320,7 @@ pub fn finalize(
         &pending,
         &about,
         guided,
-        aggregator.as_deref(),
+        shown,
         &models,
     );
     fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
@@ -344,7 +343,7 @@ pub fn finalize(
             &reasons,
             &about,
             guided,
-            aggregator.as_deref(),
+            shown,
             &steps,
         ))
     } else {

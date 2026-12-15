@@ -351,7 +351,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     )));
     // The final review, then each other step's output, collapsed.
     assert!(posted.contains(
-        "The change is ready.\n\nVERDICT: APPROVE\n\n<details><summary>intent</summary>\n\nInferred intent: Add b."
+        "The change is ready.\n\n<details><summary>intent</summary>\n\nInferred intent: Add b."
     ));
     assert!(posted.contains("<details><summary>shape</summary>\n\nNo probes.\n\n</details>"));
     assert!(posted.ends_with(
@@ -715,18 +715,20 @@ fn a_refused_security_angle_is_skipped_and_the_review_posts_without_approval() {
         fs::read_to_string(fx.kh.join("posts")).unwrap(),
         "POST repos/acme/widgets/issues/7/comments\n"
     );
-    let folder = Path::new(result["report"].as_str().unwrap())
-        .parent()
-        .unwrap();
-    let log = fs::read_to_string(folder.join("accept.log")).unwrap();
-    assert!(
-        log.contains(" security a1 skipped: the model declined the role in its answer\n"),
-        "{log}"
-    );
-    assert!(!folder.join("accepted/security.md").exists());
-    // The next changes-only review covers the whole PR.
+    // Readers see NOT APPROVED, never the final editor's raw approval.
+    let report = fs::read_to_string(result["report"].as_str().unwrap()).unwrap();
+    let posted = fs::read_to_string(fx.kh.join("posted")).unwrap();
+    assert!(!posted.contains("VERDICT:") && !report.contains("VERDICT:"));
+    // The next changes-only review covers the whole PR, and the same head
+    // isn't answered from the partial review.
     let history = History::load(&fx.home, fx.pr().pr_url().unwrap()).unwrap();
     assert!(history.earlier().unwrap().last().unwrap().partial);
+    fx.command()
+        .args(["review", "pr", &url, "--changes-only"])
+        .output()
+        .unwrap();
+    let opens = fx.calls().iter().filter(|c| *c == "open --detach").count();
+    assert_eq!(opens, 2);
 }
 
 #[test]

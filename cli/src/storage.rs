@@ -192,7 +192,9 @@ impl History {
     ) -> Option<(String, &Path)> {
         let review = self.current(&target.head_sha, target.base()?)?;
         let scope_ok = changes_only || review.saved.whole_pr;
-        (review.complete() && review.saved.guidance.as_deref() == guidance && scope_ok)
+        // A partial review's skipped angle gets another chance.
+        let partial = review.has(crate::review::SPECIALIST_SKIPPED);
+        (review.complete() && !partial && review.saved.guidance.as_deref() == guidance && scope_ok)
             .then(|| (review.saved.at.clone(), review.folder.as_path()))
     }
 

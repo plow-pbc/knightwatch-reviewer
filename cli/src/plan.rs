@@ -27,13 +27,8 @@ pub type Pin<'a> = (&'a str, &'a str);
 pub fn model_pins(text: &str) -> Result<(&str, Vec<Pin<'_>>), String> {
     let mut lines = text.lines();
     let model = lines.next().ok_or("prompts/model.txt is empty")?;
-    let is_step = |step: &str| match step.strip_prefix("critic-") {
-        Some(angle) => prompts::is_specialist(angle),
-        None => {
-            prompts::is_specialist(step)
-                || ["intent", "dead-code-search", "momentum", "aggregator"].contains(&step)
-        }
-    };
+    let steps = prompts::steps();
+    let is_step = |step: &str| steps.iter().any(|s| s == step);
     let pins = lines.map(
         |line| match line.split_whitespace().collect::<Vec<_>>()[..] {
             [step, model] if is_step(step) => Ok((step, model)),

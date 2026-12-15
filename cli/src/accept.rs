@@ -174,7 +174,7 @@ fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result
         }
         s if prompts::is_specialist(s) => {
             if let Err(why) = formats::check_specialist(text) {
-                if IN_BAND_REFUSAL.is_match(text) {
+                if formats::probe_ids(text).is_empty() && IN_BAND_REFUSAL.is_match(text) {
                     return Ok(Outcome::Skipped(
                         "the model declined the role in its answer".into(),
                     ));
@@ -233,33 +233,39 @@ pub fn log_entries(log: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
-/// Each step whose last attempt before any giving up ended without running,
-/// with kitchen's reason.
-pub fn ended(folder: &Path) -> Result<BTreeMap<String, String>, String> {
-    let log = read_optional(&folder.join("accept.log"))?.unwrap_or_default();
-    let mut ended = BTreeMap::new();
-    for (step, outcome) in log_entries(&log) {
-        match outcome.strip_prefix("ended: ") {
-            Some(why) => ended.insert(step.to_string(), why.to_string()),
-            None if outcome == "gave up" => None,
-            None => ended.remove(step),
-        };
-    }
-    Ok(ended)
+/// How many steps `accept.log` shows done. A specialist with no probes, or
+/// one a refusal skipped, needs no critic: that one is done too.
+pub fn steps_done(log: &str) -> usize {
+    log_entries(log)
+        .map(|(step, outcome)| match outcome {
+            "ok" => 1,
+            o if o.starts_with("ok:") => 2,
+            o if o.starts_with("skipped: ") => 1 + usize::from(prompts::is_specialist(step)),
+            _ => 0,
+        })
+        .sum()
 }
 
-/// The steps a refusal skipped.
-pub fn skipped(folder: &Path) -> Result<BTreeSet<String>, String> {
+/// Each step whose last attempt before any giving up ended without running,
+/// with kitchen's reason, and the steps a refusal skipped.
+pub type Unfinished = (BTreeMap<String, String>, BTreeSet<String>);
+
+pub fn unfinished(folder: &Path) -> Result<Unfinished, String> {
     let log = read_optional(&folder.join("accept.log"))?.unwrap_or_default();
-    let mut skipped = BTreeSet::new();
+    let (mut ended, mut skipped) = (BTreeMap::new(), BTreeSet::new());
     for (step, outcome) in log_entries(&log) {
-        if outcome.starts_with("skipped: ") {
+        skipped.remove(step);
+        if outcome == "gave up" {
+            continue;
+        }
+        ended.remove(step);
+        if let Some(why) = outcome.strip_prefix("ended: ") {
+            ended.insert(step.to_string(), why.to_string());
+        } else if outcome.starts_with("skipped: ") {
             skipped.insert(step.to_string());
-        } else {
-            skipped.remove(step);
         }
     }
-    Ok(skipped)
+    Ok((ended, skipped))
 }
 
 fn log(folder: &Path, step: &str, attempt: Option<u32>, outcome: &Outcome) -> Result<(), String> {

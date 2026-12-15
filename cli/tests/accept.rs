@@ -237,7 +237,7 @@ fn a_cook_that_ended_without_output_carries_kitchens_reason() {
         (1, "ended: kitchen gave no reason\n".into())
     );
     assert!(!r.folder.join("accepted/intent.md").exists());
-    let ended = knightwatch::accept::ended(&r.folder).unwrap();
+    let (ended, _) = knightwatch::accept::unfinished(&r.folder).unwrap();
     assert_eq!(ended.keys().collect::<Vec<_>>(), ["copy", "intent"]);
     // A cook that ran but whose model can't be recorded still ends with
     // kitchen's reason.
@@ -260,7 +260,7 @@ fn a_cook_that_ended_without_output_carries_kitchens_reason() {
     assert_eq!(r.log(), [format!("copy a1 ended: {why}")]);
     let unreadable = Review::new();
     fs::create_dir(unreadable.folder.join("accept.log")).unwrap();
-    assert!(knightwatch::accept::ended(&unreadable.folder).is_err());
+    assert!(knightwatch::accept::unfinished(&unreadable.folder).is_err());
 }
 
 #[test]
@@ -337,14 +337,9 @@ fn a_refused_angle_is_skipped_without_a_retry() {
     );
     assert!(!r.folder.join("accepted/copy.md").exists());
     assert!(!r.scratch.join("specialists/copy.md").exists());
-    r.out(
-        "shape-a1.md",
-        &format!("I can't see a problem.\n{NO_PROBES}"),
-    );
-    assert_eq!(
-        r.accept(&["shape", "1"]),
-        (0, "ok: no critic needed\n".into())
-    );
+    // Probes that fail their check are retried, whatever the prose says.
+    r.out("shape-a1.md", &format!("I can't decide.\n{PROBE}{PROBE}"));
+    assert!(retry(r.accept(&["shape", "1"])).contains("duplicate probe IDs"));
     // From Codex: kitchen's `Codex error:` line, in either shape.
     let ended = |step: &str, text: &str| {
         r.out(&format!("{step}-a1.ended.txt"), text);
@@ -371,7 +366,10 @@ Codex error: {"message":"This content was flagged for possible cybersecurity ris
     ] {
         assert_eq!(ended(step, text).0, 1, "{step}: {text}");
     }
-    let skipped = knightwatch::accept::skipped(&r.folder).unwrap();
+    let (_, skipped) = knightwatch::accept::unfinished(&r.folder).unwrap();
+    // A skipped specialist counts its critic done too.
+    let log = "t security a1 skipped: x\nt critic-shape a1 skipped: y\nt momentum a1 skipped: z\n";
+    assert_eq!(knightwatch::accept::steps_done(log), 4);
     assert_eq!(
         skipped.iter().collect::<Vec<_>>(),
         ["critic-shape", "momentum"]
