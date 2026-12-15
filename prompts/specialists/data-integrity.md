@@ -26,7 +26,7 @@ FIRST, read `.codex-scratch/diff.patch` and `.codex-scratch/file-history.md`. Tr
 - **Money in float** → currency arithmetic in `float`; mixing `Decimal` with `float`.
 - **Timezone** → naive `datetime.now()` in a tz-aware codebase; `.replace(tzinfo=...)` disagreeing with the column type.
 - **N+1 query** → ORM `.filter(...).first()` inside a `for` loop. Escalates to data-integrity when per-row queries see different snapshots, not just perf.
-- **Migration safety** → `NOT NULL` added to a column on an existing populated table without a backfill; index creation on a large table without `CONCURRENTLY`; a backfill that runs against current rows but isn't atomic with new-row writes (rows added during the backfill silently miss the populated default).
+- **Migration safety** → `NOT NULL` added to a column on an existing populated table without a backfill; index creation on a large table without `CONCURRENTLY`; a backfill that runs against current rows but isn't atomic with new-row writes (rows added during the backfill silently miss the populated default); a migration that drops a unique, foreign-key or check constraint is `blocking` until the PR names the code that now enforces that invariant, or says why it no longer holds.
 - **Async cancellation** → `task.cancel()` without `await task`; an `await` mid "logical transaction" where another task can see partial state.
 
 **Decision rubric** for each candidate finding:
