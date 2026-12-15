@@ -927,7 +927,7 @@ def run_specialist(
     crit_out = (crit_agent_dir / "output.md").read_text()
 
     err = _validate_critic_output(spec_out, crit_out)
-    if err and _IN_BAND_REFUSAL_RE.search(crit_out):
+    if err and not _probe_ids(crit_out) and _IN_BAND_REFUSAL_RE.search(crit_out):
         log(f"{pr_id}: critic-{specialist} declined the role in its answer — degrading this angle (per-call transient)")
         scratch_path.unlink(missing_ok=True)
         return 124
