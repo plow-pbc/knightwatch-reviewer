@@ -8,15 +8,44 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The playbook, naming the models `prompts/model.txt` pins: its first line for
-/// every step, and each later `<step> <model>` line for that step alone.
-pub fn playbook() -> String {
-    let mut pins = include_str!("../../prompts/model.txt").lines();
-    let mut models = format!("`{}` for every step", pins.next().unwrap());
-    for (step, model) in pins.map(|pin| pin.split_whitespace().collect::<Vec<_>>()).map(|w| (w[0], w[1])) {
+/// The playbook, naming the models `prompts/model.txt` pins.
+pub fn playbook() -> Result<String, String> {
+    let (model, pins) = model_pins(include_str!("../../prompts/model.txt"))?;
+    let mut models = format!("`{model}` for every step");
+    for (step, model) in pins {
         models += &format!(" except `{step}`, which runs on `{model}`");
     }
-    include_str!("playbook.md").replace("$MODEL", &models)
+    Ok(include_str!("playbook.md").replace("$MODEL", &models))
+}
+
+/// A `<step> <model>` line of `prompts/model.txt`.
+pub type Pin<'a> = (&'a str, &'a str);
+
+/// `model.txt`'s first line, every step's model, and its later `<step>
+/// <model>` lines, each moving one step. As in the fleet, a pin must be two
+/// words naming a step, critics included.
+pub fn model_pins(text: &str) -> Result<(&str, Vec<Pin<'_>>), String> {
+    let mut lines = text.lines();
+    let model = lines.next().ok_or("prompts/model.txt is empty")?;
+    let is_step = |step: &str| match step.strip_prefix("critic-") {
+        Some(angle) => prompts::is_specialist(angle),
+        None => {
+            prompts::is_specialist(step)
+                || ["intent", "dead-code-search", "momentum", "aggregator"].contains(&step)
+        }
+    };
+    let pins = lines.map(
+        |line| match line.split_whitespace().collect::<Vec<_>>()[..] {
+            [step, model] if is_step(step) => Ok((step, model)),
+            [step, _] => Err(format!(
+                "prompts/model.txt pins {step:?}, which names no step"
+            )),
+            _ => Err(format!(
+                "prompts/model.txt line {line:?} is not '<step> <model>'"
+            )),
+        },
+    );
+    Ok((model, pins.collect::<Result<_, _>>()?))
 }
 
 /// `plan.json`: what the sous sequences and what `accept` checks against.
@@ -106,7 +135,7 @@ impl Plan {
             .into();
         let json = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
         put(&dir.join("plan.json"), &json)?;
-        put(&dir.join("playbook.md"), &playbook())?;
+        put(&dir.join("playbook.md"), &playbook()?)?;
         // Each cook writes its output here, and none creates it.
         let out = dir.join("out");
         fs::create_dir_all(&out).map_err(|e| format!("couldn't create {}: {e}", out.display()))?;

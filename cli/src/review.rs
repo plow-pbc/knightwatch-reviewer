@@ -179,6 +179,9 @@ pub fn run(
 
 /// A step ended without output; such a review is never posted or reused.
 pub const INFRA_FAILED: &str = "review_infra_failed";
+/// A refused specialist was skipped: the review is posted but never approves,
+/// and the next changes-only review covers the whole PR.
+pub const SPECIALIST_SKIPPED: &str = "specialist_skipped";
 
 #[derive(Serialize)]
 pub(crate) struct Reason {
@@ -229,10 +232,16 @@ pub fn finalize(
         None => missing.extend(intent.then(|| "aggregator".to_string())),
     }
     missing.extend((!intent).then(|| "intent".to_string()));
+    let skipped = crate::accept::skipped(&folder)?;
+    let mut partial = Vec::new();
     for step in plan.specialists.iter().filter(|_| intent) {
+        let critic = format!("critic-{step}");
+        if skipped.contains(step) || skipped.contains(&critic) {
+            partial.push(step.as_str());
+            continue;
+        }
         match accepted(step)? {
             Some(text) if !formats::probe_ids(&text).is_empty() => {
-                let critic = format!("critic-{step}");
                 if accepted(&critic)?.is_none() {
                     missing.push(critic);
                 }
@@ -240,6 +249,15 @@ pub fn finalize(
             Some(_) => {}
             None => missing.push(step.clone()),
         }
+    }
+    if !partial.is_empty() {
+        reasons.push(Reason::new(
+            SPECIALIST_SKIPPED,
+            format!(
+                "⏱️ Partial review — specialist(s) did not complete and were skipped: `{}`",
+                partial.join(",")
+            ),
+        ));
     }
     let guided = if let Some(text) = plan.guidance.as_deref() {
         let outcome = accepted("guidance")?.and_then(|output| guidance::result(&output).ok());

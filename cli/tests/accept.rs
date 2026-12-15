@@ -315,3 +315,65 @@ fn a_step_outside_the_plan_is_an_error() {
         assert!(out.stdout.is_empty());
     }
 }
+
+#[test]
+fn a_refused_angle_is_skipped_without_a_retry() {
+    let r = Review::new();
+    let skipped = |r: (i32, String)| {
+        assert_eq!(r.0, 0, "{}", r.1);
+        r.1.strip_prefix("skipped: ")
+            .expect(&r.1)
+            .trim_end()
+            .to_string()
+    };
+    // In its answer: prose without probes, only when it fails the contract.
+    r.out(
+        "copy-a1.md",
+        "I can’t perform vulnerability discovery here.\n",
+    );
+    assert_eq!(
+        skipped(r.accept(&["copy", "1"])),
+        "the model declined the role in its answer"
+    );
+    assert!(!r.folder.join("accepted/copy.md").exists());
+    assert!(!r.scratch.join("specialists/copy.md").exists());
+    r.out(
+        "shape-a1.md",
+        &format!("I can't see a problem.\n{NO_PROBES}"),
+    );
+    assert_eq!(
+        r.accept(&["shape", "1"]),
+        (0, "ok: no critic needed\n".into())
+    );
+    // From Codex: kitchen's `Codex error:` line, in either shape.
+    let ended = |step: &str, text: &str| {
+        r.out(&format!("{step}-a1.ended.txt"), text);
+        r.accept(&[step, "1", "--ended"])
+    };
+    r.out("shape-a2.md", PROBE);
+    r.accept(&["shape", "2"]);
+    let flagged = r#"turn ended without a final report
+Codex error: {"message":"This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request."}"#;
+    assert_eq!(
+        skipped(ended("critic-shape", flagged)),
+        "Codex refused it as a cybersecurity risk"
+    );
+    assert!(!r.scratch.join("specialists/shape.md").exists());
+    let program = "Codex error: {\"message\":\"Join the Trusted Access for Cyber program: https://chatgpt.com/cyber\"}";
+    skipped(ended("momentum", program));
+    // Not a refusal: another error, the cook's own text, or a step the
+    // fleet can't review without.
+    let own_text = "This content was flagged for possible cybersecurity risk.\nCodex error: {\"message\":\"stream closed\"}";
+    for (step, text) in [
+        ("copy", "Codex error: {\"message\":\"stream closed\"}"),
+        ("copy", own_text),
+        ("intent", flagged),
+    ] {
+        assert_eq!(ended(step, text).0, 1, "{step}: {text}");
+    }
+    let skipped = knightwatch::accept::skipped(&r.folder).unwrap();
+    assert_eq!(
+        skipped.iter().collect::<Vec<_>>(),
+        ["critic-shape", "momentum"]
+    );
+}

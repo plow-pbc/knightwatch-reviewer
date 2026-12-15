@@ -146,6 +146,7 @@ impl History {
                     sha: review.saved.head_sha.clone(),
                     base: review.saved.base.clone(),
                     approved: review.saved.verdict == Verdict::Approved,
+                    partial: review.has(crate::review::SPECIALIST_SKIPPED),
                     at: review.saved.at.clone(),
                     aggregator,
                 });

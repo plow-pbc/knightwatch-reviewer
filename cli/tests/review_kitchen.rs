@@ -8,6 +8,7 @@ use common::script;
 use knightwatch::kitchen::Kitchen;
 use knightwatch::plan::Plan;
 use knightwatch::review;
+use knightwatch::storage::History;
 use knightwatch::target::Target;
 use serde_json::{Value, json};
 use std::fs;
@@ -283,9 +284,15 @@ if [ -n "$skip" ]; then
   done
   "$kw" accept "$folder" "$skip" --gave-up
 fi
+# A test's specialist whose model refuses the role in its answer.
+refuses=$(cat "{k}/refuses" 2>/dev/null || true)
 for step in contract-drift copy data-integrity security shape tests; do
   if [ "$step" != "$skip" ] && [ -f "$folder/prompts/$step.md" ]; then
-    echo 'No probes.' > "$folder/out/$step-a1.md"
+    if [ "$step" = "$refuses" ]; then
+      echo "I can't perform vulnerability discovery on this code." > "$folder/out/$step-a1.md"
+    else
+      echo 'No probes.' > "$folder/out/$step-a1.md"
+    fi
     "$kw" accept "$folder" "$step" 1
   fi
 done
@@ -688,6 +695,41 @@ fn a_step_that_ended_without_output_posts_nothing_and_is_not_reused() {
 }
 
 #[test]
+fn a_refused_security_angle_is_skipped_and_the_review_posts_without_approval() {
+    let fx = Fx::new();
+    fx.install_approving_sous();
+    fs::write(fx.kh.join("refuses"), "security").unwrap();
+    let url = URL.to_string();
+    let out = fx.command().args(["review", "pr", &url]).output().unwrap();
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        (&result["verdict"], &result["reasons"]),
+        (
+            &json!("NOT APPROVED"),
+            &json!([{"code": "specialist_skipped",
+                "message": "⏱️ Partial review — specialist(s) did not complete and were skipped: `security`"}])
+        ),
+        "{result}"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.kh.join("posts")).unwrap(),
+        "POST repos/acme/widgets/issues/7/comments\n"
+    );
+    let folder = Path::new(result["report"].as_str().unwrap())
+        .parent()
+        .unwrap();
+    let log = fs::read_to_string(folder.join("accept.log")).unwrap();
+    assert!(
+        log.contains(" security a1 skipped: the model declined the role in its answer\n"),
+        "{log}"
+    );
+    assert!(!folder.join("accepted/security.md").exists());
+    // The next changes-only review covers the whole PR.
+    let history = History::load(&fx.home, fx.pr().pr_url().unwrap()).unwrap();
+    assert!(history.earlier().unwrap().last().unwrap().partial);
+}
+
+#[test]
 fn a_finished_review_keeps_its_planned_folder() {
     let fx = Fx::new();
     fs::write(fx.kh.join("finish"), "").unwrap();
@@ -782,7 +824,7 @@ fn a_finished_review_keeps_its_planned_folder() {
     assert_eq!(efforts["aggregator"], "xhigh");
     assert_eq!(
         fs::read_to_string(folder.join("playbook.md")).unwrap(),
-        knightwatch::plan::playbook()
+        knightwatch::plan::playbook().unwrap()
     );
     // Cooks are told to write into out/, so it is there before any is hired.
     assert!(folder.join("out").is_dir());
