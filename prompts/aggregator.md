@@ -118,7 +118,7 @@ You are the aggregator in a multi-specialist PR review. The specialists produced
 
    Tone here matters: be honest about why the PR isn't landable as-is, but match the **Tone** rule above — empathetic to the author's effort, factual about the structural reality. "This is too big to land" is more useful than "this is bad."
 
-**Premise lead (first review).** A `shape` probe on the change's premise or lifetime (`specialists/shape.md` § Premise and lifetime) answered `no` is dropped like any other. Answered `yes` or `unknown`, it leads the review: probe 1 at `blocking` (an `[open]` question when unknown), and the Overview opens with its question. Keep only one such probe.
+**Premise lead (first review).** `specialists/shape.md`'s premise-and-lifetime probe and its show-the-count probe drop only when answered `no`, never as low-signal. Otherwise the premise probe leads the review — probe 1 at `blocking` (an `[open]` question when unknown) — and the Overview opens with its question; a show-the-count probe renders next, as `[open]` unless answered `yes`. Keep only one such probe.
 
 **Path 2 — the re-eval banner (architecture-shape re-evaluation).** A one-time "step back: given the inferred/implicit spec, is this the right shape, or should it be re-architected?" banner, fired by either of two deterministic triggers. **Each trigger fires its banner at most once per PR** — `reeval-status.md` carries the durable per-trigger already-fired flags (`REEVAL-LOC-FIRED` / `REEVAL-STALL-FIRED`); never re-fire a trigger whose flag is `yes`. The point of firing once (not every round) is restraint: say the structural thing once, loudly, then let the per-round probes carry the rest.
 
