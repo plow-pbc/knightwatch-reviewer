@@ -213,10 +213,12 @@ pub fn finalize(
     let aggregator = accepted("aggregator")?;
     // Without an intent the playbook runs no specialist or final editor.
     let intent = accepted("intent")?.is_some();
-    match aggregator
-        .as_deref()
-        .and_then(|text| formats::parse_aggregator(text).ok())
-    {
+    // Readers see the editor's body; the verdict line is this review's to give.
+    let (shown, parsed) = match aggregator.as_deref().map(formats::parse_aggregator) {
+        Some(Ok((body, verdict))) => (Some(body), Some(verdict)),
+        _ => (None, None),
+    };
+    match parsed {
         Some(AggregatorVerdict::Approve { pending: items }) => pending = items,
         Some(AggregatorVerdict::Comment) => reasons.push(Reason::new(
             "needs_changes",
@@ -297,7 +299,7 @@ pub fn finalize(
         let (name, base) = (&target.title, &b.base_sha);
         format!("**Advisory branch review** of {name} against {base}.")
     });
-    let about: Vec<String> = advisory
+    let mut about: Vec<String> = advisory
         .into_iter()
         .chain(size.iter().map(|s| format!("**Size:** {}", s.line())))
         .chain(budget.iter().map(|b| b.note.clone()))
@@ -305,13 +307,6 @@ pub fn finalize(
     let models = crate::models::gather(&folder, &plan)?;
     let report = folder.join("report.html");
     let link = target.pr_url().map(|url| url.url());
-    // Readers see this review's verdict, not the final editor's raw line.
-    let shown = aggregator.as_deref().map(|text| {
-        let text = text.trim_end();
-        text.rsplit_once('\n')
-            .filter(|(_, last)| last.starts_with("VERDICT:"))
-            .map_or(text, |(body, _)| body.trim_end())
-    });
     let html = report::render(
         link.as_deref(),
         &target.head_sha,
@@ -326,6 +321,10 @@ pub fn finalize(
     fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
     // A PR's comment. The final review is already shown, and the guided
     // run's report, which may print anything the commands did, stays local.
+    // The comment shows no verdict line, so it names the pending items.
+    if !pending.is_empty() {
+        about.push(format!("**Pending items:** {}", pending.join(", ")));
+    }
     let md = if link.is_some() {
         let mut steps = Vec::new();
         for step in plan

@@ -199,16 +199,17 @@ pub enum AggregatorVerdict {
 }
 
 /// A body, then a last non-empty line of exactly `VERDICT: APPROVE`,
-/// `VERDICT: APPROVE — pending: <items>` or `VERDICT: COMMENT`.
-pub fn parse_aggregator(text: &str) -> Result<AggregatorVerdict, String> {
-    let mut lines = text.lines().map(str::trim_end).filter(|l| !l.is_empty());
-    let last = lines.next_back().unwrap_or_default();
-    if lines.next().is_none() {
+/// `VERDICT: APPROVE — pending: <items>` or `VERDICT: COMMENT`: the body and
+/// the verdict.
+pub fn parse_aggregator(text: &str) -> Result<(&str, AggregatorVerdict), String> {
+    let (body, last) = text.trim_end().rsplit_once('\n').unwrap_or_default();
+    let (body, last) = (body.trim_end(), last.trim_end());
+    if body.trim().is_empty() {
         return Err("the review needs a body before its VERDICT line".into());
     }
     match last {
-        "VERDICT: APPROVE" => return Ok(AggregatorVerdict::Approve { pending: vec![] }),
-        "VERDICT: COMMENT" => return Ok(AggregatorVerdict::Comment),
+        "VERDICT: APPROVE" => return Ok((body, AggregatorVerdict::Approve { pending: vec![] })),
+        "VERDICT: COMMENT" => return Ok((body, AggregatorVerdict::Comment)),
         _ => {}
     }
     let pending: Vec<String> = last
@@ -224,7 +225,7 @@ pub fn parse_aggregator(text: &str) -> Result<AggregatorVerdict, String> {
     if pending.is_empty() {
         return Err("the last line must be 'VERDICT: APPROVE', 'VERDICT: APPROVE — pending: <items>' or 'VERDICT: COMMENT'".into());
     }
-    Ok(AggregatorVerdict::Approve { pending })
+    Ok((body, AggregatorVerdict::Approve { pending }))
 }
 
 #[cfg(test)]
@@ -337,14 +338,16 @@ mod tests {
     fn the_three_verdict_lines() {
         assert_eq!(
             parse_aggregator("body\n\nVERDICT: APPROVE\n").unwrap(),
-            AggregatorVerdict::Approve { pending: vec![] }
+            ("body", AggregatorVerdict::Approve { pending: vec![] })
         );
         assert_eq!(
-            parse_aggregator("body\nVERDICT: COMMENT\n\n").unwrap(),
+            parse_aggregator("body\nVERDICT: COMMENT\n\n").unwrap().1,
             AggregatorVerdict::Comment
         );
         assert_eq!(
-            parse_aggregator("body\nVERDICT: APPROVE — pending: docs, a test ,\n").unwrap(),
+            parse_aggregator("body\nVERDICT: APPROVE — pending: docs, a test ,\n")
+                .unwrap()
+                .1,
             AggregatorVerdict::Approve {
                 pending: vec!["docs".into(), "a test".into()]
             }
