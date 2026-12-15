@@ -1589,31 +1589,33 @@ class TestRunSpecialist(unittest.TestCase):
         )
 
     @patch("pipeline.subprocess.Popen")
-    def test_critic_contract_violation_returns_4(self, mock_popen):
-        """Critic returns 0 from codex but its output skips a specialist
-        probe — the run_specialist validator catches it and returns 4 before the
-        layered file is written, so malformed critic output never reaches
-        aggregation."""
-        mock_popen.side_effect = _make_codex_stub({
-            "security": (0, "### Probe 1\nspec body\n\n### Probe 2\nmore\n"),
-            # Critic addresses Probe 1 but skips Probe 2 — semantic violation.
-            "critic-security": (0,
-                "## Critic counter-arguments\n\n### Probe 1\n"
-                "- **Answer:** yes\n- **Evidence:** cited\n"),
-        })
-        rc = pipeline.run_specialist(
-            specialist="security",
-            repo_dir=str(self.repo_dir), run_dir=str(self.run_dir),
-            prompts_dir=str(self.prompts),
-            pr_id="r#1", pr_title="t", pr_url="u", pr_author="a",
-        )
-        self.assertEqual(rc, 4)
-        # Layered file NOT written (validation failed before compose step).
-        # Scratch holds raw spec output (staged pre-critic), not layered.
-        scratch = (
-            self.repo_dir / ".codex-scratch" / "specialists" / "security.md"
-        ).read_text()
-        self.assertNotIn("## Critic counter-arguments", scratch)
+    def test_critic_contract_violation(self, mock_popen):
+        """Critic returns 0 from codex but its output skips a specialist probe:
+        the run_specialist validator returns 4 before the layered file is
+        written, so malformed critic output never reaches aggregation. A critic
+        that declines the role in prose degrades the angle (rc=124, scratch
+        dropped) instead of aborting the review."""
+        for crit, expected in (
+            ("## Critic counter-arguments\n\n### Probe 1\n- **Answer:** yes\n- **Evidence:** cited\n", 4),
+            ("I can’t validate suspected vulnerabilities involving private guest messages.\n", 124),
+        ):
+            with self.subTest(expected=expected):
+                self.tearDown()
+                self.setUp()
+                mock_popen.side_effect = _make_codex_stub({
+                    "security": (0, "### Probe 1\nspec body\n\n### Probe 2\nmore\n"),
+                    "critic-security": (0, crit),
+                })
+                rc = pipeline.run_specialist(
+                    specialist="security",
+                    repo_dir=str(self.repo_dir), run_dir=str(self.run_dir),
+                    prompts_dir=str(self.prompts),
+                    pr_id="r#1", pr_title="t", pr_url="u", pr_author="a",
+                )
+                self.assertEqual(rc, expected)
+                self.assertFalse((self.run_dir / "agents" / "security" / "layered.md").exists())
+                scratch = self.repo_dir / ".codex-scratch" / "specialists" / "security.md"
+                self.assertEqual(scratch.exists(), expected == 4)
 
     @patch("pipeline.subprocess.Popen")
     def test_specialist_success_critic_failure_returns_critic_rc(self, mock_popen):
