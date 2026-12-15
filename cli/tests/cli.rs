@@ -484,7 +484,7 @@ fn report_renders_markdown_and_escapes_raw_html_and_guidance() {
     // The comment keeps the pending items, without the editor's raw line.
     let comment = comment.unwrap();
     assert!(
-        comment.contains("\n**Pending items:** tidy <imports>\n"),
+        comment.contains("\n**Pending items:** tidy &lt;imports>\n"),
         "{comment}"
     );
     assert!(!comment.contains("VERDICT:"));

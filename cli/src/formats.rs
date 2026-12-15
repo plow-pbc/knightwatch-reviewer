@@ -203,8 +203,8 @@ pub enum AggregatorVerdict {
 /// the verdict.
 pub fn parse_aggregator(text: &str) -> Result<(&str, AggregatorVerdict), String> {
     let (body, last) = text.trim_end().rsplit_once('\n').unwrap_or_default();
-    let (body, last) = (body.trim_end(), last.trim_end());
-    if body.trim().is_empty() {
+    let body = body.trim_end();
+    if body.is_empty() {
         return Err("the review needs a body before its VERDICT line".into());
     }
     match last {

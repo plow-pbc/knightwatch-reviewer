@@ -214,10 +214,10 @@ pub fn finalize(
     // Without an intent the playbook runs no specialist or final editor.
     let intent = accepted("intent")?.is_some();
     // Readers see the editor's body; the verdict line is this review's to give.
-    let (shown, parsed) = match aggregator.as_deref().map(formats::parse_aggregator) {
-        Some(Ok((body, verdict))) => (Some(body), Some(verdict)),
-        _ => (None, None),
-    };
+    let (shown, parsed) = aggregator
+        .as_deref()
+        .and_then(|text| formats::parse_aggregator(text).ok())
+        .unzip();
     match parsed {
         Some(AggregatorVerdict::Approve { pending: items }) => pending = items,
         Some(AggregatorVerdict::Comment) => reasons.push(Reason::new(
@@ -321,9 +321,11 @@ pub fn finalize(
     fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
     // A PR's comment. The final review is already shown, and the guided
     // run's report, which may print anything the commands did, stays local.
-    // The comment shows no verdict line, so it names the pending items.
+    // The comment shows no verdict line, so it names the pending items, with
+    // '<' escaped so GitHub doesn't read one as an HTML tag.
     if !pending.is_empty() {
-        about.push(format!("**Pending items:** {}", pending.join(", ")));
+        let items = pending.join(", ").replace('<', "&lt;");
+        about.push(format!("**Pending items:** {items}"));
     }
     let md = if link.is_some() {
         let mut steps = Vec::new();
