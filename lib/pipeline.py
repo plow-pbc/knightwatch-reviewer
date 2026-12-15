@@ -237,8 +237,9 @@ _CODEX_CYBER_REFUSAL_RE = re.compile(
 )
 
 # The same refusal made in the answer instead of on stderr: codex exits 0 with
-# prose such as "I can't perform vulnerability discovery…" and no probes. Only
-# consulted once the output has already failed the probe contract, and degrading
+# prose such as "I can't perform vulnerability discovery…" and no probes (from a
+# critic, no resolutions). Only consulted once the output has already failed its
+# contract, and degrading
 # on it is safe against a PR steering the model into it: a dropped angle makes
 # the review partial, and a partial review never approves.
 _IN_BAND_REFUSAL_RE = re.compile(r"\bI can[’']t\b")
@@ -926,6 +927,10 @@ def run_specialist(
     crit_out = (crit_agent_dir / "output.md").read_text()
 
     err = _validate_critic_output(spec_out, crit_out)
+    if err and _IN_BAND_REFUSAL_RE.search(crit_out):
+        log(f"{pr_id}: critic-{specialist} declined the role in its answer — degrading this angle (per-call transient)")
+        scratch_path.unlink(missing_ok=True)
+        return 124
     if err:
         log(
             f"{pr_id}: critic-{specialist} contract violation: {err} "
