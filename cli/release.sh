@@ -2,6 +2,9 @@
 # Publishes knightwatch v0.1.0-N, built and tested in a temporary worktree at
 # the commit main has on github.com/$REPO, if a release input changed since the
 # highest published release; N goes above every release and v0.1.0-N tag.
+# It builds knightwatch-darwin-arm64 natively and knightwatch-linux-x86_64 (for
+# the hosted server) as a static musl binary linked by rust-lld; once per Mac:
+#   rustup target add x86_64-unknown-linux-musl
 #   cli/release.sh [--dry-run [--from REV] [--to REV]]
 # --dry-run prints what it would publish; --from and --to replace the last
 # release and main, to check any range.
@@ -58,7 +61,7 @@ if [ -n "$base" ]; then
 fi
 
 if [ "$(uname -sm)" != "Darwin arm64" ]; then
-    echo "release: builds only knightwatch-darwin-arm64, on an arm64 Mac" >&2
+    echo "release: builds knightwatch-darwin-arm64 natively, so only on an arm64 Mac" >&2
     exit 1
 fi
 work=$(mktemp -d)
@@ -68,22 +71,26 @@ git worktree add --quiet --detach "$work/src" "$target"
     cd "$work/src/cli"
     cargo test --locked --quiet
     KNIGHTWATCH_BUILD_NUMBER=$build cargo build --release --locked --quiet
+    KNIGHTWATCH_BUILD_NUMBER=$build CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+        cargo build --release --locked --quiet --target x86_64-unknown-linux-musl
 )
 mkdir "$work/out"
 cp "$work/src/cli/target/release/knightwatch" "$work/out/knightwatch-darwin-arm64"
+cp "$work/src/cli/target/x86_64-unknown-linux-musl/release/knightwatch" "$work/out/knightwatch-linux-x86_64"
 version=$("$work/out/knightwatch-darwin-arm64" --version)
 if [ "$version" != "knightwatch 0.1.0 ($build)" ]; then
     echo "release: the built binary says '$version'" >&2
     exit 1
 fi
-(cd "$work/out" && shasum -a 256 knightwatch-darwin-arm64 > SHA256SUMS)
+(cd "$work/out" && shasum -a 256 knightwatch-darwin-arm64 knightwatch-linux-x86_64 > SHA256SUMS)
 
 # Without --force, the push fails if the tag already names another commit. gh's
 # credential helper authenticates it even where git normally uses SSH.
 push=(git -c credential.helper= -c 'credential.helper=!gh auth git-credential'
     push --quiet "$URL" "$target:refs/tags/$tag")
 create=(gh release create "$tag" --repo "$REPO" --verify-tag --title "$version"
-    --notes "Built from $target." "$work/out/knightwatch-darwin-arm64" "$work/out/SHA256SUMS"
+    --notes "Built from $target." "$work/out/knightwatch-darwin-arm64"
+    "$work/out/knightwatch-linux-x86_64" "$work/out/SHA256SUMS"
     "$work/src/cli/install.sh")
 if $dry; then
     echo "release (dry run): $tag at $target, which prints '$version'"
