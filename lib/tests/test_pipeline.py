@@ -1589,53 +1589,34 @@ class TestRunSpecialist(unittest.TestCase):
         )
 
     @patch("pipeline.subprocess.Popen")
-    def test_critic_contract_violation_returns_4(self, mock_popen):
-        """Critic returns 0 from codex but its output skips a specialist
-        probe — the run_specialist validator catches it and returns 4 before the
-        layered file is written, so malformed critic output never reaches
-        aggregation."""
-        mock_popen.side_effect = _make_codex_stub({
-            "security": (0, "### Probe 1\nspec body\n\n### Probe 2\nmore\n"),
-            # Critic addresses Probe 1 but skips Probe 2 — semantic violation.
-            "critic-security": (0,
-                "## Critic counter-arguments\n\n### Probe 1\n"
-                "- **Answer:** yes\n- **Evidence:** cited\n"),
-        })
-        rc = pipeline.run_specialist(
-            specialist="security",
-            repo_dir=str(self.repo_dir), run_dir=str(self.run_dir),
-            prompts_dir=str(self.prompts),
-            pr_id="r#1", pr_title="t", pr_url="u", pr_author="a",
-        )
-        self.assertEqual(rc, 4)
-        # Layered file NOT written (validation failed before compose step).
-        # Scratch holds raw spec output (staged pre-critic), not layered.
-        scratch = (
-            self.repo_dir / ".codex-scratch" / "specialists" / "security.md"
-        ).read_text()
-        self.assertNotIn("## Critic counter-arguments", scratch)
-
-    @patch("pipeline.subprocess.Popen")
-    def test_specialist_success_critic_failure_returns_critic_rc(self, mock_popen):
-        mock_popen.side_effect = _make_codex_stub({
-            "security": (0, "### Probe 1\nstub\n"),
-            "critic-security": (5, ""),
-        })
-        rc = pipeline.run_specialist(
-            specialist="security",
-            repo_dir=str(self.repo_dir), run_dir=str(self.run_dir),
-            prompts_dir=str(self.prompts),
-            pr_id="r#1", pr_title="t", pr_url="u", pr_author="a",
-        )
-        self.assertEqual(rc, 5)
-        # Scratch file exists (staged before critic) but is un-layered
-        # (no '## Critic counter-arguments'). run_pipeline aborts on this rc
-        # and rm -rf's REPO_DIR before the aggregator could read the orphan.
-        scratch_path = (
-            self.repo_dir / ".codex-scratch" / "specialists" / "security.md"
-        )
-        self.assertTrue(scratch_path.exists())
-        self.assertNotIn("## Critic counter-arguments", scratch_path.read_text())
+    def test_critic_contract_violation(self, mock_popen):
+        """A critic that exits non-zero, or exits 0 but skips a specialist probe,
+        is a hard failure: its rc comes back and the raw, un-layered specialist
+        output stays in scratch. A critic that declines the role in prose, with
+        no probe blocks, degrades the angle (rc=124, scratch dropped) instead."""
+        for crit_rc, crit, expected in (
+            (5, "", 5),
+            (0, "### Probe 1\n- **Answer:** yes\n- **Evidence:** cited\n", 4),
+            (0, "### Probe 1\n- **Answer:** yes\n- **Evidence:** I can't confirm this from history\n", 4),
+            (0, "I can’t validate suspected vulnerabilities involving private guest messages.\n", 124),
+        ):
+            with self.subTest(crit=crit):
+                mock_popen.side_effect = _make_codex_stub({
+                    "security": (0, "### Probe 1\nspec body\n\n### Probe 2\nmore\n"),
+                    "critic-security": (crit_rc, crit),
+                })
+                rc = pipeline.run_specialist(
+                    specialist="security",
+                    repo_dir=str(self.repo_dir), run_dir=str(self.run_dir),
+                    prompts_dir=str(self.prompts),
+                    pr_id="r#1", pr_title="t", pr_url="u", pr_author="a",
+                )
+                self.assertEqual(rc, expected)
+                self.assertFalse((self.run_dir / "agents" / "security" / "layered.md").exists())
+                scratch = self.repo_dir / ".codex-scratch" / "specialists" / "security.md"
+                self.assertEqual(scratch.exists(), expected != 124)
+                if expected != 124:
+                    self.assertNotIn("## Critic counter-arguments", scratch.read_text())
 
 
 class TestRunPipeline(unittest.TestCase):
