@@ -1,5 +1,7 @@
 //! `knightwatch update` against a fake GitHub.
 
+mod common;
+
 use knightwatch::update;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -113,24 +115,13 @@ fn install(uname: &str, sums: bool) -> (bool, String) {
         fs::write(release.join("SHA256SUMS"), lines).unwrap();
     }
     let (s, m) = uname.split_once(' ').unwrap();
-    let fakes = [
-        (
-            "uname",
-            format!("#!/bin/sh\n[ \"$1\" = -m ] && echo {m} || echo {s}\n"),
-        ),
-        (
-            "curl",
-            format!(
-                "#!/bin/sh\nf={}/\"${{3##*/}}\"\n[ -e \"$f\" ] || exit 22\n\
-                 if [ \"$4\" = -o ]; then cp \"$f\" \"$5\"; else cat \"$f\"; fi\n",
-                release.display()
-            ),
-        ),
-    ];
-    for (name, script) in fakes {
-        fs::write(bin.join(name), script).unwrap();
-        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    let uname = format!("#!/bin/sh\n[ \"$1\" = -m ] && echo {m} || echo {s}\n");
+    common::script(&bin.join("uname"), &uname);
+    common::script(
+        &bin.join("curl"),
+        "#!/bin/sh\nf=\"$HOME/release/${3##*/}\"\n[ -e \"$f\" ] || exit 22\n\
+         if [ \"$4\" = -o ]; then cp \"$f\" \"$5\"; else cat \"$f\"; fi\n",
+    );
     let out = Command::new("sh")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/install.sh"))
         .env("HOME", dir.path())
@@ -143,21 +134,18 @@ fn install(uname: &str, sums: bool) -> (bool, String) {
 
 #[test]
 fn install_picks_the_asset_for_this_os_and_architecture() {
-    for (uname, ok, said) in [
-        ("Darwin arm64", true, "knightwatch-darwin-arm64\n"),
-        ("Linux x86_64", true, "knightwatch-linux-x86_64\n"),
-        ("Linux aarch64", false, "has no knightwatch-linux-aarch64"),
+    for (uname, sums, ok, said) in [
+        ("Darwin arm64", true, true, "knightwatch-darwin-arm64\n"),
+        ("Linux x86_64", true, true, "knightwatch-linux-x86_64\n"),
+        (
+            "Linux aarch64",
+            true,
+            false,
+            "has no knightwatch-linux-aarch64",
+        ),
+        ("Linux x86_64", false, false, "couldn't download SHA256SUMS"),
     ] {
-        let (got_ok, got) = install(uname, true);
+        let (got_ok, got) = install(uname, sums);
         assert!(got_ok == ok && got.contains(said), "{uname}: {got}");
     }
-}
-
-#[test]
-fn install_reports_a_failed_checksum_download_as_one() {
-    let (ok, said) = install("Linux x86_64", false);
-    assert!(
-        !ok && said.contains("couldn't download SHA256SUMS"),
-        "{said}"
-    );
 }

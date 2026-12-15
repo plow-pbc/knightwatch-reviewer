@@ -9,7 +9,14 @@ use knightwatch::stage::under_floor;
 use knightwatch::storage::FrozenIntent;
 use knightwatch::target::{Kind, Target};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+
+/// Writes `text` to `path` as an executable script.
+pub fn script(path: &Path, text: &str) {
+    fs::write(path, text).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
 
 /// PR 7 of acme/widgets at `head`, fetched from `remote`.
 pub fn pr(head: &str, remote: &str) -> Target {

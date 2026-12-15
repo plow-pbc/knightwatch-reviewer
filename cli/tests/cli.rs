@@ -9,7 +9,6 @@ use knightwatch::storage::History;
 use knightwatch::target::Target;
 use serde_json::{Value, json};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -65,9 +64,7 @@ esac
         merge_args = dir.join("merge-args").display(),
         merge_pid = dir.join("merge-pid").display(),
     );
-    let gh = dir.join("gh");
-    fs::write(&gh, script).unwrap();
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    common::script(&dir.join("gh"), &script);
 }
 
 struct Run {
