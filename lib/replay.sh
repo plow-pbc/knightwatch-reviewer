@@ -156,9 +156,10 @@ mkdir -p "$REPO_DIR/.codex-scratch"
 write_scratch "$REPO_DIR" "diff.patch" "$(cat "$OUT/diff.patch")"
 for f in pr-comments.md loc-trend.md \
          prior-art.md dead-code-static.md \
-         file-history.md commits.md search-roots.md; do
+         file-history.md search-roots.md; do
     write_scratch "$REPO_DIR" "$f" "(replay: not staged — upstream pipeline stage skipped)"
 done
+write_scratch "$REPO_DIR" "commits.md" "$(git -C "$REPO_DIR" log --pretty=format:'%h %s' "origin/$BASE_REF..$SHA")"
 # pipeline.py's test-gate stages test-results.md itself from the run dir, and
 # polls test-outcome.tsv to know the body is complete; a replay has no test job,
 # so hand it both up front — the body first, in the gate's own write order.
@@ -187,7 +188,7 @@ fi
 # statement, not the generic sentinel (review-task.md is authoritative
 # for diff scope in common-header/aggregator).
 write_scratch "$REPO_DIR" "review-task.md" \
-    "Replay review. .codex-scratch/diff.patch contains the FULL PR diff. Prior-round memory surfaces may be absent — treat missing files as first-review context."
+    "Replay review. .codex-scratch/diff.patch contains the FULL PR diff. Prior-round memory surfaces may be absent — treat missing files as first-review context. Base commit: $(git -C "$REPO_DIR" rev-parse "origin/$BASE_REF")."
 # reeval-status.md is a load-bearing prompt input (common-header / aggregator /
 # momentum read it), so stage a well-shaped default rather than the generic
 # sentinel — otherwise a prompt/lib canary passes without the surface this
