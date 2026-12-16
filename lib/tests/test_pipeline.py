@@ -299,6 +299,11 @@ class TestModelPins(unittest.TestCase):
         with self.assertRaises(ValueError):
             pipeline._model_pins("m-default\nsecurty m-pinned\n")
 
+    def test_security_stays_on_sol(self):
+        """The default model refuses security reviews (astra: 20/59 vs 0/362 on
+        sol); a fleet-wide model change must not silently move it."""
+        self.assertEqual(pipeline.model_for("security"), "gpt-6.2-sol")
+
 
 class TestValidateScopeEstimate(unittest.TestCase):
     def test_accepts_signed_estimates_and_legacy_double_sign(self):
@@ -1706,6 +1711,8 @@ class TestRunPipeline(unittest.TestCase):
             self.assertEqual(self._run(), 0)
         ran = {s for s in pipeline.SPECIALISTS if (self.run_dir / "agents" / s / "output.md").exists()}
         self.assertEqual(ran, {"contract-drift", "shape", "copy"})
+        self.assertFalse((self.run_dir / "agents" / "dead-code-search").exists(),
+                         "dead-code feeds only consumers, which is under its floor")
         skipped = ["security", "data-integrity", "architecture-refined", "tests", "consumers"]
         for s in skipped:
             self.assertFalse((self.run_dir / "agents" / f"critic-{s}").exists(), s)
@@ -1736,7 +1743,7 @@ class TestRunPipeline(unittest.TestCase):
                         os.environ.pop("PR_DIFF_LOC", None)
                         os.environ.pop("FULL_PR_LOC", None)
                     self.assertEqual(self._run(), 0)
-                for s in pipeline.SPECIALISTS:
+                for s in (*pipeline.SPECIALISTS, "dead-code-search"):
                     self.assertTrue((self.run_dir / "agents" / s / "output.md").exists(), s)
                 self.assertFalse((self.repo_dir / ".codex-scratch" / "skipped-angles.md").exists())
                 self.assertFalse((self.run_dir / "_skipped_angles.txt").exists())

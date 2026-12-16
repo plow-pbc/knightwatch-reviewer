@@ -1189,7 +1189,9 @@ def run_pipeline(
 
     prev_review = run / "inputs" / "previous-review.md"
     has_prev = prev_review.exists() and prev_review.stat().st_size > 0
-    log(f"{pr_id}: pipeline — intent ‖ dead-code-search ‖ {len(active)} specialists"
+    # The dead-code pre-pass feeds consumers alone, so it runs only when consumers does.
+    run_dc = "consumers" in active
+    log(f"{pr_id}: pipeline — intent ‖ " + ("dead-code-search ‖ " if run_dc else "") + f"{len(active)} specialists"
         + (f" (skipped under floor: {', '.join(skipped)}; {diff_loc} changed lines)" if skipped else "")
         + (" + momentum" if has_prev else "") + f" (codex cap {CODEX_MAX_CONCURRENCY})")
     # Every node is submitted up front; _after edges order them. Threads are not
@@ -1199,7 +1201,7 @@ def run_pipeline(
     # blocked the pipeline indefinitely once (see SPECIALIST_TIMEOUT_SEC).
     with ThreadPoolExecutor(max_workers=len(SPECIALISTS) + 4) as ex:
         intent_f = ex.submit(timed("intent", intent_node))
-        dc_f = ex.submit(timed("dead-code-search", dead_code_node))
+        dc_f = ex.submit(timed("dead-code-search", dead_code_node)) if run_dc else None
         test_f = ex.submit(timed("test-gate", partial(_test_gate, run, scratch, pr_id)))
         deps = {"consumers": [intent_f, dc_f], "tests": [intent_f, test_f]}
         angles = {
@@ -1211,7 +1213,8 @@ def run_pipeline(
             angles[ex.submit(_after, [intent_f],
                              timed("momentum", partial(_run_standalone, "momentum", **common_kwargs)))] = "momentum"
         intent_rc = intent_f.result()
-        dc_f.result()  # exception raised inside the node must still surface
+        if dc_f:
+            dc_f.result()  # exception raised inside the node must still surface
         test_f.result()
         outcomes = []
         for fut in as_completed(angles):
