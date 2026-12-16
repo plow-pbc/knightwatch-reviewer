@@ -1740,7 +1740,8 @@ class TestRunPipeline(unittest.TestCase):
                 self.assertEqual(self._run(), 0)
                 ran = json.loads((self.run_dir / "timings.json").read_text())
                 self.assertEqual(set(pipeline.SPECIALISTS) <= ran.keys(), every)
-                self.assertEqual("dead-code-search" in ran, every)
+                for agent in ("consumers", "dead-code-search"):
+                    self.assertEqual(agent in ran, every, agent)
                 self.assertEqual((self.run_dir / "_skipped_angles.txt").exists(), not every)
 
     @patch("pipeline.subprocess.Popen")
