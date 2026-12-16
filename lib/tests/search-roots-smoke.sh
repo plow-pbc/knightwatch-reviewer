@@ -16,13 +16,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-TMPDIR=$(mktemp -d -t search-roots-smoke-XXXXXX)
-trap 'rm -rf "$TMPDIR"' EXIT
-
 # The manifest loader, pointed at an empty sandbox: stage_search_roots reads its
-# is_operator_repo. The fixture's REPOS/SOURCE_PATHS are set after it.
-STATE_DIR="$TMPDIR/state" CONFIG_ENV_FILE="$TMPDIR/state/config.env" \
-    REPOS_CONF_FILE="$TMPDIR/state/repos.conf"
+# is_operator_repo, and it sets TMPDIR to $STATE_DIR/tmp. The fixture's
+# REPOS/SOURCE_PATHS are set after it.
+STATE_DIR=$(mktemp -d -t search-roots-smoke-XXXXXX)
+trap 'rm -rf "$STATE_DIR"' EXIT
+CONFIG_ENV_FILE="$STATE_DIR/config.env" REPOS_CONF_FILE="$STATE_DIR/repos.conf"
 unset KWR_CONFIG_REPO
 . "$PROJECT_ROOT/lib/tracked-repos.sh"
 
@@ -134,6 +133,9 @@ COMPLEXITY_OWNERS=(outsider)
 OUT=$(stage_search_roots "outsider/self" "$SELF_REPO" "origin/main")
 REPOS=("${saved_repos[@]}")
 assert_contains "scenario 1b: an operator owner may name it" "acme/foo included .siblings/acme/foo" "$OUT"
+# GitHub owners are case-insensitive: a differently-cased same owner is not foreign.
+OUT=$(stage_search_roots "Acme/self" "$SELF_REPO" "origin/main")
+assert_contains "scenario 1b: same owner in another case" "acme/foo included .siblings/acme/foo" "$OUT"
 
 # --- scenario 2: .knightwatch/siblings absent → no siblings ---
 # An un-onboarded repo must not search other tracked repos: that would quote

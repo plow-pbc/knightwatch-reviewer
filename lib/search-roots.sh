@@ -68,7 +68,7 @@ source_path_searchable() {
 
 stage_search_roots() {
     local repo="$1" repo_dir="$2" base_ref="$3"
-    local sibling_repo sibling_path
+    local sibling_repo sibling_path sibling_owner repo_owner
     local body=""
     local included=0 missing=0
     local sibling_list
@@ -112,7 +112,8 @@ stage_search_roots() {
         # The repo's owner writes .knightwatch/siblings, so only the operator's
         # own owners may name another owner's repo; anyone else naming one
         # would get its source copied into their review.
-        if [ "${sibling_repo%%/*}" != "${repo%%/*}" ] \
+        sibling_owner=${sibling_repo%%/*} repo_owner=${repo%%/*}
+        if [ "${sibling_owner,,}" != "${repo_owner,,}" ] \
                 && ! is_operator_repo "$repo"; then
             excluded+="$sibling_repo excluded operator"$'\n'
             continue
