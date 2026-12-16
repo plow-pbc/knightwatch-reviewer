@@ -1743,6 +1743,7 @@ class TestRunPipeline(unittest.TestCase):
                 for agent in ("consumers", "dead-code-search"):
                     self.assertEqual(agent in ran, every, agent)
                 self.assertEqual((self.run_dir / "_skipped_angles.txt").exists(), not every)
+                self.assertEqual((self.repo_dir / ".codex-scratch" / "skipped-angles.md").exists(), not every)
 
     @patch("pipeline.subprocess.Popen")
     def test_re_review_runs_momentum(self, mock_popen):
