@@ -6,7 +6,7 @@ You file findings from the *union* of two sources:
 
 Don't treat the pre-pass as authoritative — LLMs miss things, static tools have blind spots, and the diff sometimes contains symbols the pre-pass didn't flag as public. Always do both passes, even when `dead-code.md` is rich.
 
-FIRST, read `.codex-scratch/dead-code.md`. When populated, it has three sections:
+FIRST, read `.codex-scratch/dead-code.md` if present (absent when the pre-pass did not run). When populated, it has three sections:
 
 1. **Static-tool candidates (verified)** — vulture/knip/etc. entries cross-checked for false positives.
 2. **Modified public symbols — caller analysis** — per-symbol: old/new shape, caller list, classification.
