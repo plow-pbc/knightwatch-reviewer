@@ -1711,8 +1711,6 @@ class TestRunPipeline(unittest.TestCase):
             self.assertEqual(self._run(), 0)
         ran = {s for s in pipeline.SPECIALISTS if (self.run_dir / "agents" / s / "output.md").exists()}
         self.assertEqual(ran, {"contract-drift", "shape", "copy"})
-        self.assertFalse((self.run_dir / "agents" / "dead-code-search").exists(),
-                         "dead-code feeds only consumers, which is under its floor")
         skipped = ["security", "data-integrity", "architecture-refined", "tests", "consumers"]
         for s in skipped:
             self.assertFalse((self.run_dir / "agents" / f"critic-{s}").exists(), s)
@@ -1747,6 +1745,21 @@ class TestRunPipeline(unittest.TestCase):
                     self.assertTrue((self.run_dir / "agents" / s / "output.md").exists(), s)
                 self.assertFalse((self.repo_dir / ".codex-scratch" / "skipped-angles.md").exists())
                 self.assertFalse((self.run_dir / "_skipped_angles.txt").exists())
+
+    @patch("pipeline.subprocess.Popen")
+    def test_dead_code_runs_exactly_when_consumers_does(self, mock_popen):
+        """Its evidence feeds consumers alone; 200 is consumers' floor."""
+        for loc, runs in (("199", False), ("200", True)):
+            with self.subTest(loc=loc):
+                mock_popen.side_effect = _make_codex_stub({
+                    "intent": (0, "Inferred intent: stub.\n"),
+                    "dead-code-search": (0, "dc\n"),
+                    "aggregator": (0, "# Review\nVERDICT: APPROVE\n"),
+                })
+                with patch.dict(os.environ, {"PR_DIFF_LOC": loc, "FULL_PR_LOC": loc}):
+                    self.assertEqual(self._run(), 0)
+                for agent in ("consumers", "dead-code-search"):
+                    self.assertEqual((self.run_dir / "agents" / agent).exists(), runs, agent)
 
     @patch("pipeline.subprocess.Popen")
     def test_re_review_runs_momentum(self, mock_popen):
