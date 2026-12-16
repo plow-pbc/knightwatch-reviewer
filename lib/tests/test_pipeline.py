@@ -705,6 +705,15 @@ class TestRunCodex(unittest.TestCase):
         self.assertIn("model_reasoning_effort=high", argv)
 
     @patch("pipeline.subprocess.Popen")
+    def test_codex_loads_no_repo_instructions_or_skills(self, mock_popen):
+        """A PR could rewrite AGENTS.md or ship a skill; codex must not take either as instructions."""
+        mock_popen.side_effect = _make_codex_stub(plan={"intent": (0, "### Probe 1\nstub\n")})
+        pipeline.run_codex("intent", str(self.repo_dir), "PROMPT", str(self._agent_dir("intent")))
+        argv = mock_popen.call_args[0][0]
+        self.assertIn("project_doc_max_bytes=0", argv)
+        self.assertIn("skills.include_instructions=false", argv)
+
+    @patch("pipeline.subprocess.Popen")
     def test_codex_reasoning_effort_param_overrides(self, mock_popen):
         """A caller-supplied effort flows through to the codex -c flag, so a
         small PR can run the whole review at medium reasoning."""
