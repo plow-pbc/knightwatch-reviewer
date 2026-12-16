@@ -970,6 +970,7 @@ case "$REVIEW_SCOPE" in
         REVIEW_TASK="Re-review (clean incremental unavailable for ${KNOWN_SHA:0:7}). Your prior review is in .codex-scratch/previous-review.md. Because the incremental view is unavailable, .codex-scratch/diff.patch contains the FULL PR diff (identical to .codex-scratch/full-diff.patch) — evaluate accordingly. Assess whether the current state addresses your prior concerns, then produce an updated review."
         ;;
 esac
+REVIEW_TASK+=" Base commit: $BASE_REF_SHA."
 
 if [ -z "$KID_INPUT_DIFF" ]; then
     log "$PR_ID: empty diff — gh pr diff / git diff returned nothing (possible auth, network, or rebase issue), aborting"

@@ -187,7 +187,7 @@ fi
 # statement, not the generic sentinel (review-task.md is authoritative
 # for diff scope in common-header/aggregator).
 write_scratch "$REPO_DIR" "review-task.md" \
-    "Replay review. .codex-scratch/diff.patch contains the FULL PR diff. Prior-round memory surfaces may be absent — treat missing files as first-review context."
+    "Replay review. .codex-scratch/diff.patch contains the FULL PR diff. Prior-round memory surfaces may be absent — treat missing files as first-review context. Base commit: $(git -C "$REPO_DIR" rev-parse "origin/$BASE_REF")."
 # reeval-status.md is a load-bearing prompt input (common-header / aggregator /
 # momentum read it), so stage a well-shaped default rather than the generic
 # sentinel — otherwise a prompt/lib canary passes without the surface this
