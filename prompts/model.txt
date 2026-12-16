@@ -1,2 +1,6 @@
 gpt-6.3-astra
 security gpt-6.2-sol
+dead-code-search gpt-6.2-sol
+copy gpt-6.2-sol
+critic-copy gpt-6.2-sol
+momentum gpt-6.2-sol
