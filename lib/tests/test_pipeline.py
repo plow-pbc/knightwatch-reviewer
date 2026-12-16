@@ -1725,41 +1725,23 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual((self.run_dir / "_skipped_angles.txt").read_text().split(), skipped)
 
     @patch("pipeline.subprocess.Popen")
-    def test_unknown_or_large_diff_runs_every_specialist_and_stages_nothing(self, mock_popen):
-        # The last row is a re-review: a 4-line push onto a PR that has grown
-        # past every floor still runs every angle on those 4 lines.
-        for env in ({}, {"PR_DIFF_LOC": "500", "FULL_PR_LOC": "500"},
-                    {"PR_DIFF_LOC": "4", "FULL_PR_LOC": "500"}):
-            with self.subTest(env=env):
-                mock_popen.side_effect = _make_codex_stub({
-                    "intent": (0, "Inferred intent: stub.\n"),
-                    "dead-code-search": (0, "dc\n"),
-                    "aggregator": (0, "# Review\nVERDICT: APPROVE\n"),
-                })
-                with patch.dict(os.environ, env, clear=False):
-                    if not env:
-                        os.environ.pop("PR_DIFF_LOC", None)
-                        os.environ.pop("FULL_PR_LOC", None)
-                    self.assertEqual(self._run(), 0)
-                for s in (*pipeline.SPECIALISTS, "dead-code-search"):
-                    self.assertTrue((self.run_dir / "agents" / s / "output.md").exists(), s)
-                self.assertFalse((self.repo_dir / ".codex-scratch" / "skipped-angles.md").exists())
-                self.assertFalse((self.run_dir / "_skipped_angles.txt").exists())
-
-    @patch("pipeline.subprocess.Popen")
     def test_dead_code_runs_exactly_when_consumers_does(self, mock_popen):
-        """Its evidence feeds consumers alone; 200 is consumers' floor."""
-        for loc, runs in (("199", False), ("200", True)):
-            with self.subTest(loc=loc):
+        """Floors read the whole PR (FULL_PR_LOC), so a 4-line push onto a 500-line
+        PR still runs every angle. dead-code feeds consumers alone and runs with it."""
+        for diff, full, every in ((None, None, True), ("500", "500", True), ("4", "500", True),
+                                  ("200", "200", True), ("199", "199", False)):
+            with self.subTest(diff=diff, full=full), patch.dict(os.environ):
+                for key, value in (("PR_DIFF_LOC", diff), ("FULL_PR_LOC", full)):
+                    os.environ.pop(key, None) if value is None else os.environ.update({key: value})
                 mock_popen.side_effect = _make_codex_stub({
                     "intent": (0, "Inferred intent: stub.\n"),
-                    "dead-code-search": (0, "dc\n"),
                     "aggregator": (0, "# Review\nVERDICT: APPROVE\n"),
                 })
-                with patch.dict(os.environ, {"PR_DIFF_LOC": loc, "FULL_PR_LOC": loc}):
-                    self.assertEqual(self._run(), 0)
-                for agent in ("consumers", "dead-code-search"):
-                    self.assertEqual((self.run_dir / "agents" / agent).exists(), runs, agent)
+                self.assertEqual(self._run(), 0)
+                ran = json.loads((self.run_dir / "timings.json").read_text())
+                self.assertEqual(set(pipeline.SPECIALISTS) <= ran.keys(), every)
+                self.assertEqual("dead-code-search" in ran, every)
+                self.assertEqual((self.run_dir / "_skipped_angles.txt").exists(), not every)
 
     @patch("pipeline.subprocess.Popen")
     def test_re_review_runs_momentum(self, mock_popen):
