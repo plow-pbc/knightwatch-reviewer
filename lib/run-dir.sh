@@ -581,7 +581,10 @@ format_tests_note() {
             printf '🧪 %s' "$convention_header"
             return
         fi
-        printf '🧪 Tests not run'
+        case "$summary" in
+            "not run (no justfile"*) printf '🧪 No test gate (no root justfile)' ;;
+            *)                       printf '🧪 Tests not run' ;;
+        esac
         return
     fi
     if [ "$tests_ran" != "true" ]; then

@@ -459,8 +459,8 @@ assert_tests_note "true" "FAILED (exit 2)" "🧪 Tests failed (exit 2)" "non-spe
 echo "  format_tests_note: ran + TIMED OUT → 🧪 Tests timed out..."
 assert_tests_note "true" "TIMED OUT (>30m)" "🧪 Tests timed out (>30m)" "timeout"
 
-echo "  format_tests_note: not run (no justfile) → 🧪 Tests not run..."
-assert_tests_note "false" "not run (no justfile in repo root)" "🧪 Tests not run" "no justfile"
+echo "  format_tests_note: not run (no justfile) → names the missing gate..."
+assert_tests_note "false" "not run (no justfile in repo root)" "🧪 No test gate (no root justfile)" "no justfile"
 
 # A reviewer-side abort (the test job's EXIT-trap fallback row) is a FAULT, not
 # a skip. Rendering it as the generic "Tests not run" made a dind hiccup
@@ -505,8 +505,6 @@ if [ "$result" = "🧪 Tests not run" ]; then
 fi
 assert_contains "$result" "ref/verify.sh" "convention fragment names the real gate"
 
-echo "  format_tests_note: empty convention header → generic 'Tests not run' (non-convention repo)..."
-assert_tests_note "false" "not run (no justfile in repo root)" "🧪 Tests not run" "empty header falls through" ""
 
 echo "  format_tests_note: not run (pre-recipe failure) → 🧪 Tests not run..."
 assert_tests_note "false" "not run (just pre-recipe failure: see test-results below)" "🧪 Tests not run" "pre-recipe failure"
