@@ -93,7 +93,7 @@ class TestCollect(unittest.TestCase):
         self.assertEqual(sorted(runs), [7, 11, 12])   # 8 too old; 9/10 no usable meta; junk name skipped
         self.assertEqual([runs[p]["live"] for p in (7, 11, 12)], [False, False, True])  # only a held lock is live
         self.assertEqual(runs[7]["span"], {"intent": [0, 14], "security": [14, 136]})
-        self.assertEqual(runs[7]["skipped"], ["consumers"])
+        self.assertEqual(runs[7]["skipped"], ["consumers", "dead-code-search"])  # its only reader skipped
         self.assertEqual(runs[11]["span"], {})
 
     def test_running_review_names_its_worker_and_the_image_its_os_and_models(self):
