@@ -116,8 +116,9 @@ declare -A SOURCE_PATHS=(
 #   e.g. ORGS=(your-org)   # review every repo in your-org
 ORGS=()
 
-# Owners whose PRs get the complexity-budget card and the needs-sam label: only
-# the ones you own, never a collaborator's account that happens to sit in ORGS.
+# The owners you own, never a collaborator's account that happens to sit in ORGS:
+# their PRs get the complexity-budget card and the needs-sam label, and only their
+# repos may list another owner's repo in .knightwatch/siblings.
 #   e.g. COMPLEXITY_OWNERS=(your-org)
 COMPLEXITY_OWNERS=()
 
