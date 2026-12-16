@@ -221,7 +221,7 @@ REVIEW_MD=$(resolve_review_md "$REPO_DIR" "origin/$BASE_REF") && REVIEW_MD_RC=0 
     && { echo "replay: error reading REVIEW.md from origin/$BASE_REF — aborting" >&2; exit 1; }
 write_scratch "$REPO_DIR" "review.md" "$REVIEW_MD"
 
-if printf '%s\n' "${OPERATOR_OWNERS[@]}" | grep -qixF "${REPO%%/*}"; then
+if printf '%s\n' "${COMPLEXITY_OWNERS[@]}" | grep -qixF "${REPO%%/*}"; then
     git -C "$REPO_DIR" diff --numstat "origin/$BASE_REF...$SHA" \
         | awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {a += $1; d += $2} END {print a-d+0}' \
         > "$RUN_DIR/inputs/complexity-actual.txt"

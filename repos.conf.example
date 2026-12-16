@@ -119,8 +119,8 @@ ORGS=()
 # The owners you own, never a collaborator's account that happens to sit in ORGS:
 # their PRs get the complexity-budget card and the needs-sam label, and only their
 # repos may list another owner's repo in .knightwatch/siblings.
-#   e.g. OPERATOR_OWNERS=(your-org)
-OPERATOR_OWNERS=()
+#   e.g. COMPLEXITY_OWNERS=(your-org)
+COMPLEXITY_OWNERS=()
 
 # Authors whose PRs are reviewed even without push access — the operator's
 # STANDING VOUCH, made once here instead of a per-PR /<prefix>-review comment

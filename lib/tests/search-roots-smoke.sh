@@ -143,11 +143,11 @@ assert_contains "scenario 2: foo included" "acme/foo included .siblings/acme/foo
 echo "  scenario 2b: outside owner cannot name another owner's repo..."
 SELF_REPO=$(make_self_repo yes "acme/foo")
 REPOS=("outsider/self" "acme/foo")
-OPERATOR_OWNERS=(acme)
+COMPLEXITY_OWNERS=(acme)
 OUT=$(stage_search_roots "outsider/self" "$SELF_REPO" "origin/main")
 assert_contains "scenario 2b: outsider's cross-owner sibling excluded" "acme/foo excluded operator" "$OUT"
 assert_not_contains "scenario 2b: outsider never searches it" "acme/foo included" "$OUT"
-OPERATOR_OWNERS=(outsider)
+COMPLEXITY_OWNERS=(outsider)
 OUT=$(stage_search_roots "outsider/self" "$SELF_REPO" "origin/main")
 REPOS=("${saved_repos[@]}")
 assert_contains "scenario 2b: an operator owner may name it" "acme/foo included .siblings/acme/foo" "$OUT"
