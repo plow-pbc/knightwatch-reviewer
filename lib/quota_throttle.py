@@ -305,7 +305,7 @@ def main(argv=None):
             used, resets_at,
             args.now if args.now is not None else int(time.time()),
             float(os.environ.get("KWR_THROTTLE_PCT", 90)),
-            float(os.environ.get("KWR_THROTTLE_MIN_ELAPSED_H", 24)),
+            float(os.environ.get("KWR_THROTTLE_MIN_ELAPSED_H", 12)),
             float(os.environ.get("KWR_THROTTLE_RESUME_PCT", DEFAULT_RESUME_PCT)),
             os.environ.get("KWR_THROTTLE_TIMEZONE", DEFAULT_TIMEZONE),
             float(os.environ.get(

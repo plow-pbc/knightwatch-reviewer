@@ -4,7 +4,7 @@
 # Covers the contracts that decide whether an account keeps claiming PRs:
 # (1) projection uses observed burn over a weekday/weekend-weighted clock,
 # (2) projected throttles resume when that weighted clock catches up rather
-# than after a fixed pause, (3) the >=24 wall-hour confidence gate and absolute
+# than after a fixed pause, (3) the >=12 wall-hour confidence gate and absolute
 # trigger remain, (4) every fail-open path, and (5) `record` selects by max
 # resets_at, because real rollouts interleave readings from an expired window.
 set -euo pipefail
@@ -39,13 +39,13 @@ mon_reset=1789369200
 # --- Generic decision table. Every row is the same arrange/act (write a
 #     snapshot, run decide, compare stdout), so it stays one matrix.
 r=$(( NOW + (168-67)*H ))
-r12=$(( NOW + (168-12)*H ))
+r11=$(( NOW + (168-11)*H ))
 DECIDE_CASES=(
   "weekend-weighted projection resumes at Tue 14:24 PDT|32.222222222|$week_tue|$week_reset|-|$weighted_resume"
   "an upcoming 0.2-weight weekend is not projected like two weekdays|55.0|$fri_now|$mon_reset|-|"
   "projection under the line does not|28.0|$NOW|$r|-|"
-  "gate blocks a huge projection before 24h|20.0|$NOW|$r12|-|"
-  "absolute trigger pauses through the reset|93.0|$NOW|$r12|-|$r12"
+  "gate blocks a huge projection before 12h|20.0|$NOW|$r11|-|"
+  "absolute trigger pauses through the reset|93.0|$NOW|$r11|-|$r11"
   "rolled window is ignored, not trusted|100.0|$NOW|$(( NOW - 10 ))|-|"
   "KWR_THROTTLE_PCT=0 disables the throttle|99.0|$NOW|$r|0|"
 )
