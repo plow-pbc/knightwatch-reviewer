@@ -12,12 +12,12 @@
 #   E. Floor cadence — empty queue: fresh→no refetch, stale→refetch (the floor
 #      is the only refresh trigger; idle discovers new PRs on it, not before).
 #   H. One claim per tick — two eligible, lock-free specs → exactly one
-#      dispatch; the rest of a snapshot is never trusted after a review (#288).
+#      dispatch, the triggered spec ahead of an older untriggered one; the
+#      rest of a snapshot is never trusted after a review (#288).
 #   H2. No claim from a stale queue — losing the refresh election claims nothing.
 #   G. Aging order — the refreshed queue is served oldest-waiting first: the
 #      PR whose updatedAt is older heads the queue regardless of the order the
 #      enumeration returned it in (#247, #253).
-#   G2. Triggered first — a pending /srosro-*review outranks age.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -152,26 +152,18 @@ head_repo=$(jq -r '.specs[0].repo' "$STATE_DIR/queue.json")
 [ "$head_repo" = "cncorp/plow-content" ] || { echo "FAIL G: expected the older PR (cncorp/plow-content) at the head of the queue, got $head_repo"; jq . "$STATE_DIR/queue.json"; exit 1; }
 echo "  OK G"
 
-# --- G2. a pending trigger jumps the age order: the newer PR carries a
-#        /srosro-update-review (trigger_user set), the older one none, and the
-#        tick dispatches the triggered one. ---
-echo "  G2: triggered PR dispatched before an older untriggered one..."
+# --- H. one claim per tick, and the triggered spec wins it: both specs are
+#        eligible and lock-free, yet a tick reviews exactly one (a second claim
+#        would come from a snapshot that went stale during the first review —
+#        the duplicate-review bug, #288). PR1 is newer but carries a pending
+#        trigger, so it is the one dispatched ahead of the older PR2. ---
+echo "  H: one claim per tick — exactly 1 dispatch, the triggered PR..."
 write_queue "$STATE_DIR" "$(date +%s)" "$(jq -c '.[0].since = "2026-05-29T02:00:00Z" | .[0].trigger_user = "dev"
     | .[1].since = "2026-05-29T01:00:00Z"' <<<"$TWO_SPECS")"
-: > "$LOG_FILE"
-ENUMERATE_SECS=999 bash "$PROJECT_ROOT/review.sh" >/dev/null 2>&1 || true
-grep -q 'WORKER_DISPATCHED repo=cncorp/plow pr=1' "$LOG_FILE" || { echo "FAIL G2: triggered PR1 not dispatched first"; cat "$LOG_FILE"; exit 1; }
-echo "  OK G2"
-
-# --- H. one claim per tick: both specs eligible and lock-free, yet a tick
-#        reviews exactly one. A second claim would come from a snapshot that
-#        went stale during the first review — the duplicate-review bug (#288). ---
-echo "  H: one claim per tick — two free specs → exactly 1 dispatch..."
-write_queue "$STATE_DIR" "$(date +%s)" "$TWO_SPECS"
-: > "$LOG_FILE"
-ENUMERATE_SECS=999 bash "$PROJECT_ROOT/review.sh" >/dev/null 2>&1 || true
+run_review env ENUMERATE_SECS=999
 n=$(grep -c '^WORKER_DISPATCHED ' "$LOG_FILE" 2>/dev/null || true)
 [ "${n:-0}" -eq 1 ] || { echo "FAIL H: expected exactly 1 dispatch per tick, got ${n:-0}"; cat "$LOG_FILE"; exit 1; }
+grep -q 'WORKER_DISPATCHED repo=cncorp/plow pr=1' "$LOG_FILE" || { echo "FAIL H: triggered PR1 not dispatched ahead of the older PR2"; cat "$LOG_FILE"; exit 1; }
 echo "  OK H"
 
 # --- H2. never claim from a stale queue: another container holds the refresh
