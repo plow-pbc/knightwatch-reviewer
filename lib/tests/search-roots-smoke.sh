@@ -19,6 +19,13 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TMPDIR=$(mktemp -d -t search-roots-smoke-XXXXXX)
 trap 'rm -rf "$TMPDIR"' EXIT
 
+# The manifest loader, pointed at an empty sandbox: stage_search_roots reads its
+# is_operator_repo. The fixture's REPOS/SOURCE_PATHS are set after it.
+STATE_DIR="$TMPDIR/state" CONFIG_ENV_FILE="$TMPDIR/state/config.env" \
+    REPOS_CONF_FILE="$TMPDIR/state/repos.conf"
+unset KWR_CONFIG_REPO
+. "$PROJECT_ROOT/lib/tracked-repos.sh"
+
 # Provide checkouts for two of three siblings; the third is intentionally absent.
 # Sibling sources must be git repos so the included-classification holds —
 # stage_search_roots checks `git rev-parse --git-dir` to keep the coverage
@@ -112,6 +119,22 @@ assert_contains "scenario 1: foo included" "acme/foo included .siblings/acme/foo
 assert_contains "scenario 1: bar named as excluded by allowlist" "acme/bar excluded allowlist" "$OUT"
 assert_not_contains "scenario 1: bar never searched" "acme/bar included" "$OUT"
 
+# --- scenario 1b: a cross-owner sibling only for the operator's own owners ---
+# A repo's owner writes its .knightwatch/siblings, so an outside owner naming
+# the operator's repo would copy that source into its review, and on a public
+# repo into a posted comment.
+echo "  scenario 1b: outside owner cannot name another owner's repo..."
+saved_repos=("${REPOS[@]}")
+REPOS=("outsider/self" "acme/foo")
+COMPLEXITY_OWNERS=(acme)
+OUT=$(stage_search_roots "outsider/self" "$SELF_REPO" "origin/main")
+assert_contains "scenario 1b: outsider's cross-owner sibling excluded" "acme/foo excluded operator" "$OUT"
+assert_not_contains "scenario 1b: outsider never searches it" "acme/foo included" "$OUT"
+COMPLEXITY_OWNERS=(outsider)
+OUT=$(stage_search_roots "outsider/self" "$SELF_REPO" "origin/main")
+REPOS=("${saved_repos[@]}")
+assert_contains "scenario 1b: an operator owner may name it" "acme/foo included .siblings/acme/foo" "$OUT"
+
 # --- scenario 2: .knightwatch/siblings absent → no siblings ---
 # An un-onboarded repo must not search other tracked repos: that would quote
 # one repo's code in another's review.
@@ -135,22 +158,6 @@ OUT=$(stage_search_roots "acme/self" "$SELF_REPO" "origin/main")
 REPOS=("${saved_repos[@]}")
 assert_contains "scenario 2: optout excluded by operator" "acme/optout excluded operator" "$OUT"
 assert_contains "scenario 2: foo included" "acme/foo included .siblings/acme/foo" "$OUT"
-
-# --- scenario 2b: a cross-owner sibling only for the operator's own owners ---
-# A repo's owner writes its .knightwatch/siblings, so an outside owner naming
-# the operator's repo would copy that source into its review, and on a public
-# repo into a posted comment.
-echo "  scenario 2b: outside owner cannot name another owner's repo..."
-SELF_REPO=$(make_self_repo yes "acme/foo")
-REPOS=("outsider/self" "acme/foo")
-COMPLEXITY_OWNERS=(acme)
-OUT=$(stage_search_roots "outsider/self" "$SELF_REPO" "origin/main")
-assert_contains "scenario 2b: outsider's cross-owner sibling excluded" "acme/foo excluded operator" "$OUT"
-assert_not_contains "scenario 2b: outsider never searches it" "acme/foo included" "$OUT"
-COMPLEXITY_OWNERS=(outsider)
-OUT=$(stage_search_roots "outsider/self" "$SELF_REPO" "origin/main")
-REPOS=("${saved_repos[@]}")
-assert_contains "scenario 2b: an operator owner may name it" "acme/foo included .siblings/acme/foo" "$OUT"
 
 # --- scenario 3: missing on-disk checkout ---
 echo "  scenario 3: missing on-disk checkout..."

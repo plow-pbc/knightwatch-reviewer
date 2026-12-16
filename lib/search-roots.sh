@@ -113,7 +113,7 @@ stage_search_roots() {
         # own owners may name another owner's repo; anyone else naming one
         # would get its source copied into their review.
         if [ "${sibling_repo%%/*}" != "${repo%%/*}" ] \
-                && ! printf '%s\n' "${COMPLEXITY_OWNERS[@]}" | grep -qixF "${repo%%/*}"; then
+                && ! is_operator_repo "$repo"; then
             excluded+="$sibling_repo excluded operator"$'\n'
             continue
         fi
