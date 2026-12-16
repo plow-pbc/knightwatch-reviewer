@@ -207,12 +207,19 @@ done
 # pair on every tick. Metadata is consumed downstream for BASE_REF (canonical
 # fetch), PR_AUTHOR (env-mirror trust gate), title/body/linked-issues
 # (AUTHOR_INTENT) — single gh call covers all.
-PR_DATA=$(gh pr view "$PR_NUM" --repo "$REPO" --json "baseRefName,author,$AUTHOR_INTENT_FIELDS" 2>/dev/null)
+PR_DATA=$(gh pr view "$PR_NUM" --repo "$REPO" --json "baseRefName,author,state,$AUTHOR_INTENT_FIELDS" 2>/dev/null)
 BASE_REF=$(printf '%s' "$PR_DATA" | jq -r '.baseRefName // empty')
 PR_AUTHOR=$(printf '%s' "$PR_DATA" | jq -r '.author.login // empty')
+PR_STATE=$(printf '%s' "$PR_DATA" | jq -r '.state // empty')
 if [ -z "$BASE_REF" ] || [ -z "$PR_AUTHOR" ]; then
     log "$PR_ID: gh pr view returned no baseRefName / author (PR_DATA=${PR_DATA:0:80}) — aborting before placeholder post"
     exit 1
+fi
+# The queue snapshot can outlive the PR: one merged or closed after it was
+# taken still dispatches, and a merged head's diff against its base is empty.
+if [ "$PR_STATE" != OPEN ]; then
+    log "$PR_ID: PR is $PR_STATE, not open — skipping"
+    exit 0
 fi
 
 # Two gates, two owners, opposite failure directions — do not conflate them.
