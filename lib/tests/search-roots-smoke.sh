@@ -136,6 +136,22 @@ REPOS=("${saved_repos[@]}")
 assert_contains "scenario 2: optout excluded by operator" "acme/optout excluded operator" "$OUT"
 assert_contains "scenario 2: foo included" "acme/foo included .siblings/acme/foo" "$OUT"
 
+# --- scenario 2b: a cross-owner sibling only for the operator's own owners ---
+# A repo's owner writes its .knightwatch/siblings, so an outside owner naming
+# the operator's repo would copy that source into its review, and on a public
+# repo into a posted comment.
+echo "  scenario 2b: outside owner cannot name another owner's repo..."
+SELF_REPO=$(make_self_repo yes "acme/foo")
+REPOS=("outsider/self" "acme/foo")
+OPERATOR_OWNERS=(acme)
+OUT=$(stage_search_roots "outsider/self" "$SELF_REPO" "origin/main")
+assert_contains "scenario 2b: outsider's cross-owner sibling excluded" "acme/foo excluded operator" "$OUT"
+assert_not_contains "scenario 2b: outsider never searches it" "acme/foo included" "$OUT"
+OPERATOR_OWNERS=(outsider)
+OUT=$(stage_search_roots "outsider/self" "$SELF_REPO" "origin/main")
+REPOS=("${saved_repos[@]}")
+assert_contains "scenario 2b: an operator owner may name it" "acme/foo included .siblings/acme/foo" "$OUT"
+
 # --- scenario 3: missing on-disk checkout ---
 echo "  scenario 3: missing on-disk checkout..."
 SELF_REPO=$(make_self_repo yes "acme/foo

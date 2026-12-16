@@ -40,7 +40,8 @@
 #
 #   excluded      — a tracked repo this repo's .knightwatch/siblings
 #                   leaves out (reason: allowlist), or one the operator
-#                   set to "" in SOURCE_PATHS (reason: operator). Intended, not a gap,
+#                   set to "" in SOURCE_PATHS or that sits under another
+#                   owner outside OPERATOR_OWNERS (reason: operator). Intended, not a gap,
 #                   so it doesn't count toward the coverage header; it is
 #                   listed so the review header and status page can name
 #                   every repo that wasn't searched, and why.
@@ -105,6 +106,14 @@ stage_search_roots() {
         # A key set to "" is the operator excluding that repo from search on
         # purpose (no clone to grep, or not ours to expose) — not a gap.
         if [ -n "${SOURCE_PATHS[$sibling_repo]+set}" ] && [ -z "${SOURCE_PATHS[$sibling_repo]}" ]; then
+            excluded+="$sibling_repo excluded operator"$'\n'
+            continue
+        fi
+        # The repo's owner writes .knightwatch/siblings, so only the operator's
+        # own owners may name another owner's repo; anyone else naming one
+        # would get its source copied into their review.
+        if [ "${sibling_repo%%/*}" != "${repo%%/*}" ] \
+                && ! printf '%s\n' "${OPERATOR_OWNERS[@]}" | grep -qixF "${repo%%/*}"; then
             excluded+="$sibling_repo excluded operator"$'\n'
             continue
         fi

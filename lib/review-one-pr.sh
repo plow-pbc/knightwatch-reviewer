@@ -1682,11 +1682,11 @@ else
 fi
 write_scratch "$REPO_DIR" "author-intent.md" "$(build_author_intent "$PR_INTENT_DATA")"
 
-# Complexity inputs, for repos owned by a COMPLEXITY_OWNERS entry. The intent
+# Complexity inputs, for repos owned by an OPERATOR_OWNERS entry. The intent
 # pre-pass supplies the independent estimate, then pipeline.py runs the budget
 # before any dependent specialist or the aggregator starts.
 COMPLEXITY_NOTE="" COMPLEXITY_OVER="" COMPLEXITY_MARKER=""
-if printf '%s\n' "${COMPLEXITY_OWNERS[@]}" | grep -qixF "${REPO%%/*}"; then
+if printf '%s\n' "${OPERATOR_OWNERS[@]}" | grep -qixF "${REPO%%/*}"; then
     if ! _CX_COMMENTS=$(fetch_issue_comments "$REPO" "$PR_NUM"); then
         log "$PR_ID: complexity budget needs the PR's comments and the fetch failed — aborting (orchestrator will retry)"
         rm -rf "$REPO_DIR"
