@@ -20,7 +20,7 @@ from pathlib import Path
 
 CODEX_SESSIONS = "/home/codex-reviewer/.codex/sessions"
 DEST = Path.home() / ".local/share/kwr-codex-homes"
-RETAIN_S = 35 * 86400   # covers the reporter's 28-day window
+RETAIN_S = 7 * 86400    # the reporter keeps synced usage in its own database; this is outage tolerance
 SETTLE_S = 3 * 3600     # re-copy files a review may still have been appending to
 MARKER = ".exported-at"
 ROLLOUT = re.compile(r"\d{4}/\d{2}/\d{2}/rollout-[^/]+\.jsonl")
