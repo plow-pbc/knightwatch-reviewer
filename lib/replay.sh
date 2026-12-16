@@ -156,9 +156,10 @@ mkdir -p "$REPO_DIR/.codex-scratch"
 write_scratch "$REPO_DIR" "diff.patch" "$(cat "$OUT/diff.patch")"
 for f in pr-comments.md loc-trend.md \
          prior-art.md dead-code-static.md \
-         file-history.md commits.md search-roots.md; do
+         file-history.md search-roots.md; do
     write_scratch "$REPO_DIR" "$f" "(replay: not staged — upstream pipeline stage skipped)"
 done
+write_scratch "$REPO_DIR" "commits.md" "$(git -C "$REPO_DIR" log --pretty=format:'%h %s' "origin/$BASE_REF..$SHA")"
 # pipeline.py's test-gate stages test-results.md itself from the run dir, and
 # polls test-outcome.tsv to know the body is complete; a replay has no test job,
 # so hand it both up front — the body first, in the gate's own write order.
