@@ -60,7 +60,7 @@ $(gh_permission_stub_body)
 
 # gh pr view N --repo <repo> --json baseRefName,title,body,author,closingIssuesReferences
 if [ "\$1" = "pr" ] && [ "\$2" = "view" ]; then
-    printf '{"baseRefName":"main","title":"Test PR","body":"","author":{"login":"test-user"},"closingIssuesReferences":{"nodes":[]}}\n'
+    printf '{"baseRefName":"main","state":"OPEN","title":"Test PR","body":"","author":{"login":"test-user"},"closingIssuesReferences":{"nodes":[]}}\n'
     exit 0
 fi
 

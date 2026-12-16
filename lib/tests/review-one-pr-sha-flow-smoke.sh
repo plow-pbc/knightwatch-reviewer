@@ -122,7 +122,7 @@ case "\$fields" in
         # Opt-in empty result → the BASE_REF/PR_AUTHOR fail-loud guard fires
         # (simulates a gh pr view that returns no usable metadata).
         if [ -n "\${GH_STUB_PRVIEW_EMPTY:-}" ]; then printf '{}\n'; else
-        printf '{"baseRefName":"$base_ref","title":"Test PR","body":"","author":{"login":"${GH_STUB_PR_AUTHOR:-test-user}"},"closingIssuesReferences":{"nodes":[]}}\n'
+        printf '{"baseRefName":"$base_ref","state":"%s","title":"Test PR","body":"","author":{"login":"${GH_STUB_PR_AUTHOR:-test-user}"},"closingIssuesReferences":{"nodes":[]}}\n' "\${GH_STUB_PR_STATE:-OPEN}"
         fi
         ;;
     *closingIssuesReferences*)
@@ -819,34 +819,34 @@ fi
 #     authorized upstream. Scenario 10c exercises that branch (via rc=1); an
 #     rc=2 case would re-test the same line. RT8 fences the recomputation.
 
-# ===== Scenario 6: metadata-lookup guard aborts BEFORE allocate_run_dir =====
-# The gh pr view (BASE_REF/PR_AUTHOR) and gh repo view (REPO_VISIBILITY) guards
-# moved above allocate_run_dir with the trust gate, so a metadata-lookup failure
-# must also abort without leaking a run dir. Fences that half of the relocation
-# (the requester-gate half is scenario 5): a future re-shuffle that pushed the
-# guards back below allocation would otherwise go undetected. gh pr view returns
-# {} → empty BASE_REF/PR_AUTHOR → guard exit 1, no run dir, line on orchestrator.log.
-echo "  scenario: metadata-lookup guard aborts before run-dir allocation (no leak)..."
-STATE_MD="$TMPDIR/state-md"
-seed_state_dir "$STATE_MD"
+# ===== Scenario 6: metadata guards exit BEFORE allocate_run_dir =====
+# The gh pr view (BASE_REF/PR_AUTHOR/state) and gh repo view (REPO_VISIBILITY)
+# guards sit above allocate_run_dir with the trust gate, so a guard exit leaks
+# no run dir and posts no placeholder. Rows: gh pr view returns {} (abort), and
+# a PR merged after the queue snapshot (its head is in base, so the diff is
+# empty — reviewing it would only leave an "aborted, will retry" placeholder on
+# a merged PR).
+echo "  scenario: metadata guards exit before run-dir allocation (no leak)..."
 write_gh_stub "$HOME/.local/bin/gh" "main" "$NEW_PR_SHA"
-GH_STUB_PRVIEW_EMPTY=1 run_worker_in_state "$STATE_MD" \
-    "test-org/probe-repo" "1" "$NEW_PR_SHA" "feat/test" "Metadata-fail PR" "false" "someuser"
-GATE_MD_EC=$?
-LOG_MD="$STATE_MD/orchestrator.log"
-assert_no_probe_run_dir "$STATE_MD" "metadata-guard (gh-pr-view abort before allocation)"
-if [ "$GATE_MD_EC" -ne 1 ]; then
-    echo "FAIL: metadata-guard — worker exited $GATE_MD_EC (expected 1 = abort on empty gh pr view)"
-    [ -f "$LOG_MD" ] && { echo "--- orchestrator.log ---"; cat "$LOG_MD"; }
-    exit 1
-fi
-if ! grep -q "gh pr view returned no baseRefName / author" "$LOG_MD"; then
-    echo "FAIL: metadata-guard — orchestrator.log missing the gh-pr-view abort line"
-    [ -f "$LOG_MD" ] && { echo "--- orchestrator.log ---"; cat "$LOG_MD"; }
-    exit 1
-fi
+while IFS='|' read -r md_case md_env md_ec md_line; do
+    STATE_MD="$TMPDIR/state-md-$md_case"
+    seed_state_dir "$STATE_MD"
+    ( export $md_env; run_worker_in_state "$STATE_MD" \
+        "test-org/probe-repo" "1" "$NEW_PR_SHA" "feat/test" "Metadata PR" "false" "someuser" )
+    GATE_MD_EC=$?
+    LOG_MD="$STATE_MD/orchestrator.log"
+    assert_no_probe_run_dir "$STATE_MD" "metadata-guard $md_case"
+    if [ "$GATE_MD_EC" -ne "$md_ec" ] || ! grep -q "$md_line" "$LOG_MD"; then
+        echo "FAIL: metadata-guard $md_case — worker exited $GATE_MD_EC (expected $md_ec) or orchestrator.log lacks: $md_line"
+        [ -f "$LOG_MD" ] && { echo "--- orchestrator.log ---"; cat "$LOG_MD"; }
+        exit 1
+    fi
+done <<'ROWS'
+empty|GH_STUB_PRVIEW_EMPTY=1|1|gh pr view returned no baseRefName / author
+merged|GH_STUB_PR_STATE=MERGED GH_STUB_TRUSTED_USERS=someuser|0|PR is MERGED, not open — skipping
+ROWS
 
-echo "  gate/leak scenarios ok (untrusted skip + dedupe + metadata-guard pre-allocation abort)"
+echo "  gate/leak scenarios ok (untrusted skip + dedupe + metadata guards exit pre-allocation)"
 
 # ===== Scenario 6c: repeated transient aborts reuse one placeholder =====
 # Fences the anti-spam reuse path in lib/review-one-pr.sh. During a transient
@@ -888,7 +888,7 @@ if { [ "\$1" = "pr" ] || [ "\$1" = "repo" ]; } && [ "\$2" = "view" ]; then
         if [ "\${!i}" = "--json" ]; then j=\$((i+1)); fields="\${!j}"; break; fi
     done
     case "\$fields" in
-        *baseRefName*) printf '{"baseRefName":"$base_ref","title":"Test PR","body":"","author":{"login":"test-user"},"closingIssuesReferences":{"nodes":[]}}\n' ;;
+        *baseRefName*) printf '{"baseRefName":"$base_ref","state":"OPEN","title":"Test PR","body":"","author":{"login":"test-user"},"closingIssuesReferences":{"nodes":[]}}\n' ;;
         *closingIssuesReferences*) printf '{"title":"Test PR","body":"","closingIssuesReferences":{"nodes":[]}}\n' ;;  # intent refresh (no baseRefName)
         *visibility*)  printf 'PUBLIC\n' ;;
         *headRefOid*)  printf '%s\n' "$head_oid" ;;  # bare SHA — both call sites use --jq '.headRefOid'
