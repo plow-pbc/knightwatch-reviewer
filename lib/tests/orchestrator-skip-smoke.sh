@@ -380,6 +380,8 @@ run_orchestrator() {
     # and pass vacuously. Scenarios that deliberately test cache behaviour across
     # ticks set KEEP_TRUST_CACHE=1.
     [ -n "${KEEP_TRUST_CACHE:-}" ] || rm -f "$(trust_cache_file)" "$(trust_cache_file).lock"
+    # Scenarios swap comments under a fixed updatedAt, which production can't do.
+    [ -n "${KEEP_COMMENTS_CACHE:-}" ] || rm -f "$STATE_DIR"/comments-cache/*
     # Fail loud on a malformed comments fixture. An unparseable one makes
     # fetch_issue_comments fail, so the PR is dropped BEFORE any gate under
     # test — every assertion then passes vacuously. The trap is one printf
@@ -1804,6 +1806,20 @@ q12=$(jq '.specs | length' "$STATE_DIR/queue.json" 2>/dev/null || echo 0); q12=$
 clear_seeded_runs
 seed_run "cncorp_plow" "1" "20260429T100000000Z" "abc123" "COMMENT" >/dev/null
 
+# --- RT13: a trigger on a never-reviewed PR gets the triggered tier, and an
+# unchanged updatedAt re-reads it from the cache instead of the API.
+# Fields: label | updatedAt | expected comment fetches
+echo "  scenario RT13: first-review trigger is read, cached per updatedAt..."
+clear_seeded_runs; rm -rf "$STATE_DIR/seen-updated"; rm -f "$STATE_DIR"/comments-cache/*
+printf '[{"id":9101,"created_at":"2026-08-10T03:00:00Z","user":{"login":"someuser"},"body":"/srosro-review"}]\n' > "$MOCK_COMMENTS_FILE"
+for row in "first read|2026-08-10T03:00:01Z|1" "unchanged|2026-08-10T03:00:01Z|0" "moved|2026-08-10T04:00:00Z|1"; do
+    IFS='|' read -r rlabel rupd rwant <<<"$row"
+    KEEP_COMMENTS_CACHE=1 MOCK_PR_UPDATED_AT="$rupd" MOCK_PR_AUTHOR="someuser" run_orchestrator
+    t13=$(jq -r '.specs[0].trigger_user // ""' "$STATE_DIR/queue.json" 2>/dev/null)
+    [ "$t13" = someuser ] && [ "$(count_comment_fetches)" -eq "$rwant" ] \
+        || { echo "FAIL RT13 [$rlabel]: trigger_user='$t13', fetches=$(count_comment_fetches), want $rwant"; cat "$LOG_FILE"; exit 1; }
+done
+seed_run "cncorp_plow" "1" "20260429T100000000Z" "abc123" "COMMENT" >/dev/null
 
 # NOTE: the HOST-PATH scenario that once occupied this slot was deleted here.
 # (It is unrelated to the RT6 above, which fences trigger-selector anchoring;
@@ -1814,4 +1830,4 @@ seed_run "cncorp_plow" "1" "20260429T100000000Z" "abc123" "COMMENT" >/dev/null
 # that scenario to describe. Deleted rather than left dormant: it can no longer
 # reach a branch that exists.
 
-echo "  PASS (28 scenarios: review-on-request-trigger-only, no-comments, bare-mention, /srosro-review, marker-self-filter, single-account, untrusted-trigger-comment, indeterminate-trigger-defer, warm-author-verdict-spares-the-probe, /srosro-update-review-same-sha, decline-posted-once-per-round, decline-re-arms-after-a-review, failed-decline-watermarked-no-retry-storm, stale-enumerated-head-dispatches, /srosro-approve-not-a-review, lock-contention-on-shared-state-dir, missing-worker-fail-loud, worker-timeout-enforced, page-2-trigger-pagination-fence, post-load-tmpdir-placement-fence, runs/-sourced-skip, runs/-sourced-dispatch, slash-cutoff-from-runs, no-state-json-residue, dispatcher-tick-at-passthrough, idle-skip-unchanged-updatedat, idle-skip-changed-updatedat-fetches, inflight-not-double-enumerated)"
+echo "  PASS (29 scenarios: first-review-trigger-cached, review-on-request-trigger-only, no-comments, bare-mention, /srosro-review, marker-self-filter, single-account, untrusted-trigger-comment, indeterminate-trigger-defer, warm-author-verdict-spares-the-probe, /srosro-update-review-same-sha, decline-posted-once-per-round, decline-re-arms-after-a-review, failed-decline-watermarked-no-retry-storm, stale-enumerated-head-dispatches, /srosro-approve-not-a-review, lock-contention-on-shared-state-dir, missing-worker-fail-loud, worker-timeout-enforced, page-2-trigger-pagination-fence, post-load-tmpdir-placement-fence, runs/-sourced-skip, runs/-sourced-dispatch, slash-cutoff-from-runs, no-state-json-residue, dispatcher-tick-at-passthrough, idle-skip-unchanged-updatedat, idle-skip-changed-updatedat-fetches, inflight-not-double-enumerated)"
