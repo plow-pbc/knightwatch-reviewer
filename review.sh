@@ -695,9 +695,9 @@ ${NOTICE_BODY}" >/dev/null 2>"$NOTICE_ERR" \
             continue
         fi
 
-        # Aging key — how long this PR has been waiting for a worker. The queue
-        # is served oldest-first (write_queue sorts on it), which is the whole
-        # fairness model: served depth is only ever ~live-worker-count, since
+        # Aging key — how long this PR has been waiting for a worker. Within
+        # each tier (triggered PRs first, then the rest) the queue is served
+        # oldest-first (write_queue sorts on it), which is the fairness model: served depth is only ever ~live-worker-count, since
         # every worker restarts its walk at position 0 each tick, so anything
         # ranked by recency instead of age starves below that cutoff (#247,
         # #253). A triggered PR waits since its earliest unserved trigger — a

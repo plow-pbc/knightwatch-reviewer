@@ -28,15 +28,17 @@ queue_needs_refresh() {
     [ "$(( $3 - refreshed ))" -ge "$2" ]
 }
 
-# write_queue STATE_DIR NOW_EPOCH SPECS_JSON — atomically write the queue,
-# ordered oldest-waiting first on each spec's `since` (ISO 8601, lexically
-# sortable). Consumers walk from the head, so this order IS the scheduling
-# policy: age, never recency or repo name (#247, #253).
+# write_queue STATE_DIR NOW_EPOCH SPECS_JSON — atomically write the queue.
+# Consumers walk from the head, so this order IS the scheduling policy: PRs
+# with a pending /<prefix>-review or /<prefix>-update-review (a non-empty
+# trigger_user) first, since a person is waiting on them; then oldest-waiting
+# first on `since` (ISO 8601, lexically sortable), never recency or repo name
+# (#247, #253).
 write_queue() {
     local f tmp; f=$(queue_path "$1")
     tmp=$(mktemp "${TMPDIR:-/tmp}/queue.XXXXXX")
     if jq -n --argjson now "$2" --argjson specs "$3" \
-            '{refreshed_at:$now, specs:($specs | sort_by(.since))}' > "$tmp"; then
+            '{refreshed_at:$now, specs:($specs | sort_by((.trigger_user // "") == "", .since))}' > "$tmp"; then
         mv -f "$tmp" "$f"
     else
         rm -f "$tmp"; return 1
