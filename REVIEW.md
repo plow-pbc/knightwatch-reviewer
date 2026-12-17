@@ -2,8 +2,8 @@
 
 ## Current thrust
 
-We're pre-PMF. Shorten the time from a change to useful feedback. Favor developer time
-and learning over server cost. We have no backwards compatibility requirement right now.
+We're pre-PMF. The hosted reviewer has one internal operator and no external users.
+Favor faster feedback, learning and developer time over server cost. Backwards compatibility is optional.
 
 ## Review priority
 
