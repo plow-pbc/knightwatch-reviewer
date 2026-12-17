@@ -293,14 +293,15 @@ echo "  scenario 13: an EXPIRED entry re-probes — the TTL is the only bound on
 # trusted verdict, not a degraded one. Seed a stale entry directly (it is a bare
 # timestamp in a store the suite already owns) rather than reintroducing a knob.
 : > "$GH_API_LOG"
-seen_set_value "$(trust_cache_file)" "cncorp/plow|stale" "$(( $(date +%s) - 1000 ))"
+seen_set_value "$(trust_cache_file)" "cncorp/plow|stale" "$(( $(date +%s) - 3700 ))"
 MOCK_PERM_MODE=404 is_trusted_repo_author "cncorp/plow" "stale" \
-    && { echo "FAIL scenario 13: a 1000s-old entry was served — the TTL bound is gone, so a revoked verdict never expires"; exit 1; } || true
+    && { echo "FAIL scenario 13: a 3700s-old entry was served — the TTL bound is gone, so a revoked verdict never expires"; exit 1; } || true
 [ "$(grep -c '^API' "$GH_API_LOG")" = "1" ] \
     || { echo "FAIL scenario 13: an expired entry did not re-probe, got $(grep -c '^API' "$GH_API_LOG") API call(s)"; exit 1; }
-# ...and a fresh entry still serves, so the volume fix is intact.
+# ...and a half-hour-old entry still serves: a push role rarely changes, and
+# every container re-probing each author more often than hourly is volume.
 : > "$GH_API_LOG"
-seen_set_value "$(trust_cache_file)" "cncorp/plow|fresh" "$(date +%s)"
+seen_set_value "$(trust_cache_file)" "cncorp/plow|fresh" "$(( $(date +%s) - 1800 ))"
 MOCK_PERM_MODE=404 is_trusted_repo_author "cncorp/plow" "fresh" \
     || { echo "FAIL scenario 13: a fresh entry was not served — the per-tick storm returns"; exit 1; }
 [ "$(grep -c '^API' "$GH_API_LOG")" = "0" ] \

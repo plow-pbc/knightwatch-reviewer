@@ -178,11 +178,13 @@ is_trusted_repo_author_live() {
 is_trusted_repo_author() {
     local repo="$1" user="$2"
     [ -z "$user" ] && return 1
-    # 15 minutes, fixed — not an operator knob. It bounds how long a REVOKED
-    # collaborator keeps a cached trusted verdict on the enumeration path, and a
-    # configurable version would carry a mode (0) that restores the very hot
+    # One hour, fixed — not an operator knob. It bounds how long a REVOKED
+    # collaborator keeps a cached trusted verdict on the enumeration path, where
+    # the worst case is one dispatch the worker's live check rejects. The cache
+    # is per container, so each hour costs one lookup per author per container;
+    # a configurable version would carry a mode (0) that restores the very hot
     # lookup this cache exists to remove.
-    local ttl=900 file key now entry rc
+    local ttl=3600 file key now entry rc
     file=$(trust_cache_file); key="$repo|$user"; now=$(date +%s)
     entry=$(seen_get "$file" "$key" 2>/dev/null || true)
     # A malformed entry (torn write, format change) falls through to a live

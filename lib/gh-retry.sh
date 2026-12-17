@@ -10,7 +10,7 @@
 #
 # Usage: call `gh` normally — sourcing this file makes every call go through
 #        gh_retry below. `command gh` reaches the binary un-intercepted;
-#        gh_note_rate_limit's probe uses `timeout <n> gh api rate_limit`, which
+#        gh_quota_report's probe uses `timeout <n> gh api rate_limit`, which
 #        execs the binary too and additionally bounds it.
 # Env:   GH_API_RETRY_MAX   (default 3)  total attempts (initial + retries)
 #        GH_API_RETRY_DELAY (default 2)  base backoff seconds, ×attempt number
@@ -24,7 +24,7 @@ GH_API_TRANSIENT_RE='TLS handshake timeout|i/o timeout|connection reset|connecti
 # exactly the wrong response — the fix is to stop calling fleet-wide, which
 # gh_note_rate_limit does by stamping the pause review-loop.sh gates each tick.
 # Both the primary and secondary limits surface as 403 with this wording; the
-# classification is bucket state, not text (see gh_note_rate_limit).
+# classification is the throttled response's headers, not text (gh_split_trace).
 GH_API_RATE_LIMIT_RE='rate limit exceeded|secondary rate limit'
 
 # state-io.sh carries gh_note_rate_limit + the pause helpers. Acyclic: state-io
@@ -67,8 +67,6 @@ gh_retry() {
     # tick that TRIPPED the limit kept feeding it. Refusing here makes "stop
     # calling" a property of the seam rather than of remembering to gate, and
     # callers get the same non-zero a throttled call would have returned.
-    # gh_note_rate_limit's own `gh api rate_limit` probe is a bare gh call, so it
-    # is unaffected and classification still works.
     gh_pause_active && return 1
     # Drain the window HERE, for the same reason it is filled here: every gh call
     # in the repo routes through this function, so one call site covers every
@@ -93,8 +91,8 @@ gh_retry() {
     # run set -e and a headroom line is never worth aborting a call over.
     gh_quota_report >&"${GH_DIAG_FD:-2}" || true
     local attempt=1 max="${GH_API_RETRY_MAX:-3}" base="${GH_API_RETRY_DELAY:-2}"
-    local errfile out rc
-    errfile=$(mktemp)
+    local errfile tracefile out rc=1
+    errfile=$(mktemp); tracefile=$(mktemp)
     while :; do
         # Re-check INSIDE the loop. The pause is fleet-wide, and two windows open
         # between the check above and the wire: the quota report's probe, bounded
@@ -102,15 +100,21 @@ gh_retry() {
         # one has to stop this call too — otherwise the very tick that tripped the
         # limit keeps feeding it, which is what the seam-level refusal exists to
         # prevent.
-        gh_pause_active && { rm -f "$errfile"; return 1; }
+        gh_pause_active && break
         # Tally every ATTEMPT — a retry is another real request against the same
         # budget, so counting calls instead would under-report the hot paths.
         gh_tally_call "$@"
-        if out=$(command gh "$@" 2>"$errfile"); then
+        # GH_DEBUG=api traces each response's headers to stderr; it is the only
+        # way to keep the throttled response's own rate-limit headers, and
+        # stdout (the API result callers parse) is untouched by it. The trace is
+        # parsed as it is written, so a worker killed mid-call leaves no
+        # response body in the durable $TMPDIR. Opened with exec so $! names the
+        # parser (gh is external), then closed and waited so it has finished.
+        if out=$(exec 2> >(gh_split_trace "$tracefile" >"$errfile"); GH_DEBUG=api command gh "$@"; rc=$?; exec 2>&-; wait $!; exit "$rc"); then
             cat "$errfile" >&2          # preserve any success-time gh warnings
             printf '%s' "$out"
-            rm -f "$errfile"
-            return 0
+            rc=0
+            break
         else
             rc=$?                       # capture in else: $? after a bare `fi` is 0, not gh's exit
         fi
@@ -140,9 +144,8 @@ gh_retry() {
             # only its first 400 bytes, which truncated both these lines out of
             # the journal (see the GH_DIAG_FD block above). log()'s LOG_FILE
             # tee is unaffected by either choice.
-            gh_note_rate_limit >&"${GH_DIAG_FD:-2}"
-            rm -f "$errfile"
-            return "$rc"
+            gh_note_rate_limit $(cat "$tracefile") >&"${GH_DIAG_FD:-2}"
+            break
         fi
         # Never retry a call that CREATES something. Widening this wrapper from
         # `gh api` to any gh argv made every non-idempotent subcommand retryable,
@@ -159,18 +162,33 @@ gh_retry() {
         # address an existing comment id, so a repeat is idempotent.
         if grep -qE '^(pr (comment|create|review)|issue (comment|create)|release create)$' <<<"$1 $2" \
            || grep -qE -- '(--method[ =]|-X[ =]?)(POST|PUT)' <<<"$*"; then
-            rm -f "$errfile"
-            return "$rc"
+            break
         fi
         # Out of budget, or not a transient network blip → give up with real rc.
         if [ "$attempt" -ge "$max" ] || ! grep -qiE "$GH_API_TRANSIENT_RE" "$errfile"; then
-            rm -f "$errfile"
-            return "$rc"
+            break
         fi
         sleep "$(( base * attempt ))"
         attempt=$(( attempt + 1 ))
-        : > "$errfile"
     done
+    rm -f "$errfile" "$tracefile"
+    return "$rc"
+}
+
+# Split a GH_DEBUG=api trace as gh writes it: gh's own messages to stdout, and
+# to $1 the LAST response's "remaining reset retry-after resource" ("-" for a
+# header it did not carry; a paginated call's last page is the one that
+# failed). Request and response bodies and the "[git …]" echoes GH_DEBUG also
+# turns on are never written. gh closes every trace with "* Request took",
+# connection failures included.
+gh_split_trace() {
+    awk -v headers="$1" '
+        BEGIN {n=split("x-ratelimit-remaining: x-ratelimit-reset: retry-after: x-ratelimit-resource:", k)}
+        /^\* Request at / {t=1; delete h; next}
+        /^\* Request took / {t=0; next}
+        t && /^< / {v=$3; sub(/\r$/, "", v); h[tolower($2)]=v; next}
+        !t && !/^\[git / {print; fflush()}
+        END {for (i=1; i<=n; i++) printf "%s%s", (h[k[i]]==""?"-":h[k[i]]), (i<n?" ":"\n") > headers}'
 }
 
 # THE seam. Defining `gh` as a function makes every call site in every script
@@ -178,6 +196,6 @@ gh_retry() {
 # allowlist, no test that greps for stragglers. That whole class of finding
 # ("this call bypasses the wrapper") disappears: there is nothing left to bypass.
 # `command gh` above is what keeps it from recursing into itself;
-# gh_note_rate_limit's probe gets the same effect from `timeout … gh`, which
+# gh_quota_report's probe gets the same effect from `timeout … gh`, which
 # execs the binary rather than re-entering this function.
 gh() { gh_retry "$@"; }
