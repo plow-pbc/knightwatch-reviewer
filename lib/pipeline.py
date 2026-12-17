@@ -510,6 +510,13 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
         "--dangerously-bypass-approvals-and-sandbox",
         "-c", f"model={model_for(name)}",
         "-c", f"model_reasoning_effort={effort}",
+        # Codex otherwise puts the checkout's AGENTS.md (the PR's version, which
+        # policy.md says is data, not instructions) and every installed or
+        # PR-shipped skill into each session's first turn: uncached tokens on
+        # every call, and an injection path. Reviewers that need AGENTS.md read
+        # it at the base commit (contract-drift.md).
+        "-c", "project_doc_max_bytes=0",
+        "-c", "skills.include_instructions=false",
         "-o", str(child_out_file if child_user else out_file),
         prompt,
     ]
