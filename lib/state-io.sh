@@ -395,7 +395,7 @@ gh_pause_wait() {
 
 # Producer side: called by gh_retry when a gh failure carries GitHub's
 # rate-limit signature, with the throttled response's own headers as
-# gh_limit_headers prints them ("-" when absent). GitHub words the primary and
+# gh_split_trace writes them ("-" when absent). GitHub words the primary and
 # secondary limits identically, so the headers decide, in GitHub's documented
 # order: retry-after wins; remaining=0 waits for that response's reset;
 # otherwise wait a minute. A separate /rate_limit probe cannot classify the trip:
@@ -405,7 +405,7 @@ gh_pause_wait() {
 # the locked merge below keeps the later window, so a 60s fallback published
 # first cannot hide a later primary reset.
 gh_note_rate_limit() {
-    local remaining="${1:--}" reset="${2:--}" retry_after="${3:--}" resource="${4:--}"
+    local remaining="$1" reset="$2" retry_after="$3" resource="$4"
     local now kind until top
     now=$(date +%s)
     # Read the tally BEFORE the lock — it is pure filesystem work, and a trip is

@@ -459,10 +459,9 @@ reset_state
 env -u BASH_ENV bash -c '
     set -euo pipefail
     export STATE_DIR="'"$STATE_DIR"'" PATH="'"$TMP/bin"'":$PATH
-    export GH_SHIM_BUCKETS="4920	'"$((NOW + 3000))"'	4742	'"$((NOW + 3000))"'	5000	5000"
     export GH_SECONDARY_PAUSE_SECS=60
     . "'"$PROJECT_ROOT"'/lib/gh-retry.sh"
-    gh_note_rate_limit
+    gh_note_rate_limit - - - -
 ' >/dev/null 2>&1 || true
 [ -f "$(gh_pause_file)" ] \
     || fail "scenario 15: no pause published under a set -e caller — the critical section aborted on the missing pause file, so the fleet never backs off and no diagnostic is logged"

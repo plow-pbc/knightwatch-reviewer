@@ -24,7 +24,7 @@ GH_API_TRANSIENT_RE='TLS handshake timeout|i/o timeout|connection reset|connecti
 # exactly the wrong response — the fix is to stop calling fleet-wide, which
 # gh_note_rate_limit does by stamping the pause review-loop.sh gates each tick.
 # Both the primary and secondary limits surface as 403 with this wording; the
-# classification is the throttled response's headers, not text (gh_limit_headers).
+# classification is the throttled response's headers, not text (gh_split_trace).
 GH_API_RATE_LIMIT_RE='rate limit exceeded|secondary rate limit'
 
 # state-io.sh carries gh_note_rate_limit + the pause helpers. Acyclic: state-io
@@ -107,18 +107,17 @@ gh_retry() {
         # GH_DEBUG=api traces each response's headers to stderr; it is the only
         # way to keep the throttled response's own rate-limit headers, and
         # stdout (the API result callers parse) is untouched by it. The trace is
-        # trimmed as it is written, so a worker killed mid-call leaves no
+        # parsed as it is written, so a worker killed mid-call leaves no
         # response body in the durable $TMPDIR. Opened with exec so $! names the
-        # trim (gh is external), then closed and waited so it has finished.
-        if out=$(exec 2> >(gh_trim_trace >"$tracefile"); GH_DEBUG=api command gh "$@"; rc=$?; exec 2>&-; wait $!; exit "$rc"); then
-            gh_strip_trace <"$tracefile" >&2   # preserve any success-time gh warnings
+        # parser (gh is external), then closed and waited so it has finished.
+        if out=$(exec 2> >(gh_split_trace "$tracefile" >"$errfile"); GH_DEBUG=api command gh "$@"; rc=$?; exec 2>&-; wait $!; exit "$rc"); then
+            cat "$errfile" >&2          # preserve any success-time gh warnings
             printf '%s' "$out"
             rc=0
             break
         else
             rc=$?                       # capture in else: $? after a bare `fi` is 0, not gh's exit
         fi
-        gh_strip_trace <"$tracefile" >"$errfile"
         cat "$errfile" >&2              # surface the failure to the caller's log
         # Rate limited → diagnose + pause the fleet, then give up immediately
         # (below) rather than burning this call's remaining attempts against a
@@ -145,7 +144,7 @@ gh_retry() {
             # only its first 400 bytes, which truncated both these lines out of
             # the journal (see the GH_DIAG_FD block above). log()'s LOG_FILE
             # tee is unaffected by either choice.
-            gh_note_rate_limit $(gh_limit_headers <"$tracefile") >&"${GH_DIAG_FD:-2}"
+            gh_note_rate_limit $(cat "$tracefile") >&"${GH_DIAG_FD:-2}"
             break
         fi
         # Never retry a call that CREATES something. Widening this wrapper from
@@ -176,28 +175,20 @@ gh_retry() {
     return "$rc"
 }
 
-# Trim a GH_DEBUG=api trace as gh writes it: keep each "* Request at" marker,
-# that response's rate-limit headers, and gh's own messages; drop request and
-# response bodies and the "[git …]" echoes GH_DEBUG also turns on. gh closes
-# every trace with "* Request took", connection failures included.
-gh_trim_trace() {
-    awk '/^\* Request at /{t=1; print; fflush(); next}
-         /^\* Request took /{t=0; next}
-         t{if (tolower($0) ~ /^< (x-ratelimit-|retry-after:)/) {print; fflush()}; next}
-         !/^\[git /{print; fflush()}'
-}
-
-# gh's own stderr from a trimmed trace.
-gh_strip_trace() { awk '!/^\* Request at / && !/^< /'; }
-
-# "remaining reset retry-after resource" from the LAST response in a trimmed
-# trace (a paginated call's last page is the one that failed); "-" for a header
-# that response did not carry.
-gh_limit_headers() {
-    awk 'BEGIN{n=split("x-ratelimit-remaining: x-ratelimit-reset: retry-after: x-ratelimit-resource:", k)}
-         /^\* Request at /{delete h}
-         /^< /{v=$3; sub(/\r$/, "", v); h[tolower($2)]=v}
-         END{for (i=1; i<=n; i++) printf "%s%s", (h[k[i]]==""?"-":h[k[i]]), (i<n?" ":"\n")}'
+# Split a GH_DEBUG=api trace as gh writes it: gh's own messages to stdout, and
+# to $1 the LAST response's "remaining reset retry-after resource" ("-" for a
+# header it did not carry; a paginated call's last page is the one that
+# failed). Request and response bodies and the "[git …]" echoes GH_DEBUG also
+# turns on are never written. gh closes every trace with "* Request took",
+# connection failures included.
+gh_split_trace() {
+    awk -v headers="$1" '
+        BEGIN {n=split("x-ratelimit-remaining: x-ratelimit-reset: retry-after: x-ratelimit-resource:", k)}
+        /^\* Request at / {t=1; delete h; next}
+        /^\* Request took / {t=0; next}
+        t && /^< / {v=$3; sub(/\r$/, "", v); h[tolower($2)]=v; next}
+        !t && !/^\[git / {print; fflush()}
+        END {for (i=1; i<=n; i++) printf "%s%s", (h[k[i]]==""?"-":h[k[i]]), (i<n?" ":"\n") > headers}'
 }
 
 # THE seam. Defining `gh` as a function makes every call site in every script
