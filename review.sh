@@ -116,6 +116,8 @@ refresh_queue() {
         log "Failed to enumerate open PRs (batched graphql or per-repo fallthrough — see prior errors)"
         return 0
     }
+    # Closed PRs leave their comments cache behind; an idle open PR just refetches.
+    find "$STATE_DIR/comments-cache" -type f -mtime +14 -delete 2>/dev/null || true
     # No early empty-list return: an empty ALL_PRS yields zero specs below
     # (jq '.[]' on [] emits nothing), and the single tail write handles the
     # 0-eligible case — one writer, not two copies of the same empty write.
@@ -272,113 +274,118 @@ refresh_queue() {
         TRIGGER_USER=""
         TRIGGER_BODY=""
 
-        # `|| untrusted`: a vouch is a trigger on a never-reviewed PR, so without
-        # this the override could never be seen — the comment carrying it would
-        # never be read. The idle-skip above keeps it cheap: an unreviewable PR is
-        # only re-read when its updatedAt moves, which is when a vouch arrives.
-        if [ -n "$KNOWN_SHA" ] || [ "$AUTHOR_ADMISSIBLE" != true ] || is_review_on_request "$REPO"; then
-            # The cutoff (REVIEWED_AT_ISO, read above) is meta.json.started_at
-            # — single source of truth since state.json was retired in
-            # PR #38. started_at is stamped at run init (line ~165 of
-            # lib/review-one-pr.sh) BEFORE the worker can crash, so a
-            # /srosro-review posted while a review is in flight always
-            # falls AFTER the recorded started_at and re-qualifies for
-            # the next tick.
-            # Fail loud on a transient gh outage rather than treating
-            # "API broken" as "no comments" and silently missing a
-            # /srosro-update-review trigger. Same wrapper shape as
-            # poll-pr-actions.sh + learn-from-replies.sh.
+        # The cutoff (REVIEWED_AT_ISO, read above) is meta.json.started_at
+        # — single source of truth since state.json was retired in
+        # PR #38. started_at is stamped at run init (line ~165 of
+        # lib/review-one-pr.sh) BEFORE the worker can crash, so a
+        # /srosro-review posted while a review is in flight always
+        # falls AFTER the recorded started_at and re-qualifies for
+        # the next tick.
+        # Fail loud on a transient gh outage rather than treating
+        # "API broken" as "no comments" and silently missing a
+        # /srosro-update-review trigger. Same wrapper shape as
+        # poll-pr-actions.sh + learn-from-replies.sh.
+        # Served from a per-PR cache keyed on updatedAt, which moves with every
+        # new comment: a PR still waiting for its first review is re-read each
+        # refresh, so an unchanged thread costs no core call.
+        COMMENTS_CACHE="$STATE_DIR/comments-cache/${REPO_SLUG_FOR_GATE}__${PR_NUM}"
+        if [ -n "$PR_UPDATED_AT" ] && [ "$(jq -r .at "$COMMENTS_CACHE" 2>/dev/null)" = "$PR_UPDATED_AT" ]; then
+            COMMENTS_JSON=$(jq -c .comments "$COMMENTS_CACHE")
+        else
             COMMENTS_JSON=$(fetch_issue_comments "$REPO" "$PR_NUM") || {
                 log "$PR_ID: comments fetch failed — skipping this PR for this tick"
                 continue
             }
-            # The bot's own auto-posts can't self-trigger: every producer
-            # leads with BOT_AUTO_POST_MARKER (the contract in
-            # lib/bootstrap.sh) and `asks` reads only the first non-blank line.
-            #
-            # Do NOT add a body-wide `contains($mark)` conjunct. It was removed
-            # deliberately — redundant against every real producer, and it
-            # dropped genuine requests whose author quoted a bot review below
-            # their command (#221). VOUCH_MATRIX row 7700 catches its return.
-            # No author filter either: BOT_USER is the operator's own identity
-            # in a single-account deploy, so filtering it drops their real
-            # commands (the `.user.login != $user` filter e1d91a0 removed).
-            #
-            # /<prefix>-review and /<prefix>-update-review are disjoint by
-            # construction: one line is evaluated and the terminator class
-            # rejects the `-`, so no exclusion clause is needed.
-            WHOLE_TRIGGER=$(printf '%s' "$COMMENTS_JSON" |
-                jq --arg since "$REVIEWED_AT_ISO" --arg cmd_prefix "$BOT_CMD_PREFIX" \
-                    "$JQ_ASKS"'[.[] | select(.created_at > $since and asks_body($cmd_prefix + "-review"))] | length')
-            INCREMENTAL_TRIGGER=$(printf '%s' "$COMMENTS_JSON" |
-                jq --arg since "$REVIEWED_AT_ISO" --arg cmd_prefix "$BOT_CMD_PREFIX" \
-                    "$JQ_ASKS"'[.[] | select(.created_at > $since and asks_body($cmd_prefix + "-update-review"))] | length')
-            if [ "${WHOLE_TRIGGER:-0}" -gt 0 ]; then
-                FORCE_REVIEW=true
-                FORCE_WHOLE_PR=true
-            elif [ "${INCREMENTAL_TRIGGER:-0}" -gt 0 ]; then
-                FORCE_REVIEW=true
+            mkdir -p "${COMMENTS_CACHE%/*}"
+            printf '%s' "$COMMENTS_JSON" | jq -c --arg at "$PR_UPDATED_AT" '{at: $at, comments: .}' > "$COMMENTS_CACHE.$$" \
+                && mv "$COMMENTS_CACHE.$$" "$COMMENTS_CACHE"
+        fi
+        # The bot's own auto-posts can't self-trigger: every producer
+        # leads with BOT_AUTO_POST_MARKER (the contract in
+        # lib/bootstrap.sh) and `asks` reads only the first non-blank line.
+        #
+        # Do NOT add a body-wide `contains($mark)` conjunct. It was removed
+        # deliberately — redundant against every real producer, and it
+        # dropped genuine requests whose author quoted a bot review below
+        # their command (#221). VOUCH_MATRIX row 7700 catches its return.
+        # No author filter either: BOT_USER is the operator's own identity
+        # in a single-account deploy, so filtering it drops their real
+        # commands (the `.user.login != $user` filter e1d91a0 removed).
+        #
+        # /<prefix>-review and /<prefix>-update-review are disjoint by
+        # construction: one line is evaluated and the terminator class
+        # rejects the `-`, so no exclusion clause is needed.
+        WHOLE_TRIGGER=$(printf '%s' "$COMMENTS_JSON" |
+            jq --arg since "$REVIEWED_AT_ISO" --arg cmd_prefix "$BOT_CMD_PREFIX" \
+                "$JQ_ASKS"'[.[] | select(.created_at > $since and asks_body($cmd_prefix + "-review"))] | length')
+        INCREMENTAL_TRIGGER=$(printf '%s' "$COMMENTS_JSON" |
+            jq --arg since "$REVIEWED_AT_ISO" --arg cmd_prefix "$BOT_CMD_PREFIX" \
+                "$JQ_ASKS"'[.[] | select(.created_at > $since and asks_body($cmd_prefix + "-update-review"))] | length')
+        if [ "${WHOLE_TRIGGER:-0}" -gt 0 ]; then
+            FORCE_REVIEW=true
+            FORCE_WHOLE_PR=true
+        elif [ "${INCREMENTAL_TRIGGER:-0}" -gt 0 ]; then
+            FORCE_REVIEW=true
+        fi
+        # If a comment triggered this re-review, capture the latest matching
+        # comment's author + body so the worker can stage it as
+        # `.codex-scratch/trigger-comment.md`. Lets the requester's own
+        # framing ("trying to DRY but ended up adding 2k LoC...") shape the
+        # inferred intent and the review's emphasis.
+        if [ "$FORCE_REVIEW" = "true" ]; then
+            if [ "$FORCE_WHOLE_PR" = "true" ]; then
+                TRIGGER_JSON=$(printf '%s' "$COMMENTS_JSON" |
+                    jq -c --arg since "$REVIEWED_AT_ISO" --arg cmd_prefix "$BOT_CMD_PREFIX" \
+                        "$JQ_ASKS"'[.[] | select(.created_at > $since and asks_body($cmd_prefix + "-review"))] | sort_by(.created_at) | last // empty' 2>/dev/null)
+            else
+                TRIGGER_JSON=$(printf '%s' "$COMMENTS_JSON" |
+                    jq -c --arg since "$REVIEWED_AT_ISO" --arg cmd_prefix "$BOT_CMD_PREFIX" \
+                        "$JQ_ASKS"'[.[] | select(.created_at > $since and asks_body($cmd_prefix + "-update-review"))] | sort_by(.created_at) | last // empty' 2>/dev/null)
             fi
-            # If a comment triggered this re-review, capture the latest matching
-            # comment's author + body so the worker can stage it as
-            # `.codex-scratch/trigger-comment.md`. Lets the requester's own
-            # framing ("trying to DRY but ended up adding 2k LoC...") shape the
-            # inferred intent and the review's emphasis.
-            if [ "$FORCE_REVIEW" = "true" ]; then
-                if [ "$FORCE_WHOLE_PR" = "true" ]; then
-                    TRIGGER_JSON=$(printf '%s' "$COMMENTS_JSON" |
-                        jq -c --arg since "$REVIEWED_AT_ISO" --arg cmd_prefix "$BOT_CMD_PREFIX" \
-                            "$JQ_ASKS"'[.[] | select(.created_at > $since and asks_body($cmd_prefix + "-review"))] | sort_by(.created_at) | last // empty' 2>/dev/null)
-                else
-                    TRIGGER_JSON=$(printf '%s' "$COMMENTS_JSON" |
-                        jq -c --arg since "$REVIEWED_AT_ISO" --arg cmd_prefix "$BOT_CMD_PREFIX" \
-                            "$JQ_ASKS"'[.[] | select(.created_at > $since and asks_body($cmd_prefix + "-update-review"))] | sort_by(.created_at) | last // empty' 2>/dev/null)
+            if [ -n "$TRIGGER_JSON" ]; then
+                TRIGGER_USER=$(printf '%s' "$TRIGGER_JSON" | jq -r '.user.login // ""')
+                # Trust gate: the slash-command trigger itself is
+                # honored regardless of who posted it (poll-pr-actions's
+                # re-request trigger and external requesters need to keep working), but the
+                # comment's prose only gets staged as
+                # `.codex-scratch/trigger-comment.md` when the commenter
+                # has push access. Otherwise drive-by commenters could
+                # shape intent inference + aggregator on the
+                # auto-approve path.
+                # LIVE (#233): this is lib/auth.sh's trust gate #2 — it
+                # stages the trigger comment's prose into the review, on a
+                # pipeline that ends in `gh pr review --approve`, and the
+                # worker re-verifies REQUESTER_LOGIN but never TRIGGER_USER.
+                # Trigger comments are body-filtered and rare.
+                is_trusted_repo_author_live "$REPO" "$TRIGGER_USER"; TRIGGER_TRUST_RC=$?
+                if [ "$TRIGGER_TRUST_RC" -eq 2 ]; then
+                    # RETRYABLE non-answer → defer this PR: don't run without
+                    # the trusted trigger prose and advance the cutoff past it
+                    # (dropping it). Trigger stays unconsumed → retried next tick.
+                    # Deliberately not rc=3: on a repo this token can't query
+                    # at all, "retried next tick" never ends, and the unconsumed
+                    # trigger also pins FORCE_REVIEW so the PR can't even reach
+                    # the inactivity path (#275). That one honors the trigger
+                    # below and simply stages no prose.
+                    log "$PR_ID: trigger from @$TRIGGER_USER — trust check deferred (API error); retrying next tick"
+                    continue
                 fi
-                if [ -n "$TRIGGER_JSON" ]; then
-                    TRIGGER_USER=$(printf '%s' "$TRIGGER_JSON" | jq -r '.user.login // ""')
-                    # Trust gate: the slash-command trigger itself is
-                    # honored regardless of who posted it (poll-pr-actions's
-                    # re-request trigger and external requesters need to keep working), but the
-                    # comment's prose only gets staged as
-                    # `.codex-scratch/trigger-comment.md` when the commenter
-                    # has push access. Otherwise drive-by commenters could
-                    # shape intent inference + aggregator on the
-                    # auto-approve path.
-                    # LIVE (#233): this is lib/auth.sh's trust gate #2 — it
-                    # stages the trigger comment's prose into the review, on a
-                    # pipeline that ends in `gh pr review --approve`, and the
-                    # worker re-verifies REQUESTER_LOGIN but never TRIGGER_USER.
-                    # Trigger comments are body-filtered and rare.
-                    is_trusted_repo_author_live "$REPO" "$TRIGGER_USER"; TRIGGER_TRUST_RC=$?
-                    if [ "$TRIGGER_TRUST_RC" -eq 2 ]; then
-                        # RETRYABLE non-answer → defer this PR: don't run without
-                        # the trusted trigger prose and advance the cutoff past it
-                        # (dropping it). Trigger stays unconsumed → retried next tick.
-                        # Deliberately not rc=3: on a repo this token can't query
-                        # at all, "retried next tick" never ends, and the unconsumed
-                        # trigger also pins FORCE_REVIEW so the PR can't even reach
-                        # the inactivity path (#275). That one honors the trigger
-                        # below and simply stages no prose.
-                        log "$PR_ID: trigger from @$TRIGGER_USER — trust check deferred (API error); retrying next tick"
-                        continue
-                    fi
-                    if [ "$TRIGGER_TRUST_RC" -eq 0 ]; then
-                        # Capture body now; materialize the file post-skip
-                        # (below) so an unchanged-SHA /srosro-update-review
-                        # never allocates a tempfile only the worker would
-                        # have cleaned up. STATE_DIR/tmp is durable now
-                        # (no PrivateTmp tear-down to mask the leak).
-                        TRIGGER_BODY=$(printf '%s' "$TRIGGER_JSON" | jq -r '.body // ""')
-                        # The re-request poller's auto-trigger carries a human-facing
-                        # attribution note; its marker means "treat as bare command",
-                        # so drop the body — the note must not become requester framing.
-                        case "$TRIGGER_BODY" in *"$BOT_AUTO_TRIGGER_MARKER"*) TRIGGER_BODY="" ;; esac
-                    else
-                        # Covers rc=1 and rc=3 alike — "no VERIFIED push access"
-                        # rather than "no push access", because on a read-only
-                        # repo the answer is unobtainable, not negative (#275).
-                        log "$PR_ID: trigger from @$TRIGGER_USER — not staging trigger-comment.md (no verified push access)"
-                    fi
+                if [ "$TRIGGER_TRUST_RC" -eq 0 ]; then
+                    # Capture body now; materialize the file post-skip
+                    # (below) so an unchanged-SHA /srosro-update-review
+                    # never allocates a tempfile only the worker would
+                    # have cleaned up. STATE_DIR/tmp is durable now
+                    # (no PrivateTmp tear-down to mask the leak).
+                    TRIGGER_BODY=$(printf '%s' "$TRIGGER_JSON" | jq -r '.body // ""')
+                    # The re-request poller's auto-trigger carries a human-facing
+                    # attribution note; its marker means "treat as bare command",
+                    # so drop the body — the note must not become requester framing.
+                    case "$TRIGGER_BODY" in *"$BOT_AUTO_TRIGGER_MARKER"*) TRIGGER_BODY="" ;; esac
+                else
+                    # Covers rc=1 and rc=3 alike — "no VERIFIED push access"
+                    # rather than "no push access", because on a read-only
+                    # repo the answer is unobtainable, not negative (#275).
+                    log "$PR_ID: trigger from @$TRIGGER_USER — not staging trigger-comment.md (no verified push access)"
                 fi
             fi
         fi
