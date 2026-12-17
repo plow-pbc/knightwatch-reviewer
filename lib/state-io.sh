@@ -393,40 +393,18 @@ gh_pause_wait() {
     done
 }
 
-# Producer side: called by gh_api_retry when a `gh api` failure carries GitHub's
-# rate-limit signature. Emits the diagnostic the fleet previously had none of,
-# and stamps the fleet-wide pause.
+# Producer side: called by gh_retry when a gh failure carries GitHub's
+# rate-limit signature, with the throttled response's own headers as
+# gh_limit_headers prints them ("-" when absent). GitHub words the primary and
+# secondary limits identically, so the headers decide, in GitHub's documented
+# order: retry-after wins; remaining=0 waits for that response's reset;
+# otherwise wait a minute. A separate /rate_limit probe cannot classify the trip:
+# it reads only the core and graphql buckets, after the fact.
 #
-# Why it re-queries instead of parsing the 403 body: GitHub words the PRIMARY
-# (hourly bucket spent) and SECONDARY (burst/concurrency/abuse) limits
-# identically — both are "API rate limit exceeded for user ID N". The only thing
-# that tells them apart is live bucket state, so read it:
-#     remaining == 0 → PRIMARY. Pause until that bucket's own reset.
-#     remaining  > 0 → SECONDARY. /rate_limit CANNOT report secondary limits, so
-#                      a rate-limit 403 with budget left IS the secondary signal.
-#                      Pause a short fixed window (GitHub documents ~60s as the
-#                      minimum backoff when no Retry-After is supplied).
-# If /rate_limit can't be reached at all, fall back to the secondary window
-# rather than skipping the pause — an unclassified rate-limit 403 still means
-# "stop calling".
-#
-# Probes ONLY on the transition into a pause. /rate_limit is exempt from PRIMARY
-# accounting, but that exemption does not extend to the secondary limits — which
-# are about request rate and concurrency, and are the case this classifies most
-# often. Without the short-circuit the in-flight tick keeps going after the first
-# 403, so every subsequent failing call would fire its own probe: N failures
-# become 2N requests, ×6 containers, during the exact window GitHub is telling
-# the fleet to back off. Re-stamping would also push the window forward on every
-# late straggler.
+# No early exit on an active pause: two calls in flight can trip together, and
+# the locked merge below keeps the later window, so a 60s fallback published
+# first cannot hide a later primary reset.
 gh_note_rate_limit() {
-    # Cheap exit: an already-paused fleet needs no lock.
-    # (gh_retry refuses before reaching here too, so this covers direct callers.)
-    gh_pause_active && return 0
-
-    # The throttled response's OWN headers, as gh_limit_headers prints them ("-"
-    # when absent). A separate /rate_limit probe cannot classify the trip: it
-    # reads only the core and graphql buckets, after the fact, so a limit on any
-    # other resource (or one that has already rolled over) reads as budget left.
     local remaining="${1:--}" reset="${2:--}" retry_after="${3:--}" resource="${4:--}"
     local now kind until top
     now=$(date +%s)
