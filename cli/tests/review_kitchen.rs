@@ -4,13 +4,13 @@
 
 mod common;
 
+use common::script;
 use knightwatch::kitchen::Kitchen;
 use knightwatch::plan::Plan;
 use knightwatch::review;
 use knightwatch::target::Target;
 use serde_json::{Value, json};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -39,11 +39,6 @@ fn head_only_gh(head: &str) -> impl Fn(&[&str]) -> Result<String, String> + '_ {
         ["pr", "view"] => Ok(format!(r#"{{"headRefOid":"{head}","baseRefName":"main"}}"#)),
         _ => Err("no gh in this test".into()),
     }
-}
-
-fn script(path: &Path, text: &str) {
-    fs::write(path, text).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// A repository standing in for GitHub with PR 7 on it, a home folder, and

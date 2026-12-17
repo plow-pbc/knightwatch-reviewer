@@ -8,7 +8,7 @@ Developers (or AI agents working for them, such as a kitchen sous) reviewing the
 
 ## Quick start
 
-On an Apple Silicon Mac, install the latest release as `~/.local/bin/knightwatch` (a single binary with knightwatch's prompts built in), then keep it current with `~/.local/bin/knightwatch update`. Put `~/.local/bin` on your PATH ahead of `~/.cargo/bin`, so `knightwatch` is the release:
+On an Apple Silicon Mac or x86_64 Linux, install the latest release as `~/.local/bin/knightwatch` (a single binary with knightwatch's prompts built in), then keep it current with `~/.local/bin/knightwatch update`. Put `~/.local/bin` on your PATH ahead of `~/.cargo/bin`, so `knightwatch` is the release:
 
 ```bash
 f=$(mktemp) && curl -q -fsSL https://github.com/plow-pbc/knightwatch-reviewer/releases/latest/download/install.sh -o "$f" && sh "$f"

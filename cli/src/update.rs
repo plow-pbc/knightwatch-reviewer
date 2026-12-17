@@ -9,11 +9,19 @@ use std::process::Command;
 use crate::storage::open_lock;
 
 const REPO: &str = "plow-pbc/knightwatch-reviewer";
-const ASSET: &str = "knightwatch-darwin-arm64";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const TAG_PREFIX: &str = concat!("v", env!("CARGO_PKG_VERSION"), "-");
 /// Held shared by every review and exclusively by `update`.
 const LOCK: &str = "update.lock";
+
+/// The release asset for a platform, named like `uname -sm` lowercased:
+/// knightwatch-darwin-arm64, knightwatch-linux-x86_64.
+pub fn asset_for(os: &str, arch: &str) -> String {
+    match (os, arch) {
+        ("macos", "aarch64") => "knightwatch-darwin-arm64".into(),
+        _ => format!("knightwatch-{os}-{arch}"),
+    }
+}
 
 /// Fetches `url`, into `to` if given, else returning the body.
 pub type Get<'a> = &'a dyn Fn(&str, Option<&Path>) -> Result<String, String>;
@@ -73,28 +81,35 @@ pub fn run(
     if !force && build >= Some(n) {
         return Ok(format!("already current at {VERSION} ({n})"));
     }
+    let asset = asset_for(std::env::consts::OS, std::env::consts::ARCH);
     let base = format!("https://github.com/{REPO}/releases/download/{tag}");
     let sums = get(&format!("{base}/SHA256SUMS"), None)?;
     let want = (sums.lines())
-        .find_map(|l| l.strip_suffix(&format!("  {ASSET}")))
-        .ok_or_else(|| format!("{tag}'s SHA256SUMS has no {ASSET}"))?;
+        .find_map(|l| l.strip_suffix(&format!("  {asset}")))
+        .ok_or_else(|| format!("{tag}'s SHA256SUMS has no {asset}"))?;
     let dir = exe.parent().ok_or("the executable has no folder")?;
     let fail = |e: std::io::Error| format!("couldn't replace {}: {e}", exe.display());
     let tmp = tempfile::Builder::new()
         .prefix(".knightwatch-update")
         .tempfile_in(dir)
         .map_err(fail)?;
-    get(&format!("{base}/{ASSET}"), Some(tmp.path()))?;
-    let out = Command::new("shasum")
-        .args(["-a", "256"])
+    get(&format!("{base}/{asset}"), Some(tmp.path()))?;
+    // Linux has sha256sum in coreutils; macOS has shasum.
+    let sum: &[&str] = if cfg!(target_os = "linux") {
+        &["sha256sum"]
+    } else {
+        &["shasum", "-a", "256"]
+    };
+    let out = Command::new(sum[0])
+        .args(&sum[1..])
         .arg(tmp.path())
         .output();
-    let out = out.map_err(|e| format!("couldn't run shasum: {e}"))?;
+    let out = out.map_err(|e| format!("couldn't run {}: {e}", sum[0]))?;
     let got = String::from_utf8_lossy(&out.stdout);
     let got = got.split_whitespace().next().unwrap_or_default();
     if !out.status.success() || want.is_empty() || got != want {
         return Err(format!(
-            "SHA-256 verification failed for {tag}'s {ASSET}; kept {}",
+            "SHA-256 verification failed for {tag}'s {asset}; kept {}",
             exe.display()
         ));
     }
