@@ -9,7 +9,7 @@
 #   approve_check    — scan issue comments for a trusted /<prefix>-approve and
 #                      submit an APPROVE review (presence-deduped in
 #                      approves-seen.json via the flock-safe state-io seen store).
-#   rerequest_check  — scan the issue timeline for review_requested events
+#   rerequest_check  — scan the enumeration's review_requested events
 #                      targeting $BOT_USER and post a /<prefix>-review trigger,
 #                      watermarked per PR by latest event time in re-request-seen.json.
 set -o pipefail
@@ -62,8 +62,8 @@ approve_check() {
         # converted back here per PR per tick.
         COMMENTS="$BATCHED"
     else
-        # Fallthrough PRs only (the per-repo `gh pr list` path cannot carry the
-        # batched fields — see lib/pr-enumerate.sh). On fetch failure, log loud +
+        # Threads past the 100-comment window only (the enumeration drops their
+        # .comments — see lib/pr-enumerate.sh). On fetch failure, log loud +
         # skip this PR for this tick rather than silently treating "API broken"
         # as "no comments". Pagination correctness lives in lib/gh-comments.sh
         # (shared) so callers can't reinvent the bug.
@@ -157,29 +157,15 @@ Approved on @${USER}'s /${BOT_CMD_PREFIX}-approve request."
 }
 
 # Translate a new GitHub "Re-request review" event into a /<prefix>-review trigger.
+# REVIEW_REQUESTS is the enumeration's list, pre-flattened to {createdAt, login}
+# and pre-filtered to User reviewers (lib/pr-enumerate.sh).
 rerequest_check() {
-    local REPO="$1" PR_NUM="$2" BATCHED="${3:-}" PR_KEY="$1#$2" TIMELINE LATEST LAST_SEEN
-    if [ -n "$BATCHED" ]; then
-        # Already carried by the enumeration, pre-flattened to {createdAt, login}
-        # and pre-filtered to User reviewers (lib/pr-enumerate.sh).
-        LATEST=$(printf '%s' "$BATCHED" | jq -r --arg u "$BOT_USER" \
-            '[.[] | select(.login == $u)] | last | .createdAt // empty') || {
-            log "$PR_KEY: batched review requests unparseable — skipping re-request check this tick"
-            return 0
-        }
-    else
-        # Fetch + detect failure explicitly (same shape as the comment fetch) so a
-        # transient API error is logged + skipped, not silently read as "no event".
-        TIMELINE=$(gh api "repos/$REPO/issues/$PR_NUM/timeline" --paginate 2>/dev/null) || {
-            log "$PR_KEY: timeline fetch failed — skipping re-request check this tick"
-            return 0
-        }
-        # Latest review_requested event targeting our bot user, if any. --paginate
-        # emits one JSON array per page, so slurp (-s) + `add` merges them before
-        # selecting — otherwise a newer event on page 2 is missed.
-        LATEST=$(printf '%s' "$TIMELINE" | jq -s -r --arg u "$BOT_USER" \
-            'add | [.[] | select(.event == "review_requested" and .requested_reviewer.login == $u)] | last | .created_at // empty')
-    fi
+    local REPO="$1" PR_NUM="$2" REVIEW_REQUESTS="$3" PR_KEY="$1#$2" LATEST LAST_SEEN
+    LATEST=$(printf '%s' "$REVIEW_REQUESTS" | jq -r --arg u "$BOT_USER" \
+        '[.[] | select(.login == $u)] | last | .createdAt // empty') || {
+        log "$PR_KEY: review requests unparseable — skipping re-request check this tick"
+        return 0
+    }
     [ -z "$LATEST" ] && return 0
     LAST_SEEN=$(seen_get "$RR_SEEN_FILE" "$PR_KEY")
     # ISO-8601 timestamps compare lexically.
@@ -219,8 +205,7 @@ if gh_pause_active; then
 fi
 
 # enumerate_open_prs_with_poller_inputs: the enumeration carries this tick's comments and
-# review-request events, so the two checks below make ZERO per-PR REST calls on
-# the ORGS path. They used to make two PAGINATED ones each — ~150 requests
+# review-request events, so the two checks below make ZERO per-PR REST calls. They used to make two PAGINATED ones each — ~150 requests
 # across 75 open PRs, every 2 minutes, which kept this poller on the wire for
 # 90s of every 120s and tripped GitHub's secondary (burst) limit hourly.
 ALL_PRS=$(enumerate_open_prs_with_poller_inputs) || { log "enumerate_open_prs_with_poller_inputs failed — skipping this tick"; exit 0; }
@@ -244,13 +229,11 @@ while IFS= read -r PR_JSON; do
         HEAD_SEEN="$HEAD $(date -u +%Y-%m-%dT%H:%M:%SZ)"
         seen_set_value "$HEADS_SEEN_FILE" "$REPO#$PR_NUM" "$HEAD_SEEN"
     fi
-    # `// empty` yields "" for a PR that came via the per-repo `gh pr list`
-    # fallthrough, which cannot carry these fields — that empty string is what
-    # selects the REST path inside each check. A PR with a genuinely empty list
-    # still serializes as "[]", so "no comments" stays distinct from "not
-    # batched" and does not silently fall back to a REST call.
+    # `// empty` yields "" for a PR whose thread outgrew the comment window —
+    # that empty string selects approve_check's REST path. A PR with a genuinely
+    # empty list still serializes as "[]", so "no comments" stays distinct from
+    # "not batched" and does not silently fall back to a REST call.
     BATCHED_COMMENTS=$(echo "$PR_JSON" | jq -c '.comments.nodes // empty')
-    BATCHED_RRS=$(echo "$PR_JSON" | jq -c '.reviewRequests.nodes // empty')
     approve_check "$REPO" "$PR_NUM" "$PR_AUTHOR" "$HEAD" "${HEAD_SEEN#* }" "$BATCHED_COMMENTS"
-    rerequest_check "$REPO" "$PR_NUM" "$BATCHED_RRS"
+    rerequest_check "$REPO" "$PR_NUM" "$(echo "$PR_JSON" | jq -c '.reviewRequests.nodes')"
 done < <(echo "$ALL_PRS" | jq -c '.[]')

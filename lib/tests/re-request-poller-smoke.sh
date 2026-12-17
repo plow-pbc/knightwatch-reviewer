@@ -50,27 +50,13 @@ export MOCK_TIMELINE_FILE="$TMPDIR/timeline.json"
 echo "[]" > "$MOCK_TIMELINE_FILE"
 
 # Stub gh — same shape as the sibling smokes.
-#   pr list --repo X      → [{"number":1}] only for STUB_TRACKED_REPO.
-#   api .../timeline      → cat $MOCK_TIMELINE_FILE.
+#   api graphql q=repo:X  → PR #1 only for STUB_TRACKED_REPO, its review-request
+#                           events taken from $MOCK_TIMELINE_FILE (REST shape).
+#   api graphql q=user:X  → the MOCK_GRAPHQL_<query> fixture.
 #   pr comment ...        → log to STUB_COMMENT_LOG; exit 1 if MOCK_PR_COMMENT_FAIL=1.
 cat > "$HOME/.local/bin/gh" <<'STUB'
 #!/bin/bash
-if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
-    repo=""
-    for ((i=1; i<=$#; i++)); do
-        if [ "${!i}" = "--repo" ]; then
-            j=$((i+1))
-            repo="${!j}"
-            break
-        fi
-    done
-    echo "PR_LIST repo=$repo" >> "${STUB_PR_LIST_LOG:-/dev/null}"
-    if [ "$repo" = "${STUB_TRACKED_REPO:-test-org/probe-repo}" ]; then
-        echo '[{"number":1}]'
-    else
-        echo '[]'
-    fi
-elif [ "$1" = "pr" ] && [ "$2" = "comment" ]; then
+if [ "$1" = "pr" ] && [ "$2" = "comment" ]; then
     repo="" body=""
     for ((i=1; i<=$#; i++)); do
         if [ "${!i}" = "--repo" ]; then
@@ -83,15 +69,30 @@ elif [ "$1" = "pr" ] && [ "$2" = "comment" ]; then
     [ -n "${MOCK_PR_COMMENT_FAIL:-}" ] && exit 1
     echo "https://github.com/$repo/issues/1#issuecomment-fake"
 elif [ "$1" = "api" ] && [ "$2" = "graphql" ]; then
-    # The ORGS/batched enumeration path. Logged separately from REST so the
-    # batched scenario can assert that NO per-PR REST call was made while the
-    # graphql enumeration itself obviously still happens.
+    # The enumeration. Logged separately from REST so the batched scenario can
+    # assert that NO per-PR REST call was made while the graphql enumeration
+    # itself obviously still happens.
     q=""
     for ((i=1; i<=$#; i++)); do
         if [ "${!i}" = "-F" ]; then
             j=$((i+1)); case "${!j}" in q=*) q="${!j#q=}" ;; esac
         fi
     done
+    if [[ "$q" == repo:* ]]; then
+        repo="${q#repo:}"; repo="${repo%% *}"
+        echo "PR_LIST repo=$repo" >> "${STUB_PR_LIST_LOG:-/dev/null}"
+        if [ "$repo" != "${STUB_TRACKED_REPO:-test-org/probe-repo}" ]; then
+            echo '{"data":{"search":{"nodes":[]}}}'; exit 0
+        fi
+        # A timeline fixture of the literal token FAIL simulates an API outage
+        # (file-content sentinel — MOCK_TIMELINE_FILE reliably reaches the stub).
+        [ "$(cat "$MOCK_TIMELINE_FILE" 2>/dev/null)" = "FAIL" ] && { echo "graphql API down" >&2; exit 1; }
+        jq -c --arg r "$repo" '{data: {search: {nodes: [{number: 1, repository: {nameWithOwner: $r},
+            comments: {nodes: []},
+            timelineItems: {nodes: [.[] | select(.event == "review_requested")
+                | {createdAt: .created_at, requestedReviewer: .requested_reviewer}]}}]}}}' "$MOCK_TIMELINE_FILE"
+        exit 0
+    fi
     fixture_var="MOCK_GRAPHQL_${q//[^A-Za-z0-9]/_}"
     eval "fixture=\${$fixture_var:-}"
     if [ -n "$fixture" ]; then echo "$fixture"; else echo '{"data":{"search":{"nodes":[]}}}'; fi
@@ -105,17 +106,7 @@ elif [ "$1" = "api" ]; then
         echo "admin"
         exit 0
     fi
-    # poll-pr-actions.sh also runs the approve check, which fetches issue
-    # comments — return an empty list for those so the approve path no-ops;
-    # serve the timeline fixture for the re-request path.
-    if printf '%s ' "$@" | grep -q '/timeline'; then
-        # A timeline fixture of the literal token FAIL simulates a fetch outage
-        # (file-content sentinel — MOCK_TIMELINE_FILE reliably reaches the stub).
-        [ "$(cat "$MOCK_TIMELINE_FILE" 2>/dev/null)" = "FAIL" ] && { echo "timeline API down" >&2; exit 1; }
-        cat "$MOCK_TIMELINE_FILE"
-    else
-        echo '[]'
-    fi
+    echo '[]'
 fi
 STUB
 chmod +x "$HOME/.local/bin/gh"
@@ -176,9 +167,13 @@ cat > "$MOCK_TIMELINE_FILE" <<'TL'
 [{"event":"review_requested","requested_reviewer":{"login":"srosro"},"created_at":"2026-04-29T10:00:00Z"}]
 TL
 echo '{}' > "$SEEN_FILE"
+: > "$STUB_API_LOG"
 run_poller
 n=$(count_comments)
 [ "$n" -eq 1 ] || { echo "FAIL scenario 2: expected 1 comment, got $n"; cat "$STUB_COMMENT_LOG"; exit 1; }
+# A repo outside ORGS gets its poller inputs from the search too: per-PR REST
+# reads here were the fleet's largest steady spend of the shared core budget.
+grep -qE '/timeline|/comments' "$STUB_API_LOG" && { echo "FAIL scenario 2: per-PR REST read for a non-ORGS repo"; cat "$STUB_API_LOG"; exit 1; }
 # The body carries the bare command (first line, so it still triggers), a
 # human-facing attribution note, AND the auto-trigger marker. The marker is
 # load-bearing: review.sh treats a marker-bearing trigger as a bare command and
@@ -236,8 +231,8 @@ echo '{}' > "$SEEN_FILE"
 STUB_TRACKED_REPO="canonical/repo" run_poller
 grep -q 'PR_LIST repo=canonical/repo' "$STUB_PR_LIST_LOG" || { echo "FAIL scenario 6: canonical repos.conf not honored"; cat "$STUB_PR_LIST_LOG"; exit 1; }
 
-# Scenario 7: timeline fetch failure → log + skip, no trigger, seen NOT advanced.
-echo "  scenario 7: timeline fetch fails — log + skip, no trigger, retried next tick..."
+# Scenario 7: enumeration failure → log + skip, no trigger, seen NOT advanced.
+echo "  scenario 7: enumeration fails — log + skip, no trigger, retried next tick..."
 # Restore the probe-repo override (scenario 6 created a repos.conf + cleared
 # config.env to test the canonical path) so enumerate finds the PR and actually
 # reaches rerequest_check.
@@ -248,7 +243,7 @@ echo "FAIL" > "$MOCK_TIMELINE_FILE"     # sentinel: stub treats this as a fetch 
 run_poller
 n=$(count_comments)
 [ "$n" -eq 0 ] || { echo "FAIL scenario 7: expected 0 triggers on timeline-fetch failure, got $n"; cat "$STUB_COMMENT_LOG"; exit 1; }
-grep -q "timeline fetch failed — skipping re-request check this tick" "$LOG_FILE" || { echo "FAIL scenario 7: expected timeline-fetch-failure log line"; cat "$LOG_FILE"; exit 1; }
+grep -q "enumerate_open_prs_with_poller_inputs failed — skipping this tick" "$LOG_FILE" || { echo "FAIL scenario 7: expected enumeration-failure log line"; cat "$LOG_FILE"; exit 1; }
 [ -z "$(jq -r '."test-org/probe-repo#1" // empty' "$SEEN_FILE")" ] || { echo "FAIL scenario 7: seen advanced despite fetch failure"; cat "$SEEN_FILE"; exit 1; }
 # Recovery: real event back + healthy fetch posts the trigger — proves not lost.
 cat > "$MOCK_TIMELINE_FILE" <<'TL'
@@ -261,9 +256,8 @@ n=$(count_comments)
 # Scenario 8: BATCHED path — the enumeration carries the review-request events
 # and the comments, so the tick makes ZERO per-PR REST calls. Asserting on call
 # ABSENCE is the whole point of the change: the trigger still posts, but nothing
-# hits /timeline or /comments. All seven scenarios above ride the per-repo
-# `gh pr list` fallthrough (test-org is not an ORG), which is the REST path —
-# so they cover the fallback and this covers the batched one.
+# hits /timeline or /comments. The seven scenarios above ride the repo: search
+# (test-org is not an ORG); this one rides the user: search and the approve half.
 echo "  scenario 8: batched inputs — trigger posted with no per-PR REST call..."
 rm -f "$STATE_DIR/repos.conf"
 # ORGS makes enumerate take the graphql branch; the stub serves the fixture.
@@ -304,4 +298,4 @@ n=$(count_comments)
 [ "$n" -eq 0 ] || { echo "FAIL scenario 8: batched path re-triggered an already-seen event, got $n"; exit 1; }
 [ ! -s "$STUB_APPROVE_LOG" ] || { echo "FAIL scenario 8: re-approved an already-seen comment — the databaseId seen-key is not deduping"; cat "$STUB_APPROVE_LOG"; exit 1; }
 
-echo "  PASS (8 scenarios: empty-timeline-respects-override, new-event-triggers, already-seen-deduped, non-bot-ignored, post-failure-no-seen-advance, canonical-repos.conf-path, timeline-fetch-failure-retries, batched-inputs-no-rest-calls)"
+echo "  PASS (8 scenarios: empty-timeline-respects-override, new-event-triggers, already-seen-deduped, non-bot-ignored, post-failure-no-seen-advance, canonical-repos.conf-path, enumeration-failure-retries, batched-inputs-no-rest-calls)"

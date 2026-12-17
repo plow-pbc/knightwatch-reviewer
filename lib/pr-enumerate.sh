@@ -1,29 +1,22 @@
 #!/usr/bin/env bash
 # Sourceable helper for enumerating open PRs across all tracked repos in
-# one batched pass per owner instead of one gh pr list per repo.
+# one batched GraphQL search per owner instead of one gh pr list per repo.
 #
 # Pre-conditions: caller has already sourced lib/tracked-repos.sh, so
 # REPOS=(…) and ORGS=(…) are in scope.
 #
 # enumerate_open_prs
-#   For each owner in ORGS (reviewed in FULL):
-#       paginated gh api graphql search(user:OWNER is:pr is:open
-#       archived:false) — one batched search per owner per tick (NOT a
-#       per-repo fan-out), returns every non-archived open PR.
-#   For each entry in REPOS whose owner is NOT in ORGS:
-#       gh pr list --repo OWNER/NAME --json … — fallthrough for
-#       partially-tracked owners (an owner NOT in ORGS).
-#   Concatenates results with NO post-filter: ORGS owners are reviewed in
-#   FULL (every result is wanted), and the per-repo path only fetches the
-#   explicit non-ORGS REPOS entries — so nothing untracked is ever fetched.
+#   One paginated gh api graphql search per scope: user:OWNER for each ORGS
+#   owner (reviewed in FULL), repo:OWNER/NAME for each REPOS entry whose owner
+#   is NOT in ORGS (partially-tracked owners). Concatenates results with NO
+#   post-filter, so nothing untracked is ever fetched.
 #
 # On success: prints one JSON array on stdout (possibly empty), exits 0.
 # Output shape per element:
 #   {"repository":{"nameWithOwner":"owner/name"},
 #    "number":N, "title":"…", "headRefName":"…", "headRefOid":"…", "baseRefName":"…", "updatedAt":"…",
 #    "changedFiles":N, "author":{"login":"…"}}
-#   enumerate_open_prs_with_poller_inputs additionally carries, on the
-#   ORGS/graphql path only:
+#   enumerate_open_prs_with_poller_inputs additionally carries:
 #    "comments":{"nodes":[{"id":N,"body":"…","user":{"login":"…"}}]},
 #    "reviewRequests":{"nodes":[{"createdAt":"…","login":"…"}]}
 #   Comments are emitted in the REST shape the approve poller already reads —
@@ -32,18 +25,8 @@
 #   everything once), and a Bot author's login carries the REST `<name>[bot]`
 #   spelling that is_bot_account matches.
 #   A thread longer than the 100-comment connection maximum drops .comments
-#   entirely rather than returning a silent tail — the PR then takes the same
-#   REST fallback as a fallthrough entry.
-#
-#   The per-repo `gh pr list` fallthrough never carries them, and the reason is
-#   SHAPE, not capability: `comments` and `reviewRequests` ARE valid
-#   `gh pr list --json` fields, but the wrong ones. Its `comments[].id` is the
-#   GraphQL node id, not the REST databaseId the approve seen-key is built from
-#   — carrying them on this path would silently key the seen-store on a different id space
-#   and re-approve everything once. And its `reviewRequests` is the CURRENT
-#   pending reviewer set with no createdAt, so it cannot drive a watermark that
-#   exists to tell a new request from an old one. Their absence is the
-#   documented signal that sends poll-pr-actions.sh back to the REST helpers.
+#   entirely rather than returning a silent tail — the PR then takes the REST
+#   comment fallback in poll-pr-actions.sh.
 # On any underlying gh failure: exits non-zero, prints nothing — mirrors
 # fetch_issue_comments' contract so callers stay on the existing
 # `|| { log; continue; }` short-circuit.
@@ -54,8 +37,8 @@
 # against GitHub's 5000/hr per-user GraphQL quota, causing recurring
 # exhaustion (plow-pbc/plow#642's "review aborted before completion" was
 # one instance). The ORG-batched search collapses the 39 plow-pbc +
-# srosro repos into 1 call per owner (~3 pts each), keeping owners not in ORGS on
-# per-repo because those orgs are only partially tracked.
+# srosro repos into 1 call per owner (~3 pts each); owners not in ORGS get one
+# repo-scoped search per tracked repo because they are only partially tracked.
 
 # The poller's two per-PR inputs ride along ONLY when asked for. They replace
 # two PAGINATED REST calls per PR per tick in poll-pr-actions.sh — ~150 requests
@@ -160,34 +143,30 @@ enumerate_open_prs_with_poller_inputs() { _enumerate_open_prs "$_ENUMERATE_POLLE
 
 _enumerate_open_prs() {
     local extra_fields="$1"
-    local pieces=() owner repo raw nodes query
-    declare -A _seen_owners=()
+    local pieces=() scopes=() scope repo raw nodes query after
+    declare -A _seen_scopes=()
     query=$(_enumerate_graphql_query "$extra_fields")
 
-    # 1. ORGS-batched path: paginated graphql search per ORGS owner. ORGS are
-    #    reviewed in FULL, so one batched search per owner per tick covers the
-    #    whole org — it does NOT fan out per-repo (that would scale gh-quota
-    #    cost with org size on every poll). Paged (not just first:100) because
-    #    whole-org coverage of a >100-open-PR owner would otherwise miss page 2;
-    #    bounded by GitHub's 1000-result search cap (far past our operating
-    #    point). archived:false mirrors org-sync's `--no-archived` (never review
-    #    an archived repo's stale PRs); it does NOT mirror `--source`, so an
-    #    org-owned fork's PR is in scope — intended/harmless at our operating
-    #    point, and `fork:false` is NOT usable (the issues index free-texts it,
-    #    zeroing results — verified against the live API).
-    local after
-    for owner in "${ORGS[@]}"; do
-        [ -n "${_seen_owners[$owner]:-}" ] && continue
-        _seen_owners[$owner]=1
+    # One paginated graphql search per scope: `user:OWNER` for each ORGS owner
+    # (reviewed in FULL, so a whole org costs one search, not a per-repo
+    # fan-out), `repo:OWNER/NAME` for each REPOS entry whose owner is not in
+    # ORGS (those owners are only partially tracked). Both go through the same
+    # query, so every PR carries the poller fields — a repo-scoped PR used to
+    # come from `gh pr list`, which cannot, and cost poll-pr-actions.sh two
+    # paginated REST reads per PR per tick. Paged because a >100-open-PR scope
+    # would otherwise miss page 2; bounded by GitHub's 1000-result search cap.
+    # archived:false mirrors org-sync's `--no-archived`; it does NOT mirror
+    # `--source`, so an org-owned fork's PR is in scope, and `fork:false` is
+    # NOT usable (the issues index free-texts it, zeroing results).
+    for scope in "${ORGS[@]}"; do scopes+=("user:$scope"); done
+    for repo in "${REPOS[@]}"; do owner_in_orgs "${repo%%/*}" || scopes+=("repo:$repo"); done
+    for scope in "${scopes[@]}"; do
+        [ -n "${_seen_scopes[$scope]:-}" ] && continue
+        _seen_scopes[$scope]=1
         after=""
         while :; do
-            if [ -n "$after" ]; then
-                raw=$(gh api graphql -F q="user:${owner} is:pr is:open archived:false" \
-                        -F after="$after" -f query="$query" 2>/dev/null) || return 1
-            else
-                raw=$(gh api graphql -F q="user:${owner} is:pr is:open archived:false" \
-                        -f query="$query" 2>/dev/null) || return 1
-            fi
+            raw=$(gh api graphql -F q="$scope is:pr is:open archived:false" \
+                    ${after:+-F} ${after:+"after=$after"} -f query="$query" 2>/dev/null) || return 1
             if [ -n "$extra_fields" ]; then
                 # Flatten timelineItems -> reviewRequests so no consumer has to
                 # reach through the GraphQL union shape. A request targeting a
@@ -220,25 +199,6 @@ _enumerate_open_prs() {
         done
     done
 
-    # 2. Per-repo fallthrough for manual entries in non-ORGS namespaces.
-    for repo in "${REPOS[@]}"; do
-        owner="${repo%%/*}"
-        owner_in_orgs "$owner" && continue
-        if ! raw=$(gh pr list --repo "$repo" \
-                --json number,title,headRefName,headRefOid,baseRefName,updatedAt,changedFiles,author \
-                --state open --limit 200 2>/dev/null); then
-            return 1
-        fi
-        # gh pr list omits the repository field — re-inject it so the
-        # output shape matches the graphql branch.
-        nodes=$(printf '%s' "$raw" | jq -c --arg r "$repo" \
-            'map(. + {repository: {nameWithOwner: $r}})') || return 1
-        pieces+=("$nodes")
-    done
-
-    # 3. Concat all pieces. No post-filter needed: an ORGS owner is reviewed
-    #    in FULL (every result is wanted), and the per-repo fallthrough only
-    #    fetches explicit REPOS entries — so nothing untracked is ever fetched.
     if [ ${#pieces[@]} -eq 0 ]; then
         echo "[]"
         return 0
