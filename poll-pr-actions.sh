@@ -157,12 +157,10 @@ Approved on @${USER}'s /${BOT_CMD_PREFIX}-approve request."
 }
 
 # Translate a new GitHub "Re-request review" event into a /<prefix>-review trigger.
-# REVIEW_REQUESTS is the enumeration's list, pre-flattened to {createdAt, login}
-# and pre-filtered to User reviewers (lib/pr-enumerate.sh).
 rerequest_check() {
-    local REPO="$1" PR_NUM="$2" REVIEW_REQUESTS="$3" PR_KEY="$1#$2" LATEST LAST_SEEN
-    LATEST=$(printf '%s' "$REVIEW_REQUESTS" | jq -r --arg u "$BOT_USER" \
-        '[.[] | select(.login == $u)] | last | .createdAt // empty') || {
+    local REPO="$1" PR_NUM="$2" PR_KEY="$1#$2" LATEST LAST_SEEN
+    LATEST=$(printf '%s' "$3" | jq -r --arg u "$BOT_USER" \
+        '[.reviewRequests.nodes[] | select(.login == $u)] | last | .createdAt // empty') || {
         log "$PR_KEY: review requests unparseable — skipping re-request check this tick"
         return 0
     }
@@ -235,5 +233,5 @@ while IFS= read -r PR_JSON; do
     # "not batched" and does not silently fall back to a REST call.
     BATCHED_COMMENTS=$(echo "$PR_JSON" | jq -c '.comments.nodes // empty')
     approve_check "$REPO" "$PR_NUM" "$PR_AUTHOR" "$HEAD" "${HEAD_SEEN#* }" "$BATCHED_COMMENTS"
-    rerequest_check "$REPO" "$PR_NUM" "$(echo "$PR_JSON" | jq -c '.reviewRequests.nodes')"
+    rerequest_check "$REPO" "$PR_NUM" "$PR_JSON"
 done < <(echo "$ALL_PRS" | jq -c '.[]')

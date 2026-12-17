@@ -144,7 +144,6 @@ enumerate_open_prs_with_poller_inputs() { _enumerate_open_prs "$_ENUMERATE_POLLE
 _enumerate_open_prs() {
     local extra_fields="$1"
     local pieces=() scopes=() scope repo raw nodes query after
-    declare -A _seen_scopes=()
     query=$(_enumerate_graphql_query "$extra_fields")
 
     # One paginated graphql search per scope: `user:OWNER` for each ORGS owner
@@ -161,8 +160,6 @@ _enumerate_open_prs() {
     for scope in "${ORGS[@]}"; do scopes+=("user:$scope"); done
     for repo in "${REPOS[@]}"; do owner_in_orgs "${repo%%/*}" || scopes+=("repo:$repo"); done
     for scope in "${scopes[@]}"; do
-        [ -n "${_seen_scopes[$scope]:-}" ] && continue
-        _seen_scopes[$scope]=1
         after=""
         while :; do
             raw=$(gh api graphql -F q="$scope is:pr is:open archived:false" \

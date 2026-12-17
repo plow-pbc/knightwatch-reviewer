@@ -51,7 +51,7 @@ echo "[]" > "$MOCK_TIMELINE_FILE"
 
 # Stub gh — same shape as the sibling smokes.
 #   api graphql q=repo:X  → PR #1 only for STUB_TRACKED_REPO, its review-request
-#                           events taken from $MOCK_TIMELINE_FILE (REST shape).
+#                           review-request events taken from $MOCK_TIMELINE_FILE.
 #   api graphql q=user:X  → the MOCK_GRAPHQL_<query> fixture.
 #   pr comment ...        → log to STUB_COMMENT_LOG; exit 1 if MOCK_PR_COMMENT_FAIL=1.
 cat > "$HOME/.local/bin/gh" <<'STUB'
@@ -88,9 +88,7 @@ elif [ "$1" = "api" ] && [ "$2" = "graphql" ]; then
         # (file-content sentinel — MOCK_TIMELINE_FILE reliably reaches the stub).
         [ "$(cat "$MOCK_TIMELINE_FILE" 2>/dev/null)" = "FAIL" ] && { echo "graphql API down" >&2; exit 1; }
         jq -c --arg r "$repo" '{data: {search: {nodes: [{number: 1, repository: {nameWithOwner: $r},
-            comments: {nodes: []},
-            timelineItems: {nodes: [.[] | select(.event == "review_requested")
-                | {createdAt: .created_at, requestedReviewer: .requested_reviewer}]}}]}}}' "$MOCK_TIMELINE_FILE"
+            comments: {nodes: []}, timelineItems: {nodes: .}}]}}}' "$MOCK_TIMELINE_FILE"
         exit 0
     fi
     fixture_var="MOCK_GRAPHQL_${q//[^A-Za-z0-9]/_}"
@@ -134,6 +132,11 @@ REPOS=("test-org/probe-repo")
 CONF
 export STUB_TRACKED_REPO="test-org/probe-repo"
 
+mock_request() {   # mock_request LOGIN CREATED_AT — one review-request event
+    jq -cn --arg login "$1" --arg at "$2" \
+        '[{createdAt: $at, requestedReviewer: {login: $login}}]' > "$MOCK_TIMELINE_FILE"
+}
+
 run_poller() {
     : > "$STUB_APPROVE_LOG"
     : > "$STUB_PR_LIST_LOG"
@@ -163,9 +166,7 @@ grep -q 'PR_LIST repo=cncorp/plow' "$STUB_PR_LIST_LOG" && { echo "FAIL scenario 
 
 # Scenario 2: new review_requested for BOT_USER → 1 trigger, seen advances.
 echo "  scenario 2: new review_requested for BOT_USER — 1 trigger posted, seen advances..."
-cat > "$MOCK_TIMELINE_FILE" <<'TL'
-[{"event":"review_requested","requested_reviewer":{"login":"srosro"},"created_at":"2026-04-29T10:00:00Z"}]
-TL
+mock_request srosro 2026-04-29T10:00:00Z
 echo '{}' > "$SEEN_FILE"
 : > "$STUB_API_LOG"
 run_poller
@@ -196,9 +197,7 @@ n=$(count_comments)
 
 # Scenario 4: review_requested targeting a non-BOT user → ignored.
 echo "  scenario 4: review_requested for non-BOT user — ignored..."
-cat > "$MOCK_TIMELINE_FILE" <<'TL'
-[{"event":"review_requested","requested_reviewer":{"login":"someone-else"},"created_at":"2026-04-29T11:00:00Z"}]
-TL
+mock_request someone-else 2026-04-29T11:00:00Z
 echo '{}' > "$SEEN_FILE"
 run_poller
 n=$(count_comments)
@@ -207,9 +206,7 @@ n=$(count_comments)
 # Scenario 5: gh pr comment fails → no seen advance, so a retry on the
 # next tick re-attempts the post.
 echo "  scenario 5: gh pr comment fails — no seen advance, retry on next tick..."
-cat > "$MOCK_TIMELINE_FILE" <<'TL'
-[{"event":"review_requested","requested_reviewer":{"login":"srosro"},"created_at":"2026-04-29T12:00:00Z"}]
-TL
+mock_request srosro 2026-04-29T12:00:00Z
 echo '{}' > "$SEEN_FILE"
 MOCK_PR_COMMENT_FAIL=1 run_poller
 seen=$(jq -r '."test-org/probe-repo#1" // empty' "$SEEN_FILE")
@@ -246,9 +243,7 @@ n=$(count_comments)
 grep -q "enumerate_open_prs_with_poller_inputs failed — skipping this tick" "$LOG_FILE" || { echo "FAIL scenario 7: expected enumeration-failure log line"; cat "$LOG_FILE"; exit 1; }
 [ -z "$(jq -r '."test-org/probe-repo#1" // empty' "$SEEN_FILE")" ] || { echo "FAIL scenario 7: seen advanced despite fetch failure"; cat "$SEEN_FILE"; exit 1; }
 # Recovery: real event back + healthy fetch posts the trigger — proves not lost.
-cat > "$MOCK_TIMELINE_FILE" <<'TL'
-[{"event":"review_requested","requested_reviewer":{"login":"srosro"},"created_at":"2026-04-29T11:00:00Z"}]
-TL
+mock_request srosro 2026-04-29T11:00:00Z
 run_poller
 n=$(count_comments)
 [ "$n" -eq 1 ] || { echo "FAIL scenario 7: expected 1 trigger on recovery tick, got $n (event lost after transient failure)"; cat "$STUB_COMMENT_LOG"; exit 1; }
@@ -272,18 +267,14 @@ echo '{}' > "$SEEN_FILE"
 # Head "h" was current before carol's 11:59 comment, so the approve applies —
 # which also proves the batched comment carries its created_at.
 echo '{"test-org/probe-repo#1":"h 2026-04-29T11:00:00Z"}' > "$HEADS_SEEN_FILE"
-echo "FAIL" > "$MOCK_TIMELINE_FILE"   # any REST timeline fetch would now error out loud
 : > "$STUB_API_LOG"
 run_poller
 n=$(count_comments)
 [ "$n" -eq 1 ] || { echo "FAIL scenario 8: expected 1 trigger from batched data, got $n"; cat "$STUB_COMMENT_LOG"; cat "$LOG_FILE"; exit 1; }
 grep -q '/timeline' "$STUB_API_LOG" && { echo "FAIL scenario 8: made a REST timeline call despite batched data — the fan-out this change removes is still happening"; cat "$STUB_API_LOG"; exit 1; }
 grep -q '/comments' "$STUB_API_LOG" && { echo "FAIL scenario 8: made a REST comments call despite batched data"; cat "$STUB_API_LOG"; exit 1; }
-# The fence against losing the batched path lives in the two call-absence
-# asserts above plus the trigger count: with the timeline stub armed to the FAIL
-# sentinel, calling enumerate_open_prs instead of
-# enumerate_open_prs_with_poller_inputs at the poll-loop call site sends this
-# scenario to 0 triggers. Verified by mutation.
+# The trigger count fences the batched path: the lean enumerate_open_prs at the
+# poll-loop call site carries no reviewRequests, so this scenario gets 0 triggers.
 seen=$(jq -r '."test-org/probe-repo#1" // empty' "$SEEN_FILE")
 [ "$seen" = "2026-04-29T12:00:00Z" ] || { echo "FAIL scenario 8: seen watermark not advanced from batched event (got [$seen])"; cat "$SEEN_FILE"; exit 1; }
 # The APPROVE half of the batched path, end to end. Without this, swapping
