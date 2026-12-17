@@ -116,6 +116,8 @@ refresh_queue() {
         log "Failed to enumerate open PRs (batched graphql or per-repo fallthrough — see prior errors)"
         return 0
     }
+    # Closed PRs leave their comments cache behind; an idle open PR just refetches.
+    find "$STATE_DIR/comments-cache" -type f -mtime +14 -delete 2>/dev/null || true
     # No early empty-list return: an empty ALL_PRS yields zero specs below
     # (jq '.[]' on [] emits nothing), and the single tail write handles the
     # 0-eligible case — one writer, not two copies of the same empty write.
