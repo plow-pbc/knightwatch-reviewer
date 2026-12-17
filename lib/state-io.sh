@@ -285,12 +285,6 @@ gh_probe_buckets() {
     return 0
 }
 
-# Render a bucket figure for a human: an unmeasured value prints as `?`, never
-# as -1, so an operator reading an incident log can tell "we could not measure
-# the buckets" from a real reading. Distinguishing exactly those two is the whole
-# point of the trip diagnostic, and a failed probe is its likely path.
-gh_bucket_txt() { [ "${1:--1}" -ge 0 ] 2>/dev/null && printf '%s' "$1" || printf '?'; }
-
 # Periodic headroom + attribution, and a WARNING while there is still budget to
 # act on. /rate_limit does not consume quota, so the probe is free; `timeout … gh`
 # execs the binary so this can neither recurse into the seam nor tally itself.
@@ -425,32 +419,26 @@ gh_pause_wait() {
 # the fleet to back off. Re-stamping would also push the window forward on every
 # late straggler.
 gh_note_rate_limit() {
-    # Cheap exit: an already-paused fleet needs neither the probe nor the lock.
+    # Cheap exit: an already-paused fleet needs no lock.
     # (gh_retry refuses before reaching here too, so this covers direct callers.)
     gh_pause_active && return 0
 
+    # The throttled response's OWN headers, as gh_limit_headers prints them ("-"
+    # when absent). A separate /rate_limit probe cannot classify the trip: it
+    # reads only the core and graphql buckets, after the fact, so a limit on any
+    # other resource (or one that has already rolled over) reads as budget left.
+    local remaining="${1:--}" reset="${2:--}" retry_after="${3:--}" resource="${4:--}"
     local now kind until top
     now=$(date +%s)
-    # Read the tally BEFORE the probe and the lock — it is pure filesystem work,
-    # and a trip is exactly when "what were we spending it on?" is worth naming.
+    # Read the tally BEFORE the lock — it is pure filesystem work, and a trip is
+    # exactly when "what were we spending it on?" is worth naming.
     top=$(gh_top_callers 3)
-    # PROBE OUTSIDE THE LOCK. It is the only slow thing here — a network call,
-    # made during a 403 cascade, when GitHub is most likely degraded and it can
-    # stall. Holding a lock across it would block every sibling behind whoever
-    # got there first, freezing workers that hold PR locks: a fleet-wide stall
-    # caused by the code meant to back off gracefully. Probing unlocked costs
-    # nothing extra — siblings already probe independently — and leaves the
-    # critical section below as pure filesystem work.
-    #
-    # `timeout … gh`, not `command gh`: timeout EXECS the binary, so the seam
-    # function is bypassed the same way, and it can't outlive its bound.
-    gh_probe_buckets || true   # sentinels are set either way; unknown => secondary
-    # An unknown bucket falls through to the secondary window deliberately: it is
-    # the shorter, safer pause to be wrong with.
-    if [ "$GH_BUCKET_CORE_REM" = 0 ]; then
-        kind="primary/core"; until="$GH_BUCKET_CORE_RESET"
-    elif [ "$GH_BUCKET_GQL_REM" = 0 ]; then
-        kind="primary/graphql"; until="$GH_BUCKET_GQL_RESET"
+    # GitHub's documented order: honor retry-after; else a spent bucket
+    # (remaining 0) waits for its reset; else wait a minute (secondary).
+    if [ "$retry_after" -ge 0 ] 2>/dev/null; then
+        kind="retry-after/$resource"; until=$(( now + retry_after ))
+    elif [ "$remaining" = 0 ]; then
+        kind="primary/$resource"; until="$reset"
     else
         kind="secondary"; until=$(( now + ${GH_SECONDARY_PAUSE_SECS:-60} ))
     fi
@@ -498,7 +486,7 @@ gh_note_rate_limit() {
             log "gh rate limit ($kind) — a sibling already published a longer pause (until epoch $existing); keeping it"
             exit 0
         fi
-        log "gh rate limit ($kind) — core=$(gh_bucket_txt "$GH_BUCKET_CORE_REM")/$(gh_bucket_txt "$GH_BUCKET_CORE_LIM") graphql=$(gh_bucket_txt "$GH_BUCKET_GQL_REM")/$(gh_bucket_txt "$GH_BUCKET_GQL_LIM") remaining; pausing the FLEET $(( until - now ))s (until epoch $until)${top:+ — top callers: $top}"
+        log "gh rate limit ($kind) — response headers: resource=$resource remaining=$remaining reset=$reset retry-after=$retry_after; pausing the FLEET $(( until - now ))s (until epoch $until)${top:+ — top callers: $top}"
         # IN PLACE, never temp+rename. A rename gives the path a new inode, and
         # docker pins a file bind-mount to the source inode — so every container
         # would keep reading the pre-write one, silently, forever. (Same property

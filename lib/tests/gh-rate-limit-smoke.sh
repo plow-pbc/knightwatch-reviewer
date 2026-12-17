@@ -9,9 +9,10 @@
 #
 # The load-bearing behaviors, in the order they matter:
 #   1. A rate-limit 403 stamps a pause (it no longer passes silently).
-#   2. Primary vs secondary are told apart by live bucket state, not by the 403
-#      text — GitHub words both identically. Primary waits for the real reset;
-#      secondary (invisible to /rate_limit) waits a short fixed window.
+#   2. Primary vs secondary are told apart by the throttled response's own
+#      headers, not by the 403 text — GitHub words both identically. Retry-after
+#      wins; remaining=0 waits for that response's reset; otherwise (secondary)
+#      a short fixed window.
 #   3. The pause is FLEET-WIDE, not per-account. One shared PAT means a
 #      per-WORKER_ID pause would leave the other containers hammering.
 #   4. A non-rate-limit failure must NOT pause — that would take the fleet down
@@ -32,7 +33,9 @@ mkdir -p "$STATE_DIR" "$TMP/bin"
 export PATH="$TMP/bin:$PATH"
 
 # `gh` shim. GH_SHIM_BUCKETS is the TSV /rate_limit answer; GH_SHIM_ERR is the
-# stderr text of the failing call. Any non-rate_limit invocation fails.
+# stderr text of the failing call; GH_SHIM_HDRS are the failing response's
+# headers, traced the way GH_DEBUG=api prints them. Any non-rate_limit
+# invocation fails.
 cat > "$TMP/bin/gh" <<'SHIM'
 #!/usr/bin/env bash
 [ -n "${GH_SHIM_CALL_LOG:-}" ] && echo "$*" >> "$GH_SHIM_CALL_LOG"
@@ -67,6 +70,14 @@ done
 # where the quota drain lives, and without this the shim could only ever
 # exercise its failure branches.
 [ -n "${GH_SHIM_OK:-}" ] && exit 0
+if [ "${GH_DEBUG:-}" = api ]; then
+    {
+        printf '* Request at 2026-12-17 09:09:10 -0800 PST\n> GET /%s HTTP/1.1\n> Authorization: token ████\n\n' "$2"
+        printf '< HTTP/2.0 403 Forbidden\n'
+        [ -n "${GH_SHIM_HDRS:-}" ] && printf '%s\n' "$GH_SHIM_HDRS" | sed 's/^/< /; s/$/\r/'
+        printf '\n{"message":"API rate limit exceeded for user ID 95421."}\n\n* Request took 120ms\n'
+    } >&2
+fi
 printf '%s\n' "${GH_SHIM_ERR:-gh: some other failure (HTTP 404)}" >&2
 exit 1
 SHIM
@@ -87,6 +98,13 @@ exec 2>&3                                  # restore; GH_DIAG_FD still points at
 
 RATE_LIMIT_ERR='gh: API rate limit exceeded for user ID 95421. (HTTP 403)'
 NOW=$(date +%s)
+# A throttled response's rate-limit headers, recorded shape, fake values:
+# limit_hdrs REMAINING RESET RESOURCE [RETRY_AFTER]
+limit_hdrs() {
+    printf 'X-Ratelimit-Limit: 5000\nX-Ratelimit-Remaining: %s\nX-Ratelimit-Reset: %s\nX-Ratelimit-Resource: %s\nX-Ratelimit-Used: 5000' "$1" "$2" "$3"
+    [ -n "${4:-}" ] && printf '\nRetry-After: %s' "$4"
+    return 0
+}
 
 reset_state() { rm -f "$(gh_pause_file)"; : > "$DIAG_LOG"; }
 
@@ -96,7 +114,7 @@ reset_state() { rm -f "$(gh_pause_file)"; : > "$DIAG_LOG"; }
 # limits, so "403 with budget left" IS the secondary signal.
 echo "  scenario 1: rate-limit 403 with budget remaining → secondary, short pause..."
 reset_state
-GH_SHIM_BUCKETS="4920	$((NOW + 3000))	4742	$((NOW + 3000))	5000	5000" \
+GH_SHIM_HDRS="$(limit_hdrs 4920 $((NOW + 3000)) core)" \
 GH_SHIM_ERR="$RATE_LIMIT_ERR" \
 GH_SECONDARY_PAUSE_SECS=60 \
     gh api "user" >"$TMP/out1" 2>"$TMP/err1" || true
@@ -116,12 +134,19 @@ grep -q 'secondary' "$DIAG_LOG" \
 # truncation used to eat it.
 grep -q 'secondary' "$TMP/err1" \
     && fail "scenario 1: the diagnostic followed the caller's redirected stderr — it must go to the saved descriptor instead"
+# …and the caller's stderr is gh's own message, with no GH_DEBUG trace in it.
+[ "$(cat "$TMP/err1")" = "$RATE_LIMIT_ERR" ] \
+    || fail "scenario 1: the caller's stderr carries more than gh's message: $(cat "$TMP/err1")"
 
 # --- 2. primary/core exhausted → pause until the bucket's OWN reset ---
-echo "  scenario 2: core remaining=0 → primary, pause until the real reset epoch..."
+# The probe would read 4971 left: a /rate_limit check after the fact is not the
+# response that was refused, and classifying from it paused 60s and re-tripped
+# every ~2 minutes until the hour turned.
+echo "  scenario 2: the 403's own remaining=0 → primary, pause until ITS reset..."
 reset_state
 CORE_RESET=$((NOW + 1800))
-GH_SHIM_BUCKETS="0	$CORE_RESET	4742	$((NOW + 3000))	5000	5000" \
+GH_SHIM_BUCKETS="4971	$((NOW + 3000))	4742	$((NOW + 3000))	5000	5000" \
+GH_SHIM_HDRS="$(limit_hdrs 0 "$CORE_RESET" core)" \
 GH_SHIM_ERR="$RATE_LIMIT_ERR" \
     gh api "user" >/dev/null 2>"$TMP/err2" || true
 [ "$(head -n1 "$(gh_pause_file)")" = "$CORE_RESET" ] \
@@ -135,11 +160,20 @@ grep -q 'primary/core' "$DIAG_LOG" \
 echo "  scenario 3: graphql remaining=0 → primary/graphql, graphql's reset..."
 reset_state
 GQL_RESET=$((NOW + 2400))
-GH_SHIM_BUCKETS="4920	$((NOW + 600))	0	$GQL_RESET	5000	5000" \
+GH_SHIM_HDRS="$(limit_hdrs 0 "$GQL_RESET" graphql)" \
 GH_SHIM_ERR="$RATE_LIMIT_ERR" \
     gh api "graphql" >/dev/null 2>"$TMP/err3" || true
 [ "$(head -n1 "$(gh_pause_file)")" = "$GQL_RESET" ] \
     || fail "scenario 3: expected pause until graphql reset $GQL_RESET, got $(head -n1 "$(gh_pause_file)")"
+
+echo "  scenario 3b: retry-after wins over the reset epoch..."
+reset_state
+GH_SHIM_HDRS="$(limit_hdrs 12 $((NOW + 3000)) core 120)" \
+GH_SHIM_ERR="$RATE_LIMIT_ERR" \
+    gh api "user" >/dev/null 2>&1 || true
+DELTA=$(( $(head -n1 "$(gh_pause_file)") - NOW ))
+[ "$DELTA" -ge 115 ] && [ "$DELTA" -le 135 ] \
+    || fail "scenario 3b: expected the 120s retry-after window, got ${DELTA}s"
 
 # --- 4. an ordinary failure must NOT pause the fleet ---
 echo "  scenario 4: non-rate-limit failure → no pause..."
@@ -152,7 +186,7 @@ GH_SHIM_ERR='gh: Not Found (HTTP 404)' \
 # --- 5. a stale reset epoch must not resume instantly ---
 echo "  scenario 5: already-passed reset epoch → floored to a real window..."
 reset_state
-GH_SHIM_BUCKETS="0	$((NOW - 500))	4742	$((NOW + 3000))	5000	5000" \
+GH_SHIM_HDRS="$(limit_hdrs 0 $((NOW - 500)) core)" \
 GH_SHIM_ERR="$RATE_LIMIT_ERR" \
 GH_SECONDARY_PAUSE_SECS=60 \
     gh api "user" >/dev/null 2>&1 || true
@@ -226,7 +260,7 @@ done
 # call reaches gh_note_rate_limit too. Probing again would turn N failures into
 # 2N requests (×6 containers) during the exact window GitHub wants quiet, and
 # re-stamping would drag the window forward on every straggler.
-echo "  scenario 9: already paused → probe short-circuits, window not extended..."
+echo "  scenario 9: a trip makes no extra request, and the window is not extended..."
 reset_state
 export GH_SHIM_PROBE_LOG="$TMP/probes"; : > "$GH_SHIM_PROBE_LOG"
 for _ in 1 2 3; do
@@ -236,8 +270,8 @@ for _ in 1 2 3; do
         gh api "user" >/dev/null 2>&1 || true
 done
 PROBES=$(wc -l < "$GH_SHIM_PROBE_LOG")
-[ "$PROBES" -eq 1 ] \
-    || fail "scenario 9: $PROBES rate_limit probes across 3 rate-limited calls — expected 1 (amplifying during a throttle)"
+[ "$PROBES" -eq 0 ] \
+    || fail "scenario 9: $PROBES rate_limit probes across 3 rate-limited calls — the trip reads its own headers, so expected 0 (amplifying during a throttle)"
 # …and the 2nd/3rd calls never reached the wire at all. The per-loop gates stop a
 # producer at its next queue boundary, but work already inside one kept calling;
 # refusing at the seam is what makes "stop calling" hold without every caller
@@ -388,11 +422,11 @@ echo "  scenario 13: concurrent classification — the primary pause survives...
 reset_state
 CORE_RESET=$((NOW + 1800))
 (
-    GH_SHIM_BUCKETS="0	$CORE_RESET	4742	$((NOW + 3000))	5000	5000" \
+    GH_SHIM_HDRS="$(limit_hdrs 0 "$CORE_RESET" core)" \
     GH_SHIM_ERR="$RATE_LIMIT_ERR" gh api user >/dev/null 2>&1 || true
 ) &
 (
-    # No buckets → the probe fails → this sibling would stamp the 60s fallback.
+    # No headers → this sibling would stamp the 60s fallback.
     GH_SHIM_ERR="$RATE_LIMIT_ERR" GH_SECONDARY_PAUSE_SECS=60 \
         gh api user >/dev/null 2>&1 || true
 ) &
@@ -724,28 +758,14 @@ echo "  scenario 27: a malformed /rate_limit reply is rejected WHOLESALE, never 
 # tuples, so gh_probe_buckets treats anything else as a failed probe rather than
 # coercing field by field. This pins that gate: a null field renders empty in
 # @tsv and collapses under `tr`, so it presents as a short count — and it must
-# fail the gate, not slide core.limit into core_rem where it would decide the
-# pause window. Real jq on a real body, since GH_SHIM_BUCKETS never runs --jq.
-reset_state; : > "$TMP/log27"
-NULL_CORE_JSON='{"resources":{"core":{"remaining":null,"limit":5000,"reset":'"$((NOW + 1200))"'},"graphql":{"remaining":4775,"limit":5000,"reset":'"$((NOW + 1200))"'}}}'
-LOG_FILE="$TMP/log27" GH_SHIM_JSON="$NULL_CORE_JSON" gh_note_rate_limit
-grep -q 'gh rate limit (secondary)' "$TMP/log27" \
-    || fail "scenario 27: a malformed reply did not fall through to the secondary window: $(cat "$TMP/log27")"
-grep -q 'core=?/? graphql=?/?' "$TMP/log27" \
-    || fail "scenario 27: a rejected probe rendered figures instead of '?': $(cat "$TMP/log27")"
-if sed 's/^\[[0-9-]* [0-9:]*\] //' "$TMP/log27" | grep -q -- '-1'; then
-    fail "scenario 27: the -1 sentinel reached operator-facing text: $(cat "$TMP/log27")"
-fi
+# fail the gate, not slide core.limit into core_rem where the quota report
+# would misstate headroom. Real jq on a real body, since GH_SHIM_BUCKETS never runs --jq.
 reset_state
-
-echo "  scenario 27b: a failed probe renders '?', never the -1 sentinel..."
-# The trip diagnostic exists to separate "probe failed, classification guessed"
-# from "buckets healthy, genuinely secondary", and a failed probe is the LIKELY
-# path: it runs during a 403 cascade when GitHub is degraded.
-reset_state; : > "$TMP/log27b"
-LOG_FILE="$TMP/log27b" GH_SHIM_BUCKETS="" GH_SHIM_ERR="$RATE_LIMIT_ERR" gh_note_rate_limit
-grep -q 'core=?/? graphql=?/? remaining' "$TMP/log27b" \
-    || fail "scenario 27b: an unmeasured bucket did not render as '?': $(cat "$TMP/log27b")"
+NULL_CORE_JSON='{"resources":{"core":{"remaining":null,"limit":5000,"reset":'"$((NOW + 1200))"'},"graphql":{"remaining":4775,"limit":5000,"reset":'"$((NOW + 1200))"'}}}'
+GH_SHIM_JSON="$NULL_CORE_JSON" gh_probe_buckets \
+    && fail "scenario 27: a malformed reply passed the gate"
+[ "$GH_BUCKET_CORE_REM" = -1 ] && [ "$GH_BUCKET_GQL_REM" = -1 ] \
+    || fail "scenario 27: a rejected reply still set bucket figures (core=$GH_BUCKET_CORE_REM graphql=$GH_BUCKET_GQL_REM)"
 reset_state
 
 echo "  scenario 28: the drain truncates IN PLACE, keeping the inode..."
