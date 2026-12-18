@@ -137,7 +137,7 @@ COMPLEXITY_OWNERS=()
 # stays on live push access — grant push access if you want them.
 #
 # Operator-owned by construction: this file lives outside every repo it governs,
-# so no PR can allowlist its own author.
+# so no PR can allowlist its own author. Name a GitHub App by its slug.
 #   e.g. declare -A TRUSTED_AUTHORS=([your-org]="octocat")
 declare -A TRUSTED_AUTHORS=()
 

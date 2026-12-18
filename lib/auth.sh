@@ -99,6 +99,10 @@ is_bot_account() {
 # the manifest lives outside every reviewed repo, so no PR can allowlist its
 # own author the way an in-repo file could.
 is_allowlisted_author() {
+    # An App author arrives as `app/<slug>` (pr-enumerate.sh, gh pr view); the
+    # manifest may name it that way or by bare slug, the form GitHub shows on
+    # its PRs. Only the author side is stripped: an `app/<slug>` entry never
+    # admits a same-named human.
     local repo="$1" login="${2,,}" key entry
     [ -n "$login" ] || return 1
     # Ask before reading. `${arr[$k]:-}` on an UNDECLARED name is arithmetic-
@@ -114,7 +118,7 @@ is_allowlisted_author() {
         # folded first so a multi-line quoted entry still matches, and the
         # padding is what keeps `jean` from matching `jeanjacintho`.
         entry="${entry//[$'\t\n\r']/ }"
-        case " ${entry,,} " in *" $login "*) return 0 ;; esac
+        case " ${entry,,} " in *" $login "*|*" ${login#app/} "*) return 0 ;; esac
     done
     return 1
 }
