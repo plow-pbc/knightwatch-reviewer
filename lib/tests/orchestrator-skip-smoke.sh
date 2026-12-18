@@ -108,7 +108,7 @@ export PATH="$HOME/.local/bin:$PATH"
 export PATH="$HOME/.local/bin:$PATH"
 
 # Stub `gh`. The orchestrator calls:
-#   gh pr list --repo <repo> --json number,title,headRefName,headRefOid,changedFiles,...
+#   gh api graphql -F q="repo:<repo> is:pr is:open …" -f query=…   (enumeration)
 #   gh api repos/<owner>/<repo>/issues/<num>/comments
 #   gh api repos/<owner>/<repo>/pulls/<num>/commits --jq ...
 #   gh api repos/<owner>/<repo>/collaborators/<user>/permission --jq .permission
@@ -117,29 +117,21 @@ export PATH="$HOME/.local/bin:$PATH"
 # returns `none`).
 cat > "$HOME/.local/bin/gh" <<'STUB'
 #!/bin/bash
-if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
-    # Parse --repo arg by name. Substring matching on $* would
+if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then
+    # Match the exact repo: scope. Substring matching on $* would
     # incorrectly fire for both "cncorp/plow" and "cncorp/plow-content"
     # (or any future cncorp/plow-* tracked repo) and double the
     # dispatch count under scenarios that expect exactly 1.
-    repo=""
-    for ((i=1; i<=$#; i++)); do
-        if [ "${!i}" = "--repo" ]; then
-            j=$((i+1))
-            repo="${!j}"
-            break
-        fi
-    done
-    if [ "$repo" = "cncorp/plow" ]; then
+    if printf '%s\n' "$@" | grep -q '^q=repo:cncorp/plow '; then
         # updatedAt defaults to a fresh, unique value so it never matches a
         # watermark a prior scenario's idle-skip wrote — existing scenarios
         # are thus unaffected by the gate. The idle-skip scenarios override
         # MOCK_PR_UPDATED_AT to a fixed value to exercise the gate.
         upd="${MOCK_PR_UPDATED_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ).$RANDOM}"
         auth="${MOCK_PR_AUTHOR:-${BOT_USER:-someuser}}"
-        echo "[{\"number\":1,\"title\":\"Test PR\",\"headRefName\":\"feat/test\",\"headRefOid\":\"abc123\",\"baseRefName\":\"main\",\"updatedAt\":\"$upd\",\"changedFiles\":${MOCK_CHANGED_FILES:-1},\"author\":{\"login\":\"$auth\"}}]"
+        echo "{\"data\":{\"search\":{\"nodes\":[{\"number\":1,\"title\":\"Test PR\",\"headRefName\":\"feat/test\",\"headRefOid\":\"abc123\",\"baseRefName\":\"main\",\"updatedAt\":\"$upd\",\"changedFiles\":${MOCK_CHANGED_FILES:-1},\"author\":{\"login\":\"$auth\"},\"repository\":{\"nameWithOwner\":\"cncorp/plow\"}}]}}}"
     else
-        echo '[]'
+        echo '{"data":{"search":{"nodes":[]}}}'
     fi
 elif [ "$1" = "pr" ] && [ "$2" = "view" ]; then
     # Live head re-fetch (--json headRefOid), used to re-check an apparently-
@@ -1409,7 +1401,7 @@ NOTICE_MATRIX=(
   "an untrusted author is told once|[]|stranger||1"
   "our own prior notice mutes it|$BOT_NOTICE|stranger||0"
   "a stranger echoing the marker canNOT mute it — it is invisible when rendered|$SPOOFED|stranger||1"
-  "never addressed to a bot — else every dependency-bump PR fleet-wide gets one|[]|dependabot[bot]||0"
+  "never addressed to a bot — else every dependency-bump PR fleet-wide gets one|[]|app/dependabot||0"
   "a failed POST still watermarks — else a permanent failure re-POSTs every tick|[]|stranger|1|1"
 )
 echo "  scenario RT4: notice matrix (${#NOTICE_MATRIX[@]} rows: told once, never to bots, unspoofable, bounded on failure)..."

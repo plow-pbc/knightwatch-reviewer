@@ -40,9 +40,8 @@ require_tracked_targets
 # state.json cache was retired entirely in PR #38; nothing reads or
 # writes it anymore.
 . "$REVIEWER_LIB_DIR/run-dir.sh"
-# Single-call PR enumerator: one `gh api graphql` per ORGS-tracked owner
-# plus per-repo `gh pr list` for manual REPOS entries whose owner isn't
-# in ORGS. Replaces a 41×-per-tick `gh pr list` loop that was burning
+# Batched PR enumerator: one `gh api graphql` search per ORGS-tracked owner
+# plus one per manual REPOS entry whose owner isn't in ORGS. Replaces a 41×-per-tick `gh pr list` loop that was burning
 # the per-user GraphQL quota.
 . "$REVIEWER_LIB_DIR/pr-enumerate.sh"
 # Shared work-list: one container per ENUMERATE_SECS window refreshes the
@@ -113,7 +112,7 @@ mark_seen() {
 refresh_queue() {
     local specs=() ALL_PRS
     ALL_PRS=$(enumerate_open_prs) || {
-        log "Failed to enumerate open PRs (batched graphql or per-repo fallthrough — see prior errors)"
+        log "Failed to enumerate open PRs (batched graphql search — see prior errors)"
         return 0
     }
     # Closed PRs leave their comments cache behind; an idle open PR just refetches.

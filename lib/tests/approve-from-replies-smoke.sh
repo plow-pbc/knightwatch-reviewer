@@ -60,30 +60,26 @@ export STUB_ACTIONS_LOG
 
 cat > "$HOME/.local/bin/gh" <<'STUB'
 #!/bin/bash
-# Each `gh pr list --repo X` records the repo it was called with so the
+# Each enumeration search records the repo: scope it was called with so the
 # REPOS-override scenario can assert which repos were actually polled.
 # Without that assertion, an override-clobbered run still passes when
 # the gh stub returns the same PR for the override repo and a default
 # repo (the bug both REPOS-default-then-override paths produced).
-if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
-    # Capture every pr-list call into a log so tests can assert.
+if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then
     repo=""
-    for ((i=1; i<=$#; i++)); do
-        if [ "${!i}" = "--repo" ]; then
-            j=$((i+1))
-            repo="${!j}"
-            break
-        fi
-    done
+    for a in "$@"; do case "$a" in q=repo:*) repo="${a#q=repo:}"; repo="${repo%% *}" ;; esac; done
     echo "PR_LIST repo=$repo" >> "${STUB_PR_LIST_LOG:-/dev/null}"
     # Gh stub returns a PR only for the smoke's "probe" repo. Tests pin
     # config.env REPOS=("test-org/probe-repo") so an override-honored
     # run polls that repo and gets a PR; an override-clobbered run polls
-    # the script's hardcoded default list (cncorp/plow, ...) and gets [].
+    # the script's hardcoded default list (cncorp/plow, ...) and gets none.
+    # The PR's thread is past the 100-comment window, so the enumeration drops
+    # its comments and approve_check reads MOCK_COMMENTS_FILE through the
+    # paginated REST helper.
     if [ "$repo" = "test-org/probe-repo" ]; then
-        echo "[{\"number\":1,\"headRefOid\":\"${MOCK_HEAD:-headsha1}\"}]"
+        echo "{\"data\":{\"search\":{\"nodes\":[{\"number\":1,\"headRefOid\":\"${MOCK_HEAD:-headsha1}\",\"repository\":{\"nameWithOwner\":\"$repo\"},\"comments\":{\"pageInfo\":{\"hasPreviousPage\":true}}}]}}}"
     else
-        echo '[]'
+        echo '{"data":{"search":{"nodes":[]}}}'
     fi
 elif [ "$1" = "api" ] && [[ "$2" == */pulls/*/reviews ]]; then
     # MOCK_FAIL_PR_REVIEW=1 simulates gh's exit-1 on transient errors,

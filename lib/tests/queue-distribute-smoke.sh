@@ -38,12 +38,11 @@ GH_LOG="$TMPDIR_BASE/gh-calls.log"; export GH_LOG
 cat > "$HOME/.local/bin/gh" <<'STUB'
 #!/bin/bash
 echo "$*" >> "$GH_LOG"
-if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
-    repo=""; for ((i=1;i<=$#;i++)); do [ "${!i}" = "--repo" ] && { j=$((i+1)); repo="${!j}"; }; done
-    case "$repo" in
-        cncorp/plow)         echo '[{"number":1,"title":"P1","headRefName":"f1","headRefOid":"aaa111","updatedAt":"2026-05-29T02:00:00Z","author":{"login":"dev"}}]';;
-        cncorp/plow-content) echo '[{"number":2,"title":"P2","headRefName":"f2","headRefOid":"bbb222","updatedAt":"2026-05-29T01:00:00Z","author":{"login":"dev"}}]';;
-        *) echo '[]';;
+if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then
+    case "$4" in
+        "q=repo:cncorp/plow "*)         echo '{"data":{"search":{"nodes":[{"number":1,"title":"P1","headRefName":"f1","headRefOid":"aaa111","updatedAt":"2026-05-29T02:00:00Z","author":{"login":"dev"},"repository":{"nameWithOwner":"cncorp/plow"}}]}}}';;
+        "q=repo:cncorp/plow-content "*) echo '{"data":{"search":{"nodes":[{"number":2,"title":"P2","headRefName":"f2","headRefOid":"bbb222","updatedAt":"2026-05-29T01:00:00Z","author":{"login":"dev"},"repository":{"nameWithOwner":"cncorp/plow-content"}}]}}}';;
+        *) echo '{"data":{"search":{"nodes":[]}}}';;
     esac
 elif [ "$1" = "api" ]; then
     for arg in "$@"; do case "$arg" in */issues/*/comments*) echo '[]'; exit 0;; */pulls/*/commits*) echo '2020-01-01T00:00:00Z'; exit 0;; */collaborators/*/permission) echo write; exit 0;; esac; done
@@ -76,7 +75,7 @@ TWO_SPECS='[
   {"repo":"cncorp/plow-content","pr_num":2,"sha":"bbb222","branch":"f2","title":"P2","force_whole_pr":false,"trigger_user":"","trigger_body":"","tick_at":"2026-05-29T00:00:00Z"}]'
 
 run_review(){ : > "$LOG_FILE"; "$@" bash "$PROJECT_ROOT/review.sh" >/dev/null 2>&1 || true; }
-gh_enumerate_calls(){ local n; n=$(grep -cE '^(pr list|api graphql)' "$GH_LOG" 2>/dev/null || true); echo "${n:-0}"; }
+gh_enumerate_calls(){ local n; n=$(grep -cE '^api graphql' "$GH_LOG" 2>/dev/null || true); echo "${n:-0}"; }
 STALE_TS="$(( $(date +%s) - 120 ))"   # 120s ago → stale at ENUMERATE_SECS=60
 
 # --- A. freshness skip (default ENUMERATE_SECS=60) ---
@@ -96,7 +95,7 @@ rm -f "$STATE_DIR/queue.json"; : > "$GH_LOG"
 ENUMERATE_SECS=120 bash "$PROJECT_ROOT/review.sh" >/dev/null 2>&1 &
 ENUMERATE_SECS=120 bash "$PROJECT_ROOT/review.sh" >/dev/null 2>&1 &
 wait
-plow_calls=$(grep -c 'pr list --repo cncorp/plow ' "$GH_LOG" 2>/dev/null || true); plow_calls="${plow_calls:-0}"
+plow_calls=$(grep -c 'q=repo:cncorp/plow ' "$GH_LOG" 2>/dev/null || true); plow_calls="${plow_calls:-0}"
 [ "$plow_calls" -ge 1 ] || { echo "FAIL B: neither runner enumerated — both review.sh runs may have errored (false-pass guard)"; cat "$GH_LOG"; exit 1; }
 [ "$plow_calls" -le 1 ] || { echo "FAIL B: both containers enumerated (cncorp/plow listed $plow_calls times)"; cat "$GH_LOG"; exit 1; }
 echo "  OK B"

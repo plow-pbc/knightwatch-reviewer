@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test for lib/pr-enumerate.sh — covers the matrix:
 #   1. ORGS-only owner → one gh api graphql call, JSON aggregated.
-#   2. REPOS entry whose owner ∉ ORGS → per-repo gh pr list fallthrough.
+#   2. REPOS entry whose owner ∉ ORGS → one repo-scoped graphql search.
 #   3. Combined ORGS + manual REPOS → both paths run, results concatenated.
 #   4. ORGS = whole-org coverage → an ORG-search repo absent from REPOS is
 #      kept (no allowlist filter).
@@ -25,10 +25,8 @@ export PATH="$HOME/.local/bin:$PATH"
 STUB_CALL_LOG="$WORKDIR/gh-calls.log"
 export STUB_CALL_LOG
 
-# Stub gh. Two surfaces:
-#   gh api graphql -F q=<query> -f query=<gql>  → echo per-owner fixture
-#   gh pr list --repo <REPO> --json …           → echo per-repo fixture
-# Both surfaces log to $STUB_CALL_LOG so the test can assert call counts.
+# Stub gh: gh api graphql -F q=<query> -f query=<gql> → echo the per-query
+# fixture, logged to $STUB_CALL_LOG so the test can assert call counts.
 cat > "$HOME/.local/bin/gh" <<'STUB'
 #!/bin/bash
 if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then
@@ -68,16 +66,6 @@ if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then
     else
         echo '{"data":{"search":{"nodes":[]}}}'
     fi
-elif [ "$1" = "pr" ] && [ "$2" = "list" ]; then
-    repo=""
-    for ((i=1; i<=$#; i++)); do
-        if [ "${!i}" = "--repo" ]; then j=$((i+1)); repo="${!j}"; fi
-    done
-    echo "pr_list repo=$repo" >> "$STUB_CALL_LOG"
-    [ -n "${MOCK_PR_LIST_FAIL:-}" ] && exit 1
-    fixture_var="MOCK_PR_LIST_${repo//[^A-Za-z0-9]/_}"
-    eval "fixture=\${$fixture_var:-[]}"
-    echo "$fixture"
 fi
 STUB
 chmod +x "$HOME/.local/bin/gh"
@@ -100,26 +88,30 @@ assert_eq() {
 : > "$STUB_CALL_LOG"
 export MOCK_GRAPHQL_user_plow_pbc_is_pr_is_open_archived_false='{"data":{"search":{"nodes":[
     {"number":1,"title":"a","headRefName":"feat/a","headRefOid":"aaa","author":{"login":"alice"},"repository":{"nameWithOwner":"plow-pbc/seed"}},
-    {"number":2,"title":"b","headRefName":"feat/b","headRefOid":"bbb","author":{"login":"bob"},"repository":{"nameWithOwner":"plow-pbc/seed-1password"}}
+    {"number":2,"title":"b","headRefName":"feat/b","headRefOid":"bbb","author":{"__typename":"Bot","login":"bob"},"repository":{"nameWithOwner":"plow-pbc/seed-1password"}}
 ]}}}'
 ( REPOS=("plow-pbc/seed" "plow-pbc/seed-1password"); ORGS=("plow-pbc")
   source "$PROJECT_ROOT/lib/pr-enumerate.sh"
   out=$(enumerate_open_prs)
   assert_eq "scenario 1 count" 2 "$(echo "$out" | jq 'length')"
+  # An App author is spelled app/<slug>, never the bare slug a human could own:
+  # admission checks the author's push access by login.
+  assert_eq "scenario 1 App author spelled app/<slug>" '["alice","app/bob"]' \
+    "$(echo "$out" | jq -c '[.[].author.login]')"
   assert_eq "scenario 1 graphql calls" 1 "$(grep -c '^graphql ' "$STUB_CALL_LOG")"
-  assert_eq "scenario 1 pr_list calls" 0 "$(grep -c '^pr_list ' "$STUB_CALL_LOG")"
 )
 
-# ---- scenario 2: REPOS entry whose owner ∉ ORGS → per-repo fallthrough ----
+# ---- scenario 2: REPOS entry whose owner ∉ ORGS → repo-scoped search ----
 : > "$STUB_CALL_LOG"
-export MOCK_PR_LIST_cncorp_plow='[{"number":642,"title":"x","headRefName":"feat/x","headRefOid":"xxx","author":{"login":"srosro"}}]'
+export MOCK_GRAPHQL_repo_cncorp_plow_is_pr_is_open_archived_false='{"data":{"search":{"nodes":[
+    {"number":642,"title":"x","headRefName":"feat/x","headRefOid":"xxx","author":{"login":"srosro"},"repository":{"nameWithOwner":"cncorp/plow"}}
+]}}}'
 ( REPOS=("cncorp/plow"); ORGS=()
   source "$PROJECT_ROOT/lib/pr-enumerate.sh"
   out=$(enumerate_open_prs)
   assert_eq "scenario 2 count" 1 "$(echo "$out" | jq 'length')"
   assert_eq "scenario 2 repo field" "cncorp/plow" "$(echo "$out" | jq -r '.[0].repository.nameWithOwner')"
-  assert_eq "scenario 2 graphql calls" 0 "$(grep -c '^graphql ' "$STUB_CALL_LOG")"
-  assert_eq "scenario 2 pr_list calls" 1 "$(grep -c '^pr_list ' "$STUB_CALL_LOG")"
+  assert_eq "scenario 2 repo-scoped search" 1 "$(grep -c '^graphql q=repo:cncorp/plow is:pr is:open archived:false ' "$STUB_CALL_LOG")"
 )
 
 # ---- scenario 3: combined ORG + manual ----
@@ -174,23 +166,6 @@ export MOCK_GRAPHQL_FAIL=1
   assert_eq "scenario 5a no stdout on fail" "" "$out"
 )
 unset MOCK_GRAPHQL_FAIL
-
-# ---- scenario 5b: gh pr list failure → non-zero, no stdout ----
-: > "$STUB_CALL_LOG"
-export MOCK_PR_LIST_FAIL=1
-( REPOS=("cncorp/plow"); ORGS=()
-  source "$PROJECT_ROOT/lib/pr-enumerate.sh"
-  if out=$(enumerate_open_prs 2>/dev/null); then
-      echo "FAIL: scenario 5b expected non-zero exit"; exit 1
-  fi
-  assert_eq "scenario 5b no stdout on fail" "" "$out"
-)
-# Unset like its MOCK_GRAPHQL_FAIL sibling above. Exported and left set, it made
-# `gh pr list` fail for the REST of the file — invisible only because no later
-# scenario used the fallthrough path until one did, and it then failed with no
-# assertion message (the subshell dies on `set -e` inside the command
-# substitution, before any assert runs).
-unset MOCK_PR_LIST_FAIL
 
 # ---- scenario 6: repos_with_bot_activity_since (batched bake-off discovery) ----
 # 6a: single ORG, search returns active repos (with a dup) → deduped, tracked-only.
@@ -259,9 +234,8 @@ unset MOCK_GRAPHQL_AFTER
   fi
 )
 
-# ---- scenario 7: the GraphQL path carries the poller's inputs; the per-repo
-#      fallthrough does not (that is how poll-pr-actions.sh picks its path).
-#      Why these fields live here: the poller was fetching issues/N/comments +
+# ---- scenario 7: every search scope, user: and repo: alike, carries the
+#      poller's inputs. Why these fields live here: the poller was fetching issues/N/comments +
 #      issues/N/timeline per PR per tick — ~150 REST calls across 75 open PRs,
 #      every 2 minutes, 90s of continuous request rate out of every 120s, which
 #      is what tripped GitHub's SECONDARY (burst) limit hourly. One batched
@@ -278,7 +252,6 @@ export MOCK_GRAPHQL_user_plow_pbc_is_pr_is_open_archived_false='{"data":{"search
 ]}}}'
 export STUB_QUERY_LOG="$WORKDIR/gh-queries.log"
 : > "$STUB_QUERY_LOG"
-export MOCK_PR_LIST_cncorp_plow='[{"number":642,"title":"x","headRefName":"feat/x","headRefOid":"xxx","author":{"login":"srosro"}}]'
 ( REPOS=("plow-pbc/seed" "cncorp/plow"); ORGS=("plow-pbc")
   source "$PROJECT_ROOT/lib/pr-enumerate.sh"
   out=$(enumerate_open_prs_with_poller_inputs)
@@ -306,12 +279,10 @@ export MOCK_PR_LIST_cncorp_plow='[{"number":642,"title":"x","headRefName":"feat/
     "$(echo "$out" | jq -r '.[] | select(.number==1) | .reviewRequests.nodes[0].createdAt')"
   assert_eq "scenario 7 raw timelineItems removed" "null" \
     "$(echo "$out" | jq -r '.[] | select(.number==1) | .timelineItems // "null"')"
-  # The fallthrough PR must carry NEITHER field — its absence is the signal that
-  # sends poll-pr-actions.sh back to the REST helpers for that PR.
-  assert_eq "scenario 7 fallthrough has no batched comments" "null" \
-    "$(echo "$out" | jq -r '.[] | select(.number==642) | .comments // "null"')"
-  assert_eq "scenario 7 fallthrough has no batched reviewRequests" "null" \
-    "$(echo "$out" | jq -r '.[] | select(.number==642) | .reviewRequests // "null"')"
+  # A repo outside ORGS carries both too (empty here), so poll-pr-actions.sh
+  # makes no per-PR REST read for it.
+  assert_eq "scenario 7 repo-scoped PR carries both fields" '[[],[]]' \
+    "$(echo "$out" | jq -c '[.[] | select(.number==642) | .comments.nodes, .reviewRequests.nodes]')"
 )
 
 # ---- scenario 8: the DEFAULT call stays lean. review.sh enumerates every 60s
