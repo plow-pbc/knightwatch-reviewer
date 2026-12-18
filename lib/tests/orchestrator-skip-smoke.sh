@@ -1401,7 +1401,7 @@ NOTICE_MATRIX=(
   "an untrusted author is told once|[]|stranger||1"
   "our own prior notice mutes it|$BOT_NOTICE|stranger||0"
   "a stranger echoing the marker canNOT mute it — it is invisible when rendered|$SPOOFED|stranger||1"
-  "never addressed to a bot — else every dependency-bump PR fleet-wide gets one|[]|dependabot[bot]||0"
+  "never addressed to a bot — else every dependency-bump PR fleet-wide gets one|[]|app/dependabot||0"
   "a failed POST still watermarks — else a permanent failure re-POSTs every tick|[]|stranger|1|1"
 )
 echo "  scenario RT4: notice matrix (${#NOTICE_MATRIX[@]} rows: told once, never to bots, unspoofable, bounded on failure)..."

@@ -97,13 +97,6 @@ _ENUMERATE_POLLER_FIELDS='
             createdAt requestedReviewer { ... on User { login } } } }
         }'
 
-# GraphQL names an App author by its bare slug, which can equal a human's login;
-# admission would then check that human's push access for the App's PR. Spell it
-# `app/<slug>` as gh pr view does, so the dispatcher and the worker see one
-# identity and the permission lookup answers 404 (untrusted) for an App.
-_ENUMERATE_APP_AUTHOR='def app_author: if .author.__typename == "Bot"
-    then .author = {login: ("app/" + .author.login)} else .author |= {login} end;'
-
 # _enumerate_graphql_query [EXTRA_PR_FIELDS] — one template, so the lean and
 # enriched forms cannot drift apart the way two copies would.
 _enumerate_graphql_query() {
@@ -181,7 +174,7 @@ _enumerate_open_prs() {
                 # empty reviewRequests onto every PR, erasing the very
                 # field-absence that tells poll-pr-actions.sh which PRs need the
                 # REST fallback.
-                nodes=$(printf '%s' "$raw" | jq -c "$_ENUMERATE_APP_AUTHOR"'[(.data.search.nodes // [])[] | app_author
+                nodes=$(printf '%s' "$raw" | jq -c '[(.data.search.nodes // [])[]
                     | .reviewRequests = {nodes: [((.timelineItems.nodes // [])[]
                         | select(.requestedReviewer.login != null)
                         | {createdAt, login: .requestedReviewer.login})]}
@@ -195,7 +188,7 @@ _enumerate_open_prs() {
                                             else .author.login end)}})]}
                       end]') || return 1
             else
-                nodes=$(printf '%s' "$raw" | jq -c "$_ENUMERATE_APP_AUTHOR"'[(.data.search.nodes // [])[] | app_author]') || return 1
+                nodes=$(printf '%s' "$raw" | jq -c '.data.search.nodes // []') || return 1
             fi
             pieces+=("$nodes")
             after=$(printf '%s' "$raw" | jq -r '.data.search.pageInfo // {} | if .hasNextPage then (.endCursor // empty) else empty end') || return 1
@@ -207,7 +200,12 @@ _enumerate_open_prs() {
         echo "[]"
         return 0
     fi
-    printf '%s\n' "${pieces[@]}" | jq -s 'add // []'
+    # GraphQL names an App author by its bare slug, which can equal a human's
+    # login; admission would then check that human's push access for the App's
+    # PR. Spell it `app/<slug>` as gh pr view does, so dispatcher and worker see
+    # one identity and the permission lookup answers 404 (untrusted).
+    printf '%s\n' "${pieces[@]}" | jq -s 'add // [] | map(.author |= {login:
+        (if .__typename == "Bot" then "app/" + .login else .login end)})'
 }
 
 _bot_activity_graphql_query='query($q: String!, $after: String) {

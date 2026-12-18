@@ -73,7 +73,7 @@ _AUTH_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # three had drifted into separate copies of the same case pattern.
 is_bot_account() {
     case "$1" in
-        *"[bot]"|"Copilot"|"copilot") return 0 ;;
+        app/*|*"[bot]"|"Copilot"|"copilot") return 0 ;;
         *) return 1 ;;
     esac
 }
