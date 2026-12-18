@@ -5,6 +5,13 @@
 We're pre-PMF. The hosted reviewer has one internal operator and no external users.
 Favor faster feedback, learning and developer time over server cost. Backwards compatibility is optional.
 
+Our goal is product-market fit. Build simple, generalized solutions; never
+one-off solutions for a specific user's needs. A fix for one person's case
+should become the general rule that serves everyone in that case, or not ship.
+A branch, flag or special case keyed to one user, account, agent, customer,
+site or vendor is blocking unless it is the general mechanism; a fix for one
+failing case names the general class it belongs to and fixes that.
+
 ## Review priority
 
 - Does this fix more than one problem? Look for the smallest change at the cause.
