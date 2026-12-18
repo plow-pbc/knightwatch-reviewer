@@ -28,7 +28,7 @@ WINDOW_MINUTES = 10080    # ...as codex reports it; the block must say so, not b
 MAX_ROLLOUTS = 200        # bounded scan: newest N by mtime under the date dirs
 WINDOW_TOL_S = 3600       # resets_at jitters by seconds within one window
 DEFAULT_TIMEZONE = "America/Los_Angeles"
-DEFAULT_WEEKEND_FACTOR = 0.2
+DEFAULT_WEEKEND_FACTOR = 0.5
 DEFAULT_RESUME_PCT = 87.0
 
 
