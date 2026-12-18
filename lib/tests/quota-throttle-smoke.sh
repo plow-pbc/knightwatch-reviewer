@@ -23,15 +23,15 @@ d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 
 # --- Weighted decision behavior. The fixture window is Sat Sep 5 00:00 PDT
 #     through Sat Sep 12 00:00 PDT. By Tue 00:00, 72 wall hours but only
-#     33.6 effective hours elapsed: 48 weekend hours at 0.2 + Monday's 24.
-#     32.222...% used projects to 124%; the 87% resume line catches up at
-#     exactly 48 effective hours, Tue 14:24 PDT.
+#     48 effective hours elapsed: 48 weekend hours at 0.5 + Monday's 24.
+#     32.625% used projects to 97.875%; the 87% resume line catches up at
+#     exactly 54 effective hours, Tue 06:00 PDT.
 week_tue=1788850800
 week_reset=1789196400
-weighted_resume=1788902640
+weighted_resume=1788872400
 
 # A Mon→Mon window at Friday 00:00 has 96 weekday hours behind it and only
-# Friday + a 0.2-weight weekend ahead. 55% used projects to 74.25%, not the
+# Friday + a 0.5-weight weekend ahead. 55% used projects to 82.5%, not the
 # uniform clock's 96.25%, so upcoming quiet weekend capacity is not reserved.
 fri_now=1789110000
 mon_reset=1789369200
@@ -41,8 +41,8 @@ mon_reset=1789369200
 r=$(( NOW + (168-67)*H ))
 r12=$(( NOW + (168-12)*H ))
 DECIDE_CASES=(
-  "weekend-weighted projection resumes at Tue 14:24 PDT|32.222222222|$week_tue|$week_reset|-|$weighted_resume"
-  "an upcoming 0.2-weight weekend is not projected like two weekdays|55.0|$fri_now|$mon_reset|-|"
+  "weekend-weighted projection resumes at Tue 06:00 PDT|32.625|$week_tue|$week_reset|-|$weighted_resume"
+  "an upcoming 0.5-weight weekend is not projected like two weekdays|55.0|$fri_now|$mon_reset|-|"
   "projection under the line does not|28.0|$NOW|$r|-|"
   "gate blocks a huge projection before 24h|20.0|$NOW|$r12|-|"
   "absolute trigger pauses through the reset|93.0|$NOW|$r12|-|$r12"
@@ -192,14 +192,14 @@ printf '%s' "$out" | grep -qE '^1 +22%' \
 rm -rf "$pool"
 
 # The operator table and the decision path must use one projection model. At
-# Tuesday 00:00 this window's weighted projection is 124% (not the uniform
+# Tuesday 00:00 this window's weighted projection is 97% (not the uniform
 # clock's 75%), while the elapsed column deliberately remains wall time.
 weighted_pool=$(mktemp -d)
 mkdir -p "$weighted_pool/1"
 printf '{"used_percent": 32.222222222, "resets_at": %s}\n' "$week_reset" \
     > "$weighted_pool/1/usage.json"
 out=$(python3 "$SRC" status --pool-dir "$weighted_pool" --now "$week_tue")
-printf '%s' "$out" | grep -qE '^1 +32% +72h +124%' \
+printf '%s' "$out" | grep -qE '^1 +32% +72h +97%' \
     || fail "status did not use the weighted projection used by decide; got: $out"
 rm -rf "$weighted_pool"
 
