@@ -83,8 +83,7 @@ pub fn stage(
     let (base, head) = (&wt.base_sha, &wt.head_sha);
     let full_range = format!("{base}...{head}");
     let latest = earlier.last();
-    let known = latest.map(|e| (e.sha.as_str(), e.base.as_deref(), e.partial));
-    let scope = scope(dir, known, target.base(), head, changes_only);
+    let scope = scope(dir, latest, target.base(), head, changes_only);
     let range = match &scope {
         Scope::Incremental { known } => format!("{known}..{head}"),
         _ => full_range.clone(),
@@ -236,21 +235,22 @@ fn diff(dir: &Path, extra: &[&str], range: &str) -> Result<String, String> {
 /// base can change what the PR adds outside that range.
 fn scope(
     dir: &Path,
-    known: Option<(&str, Option<&str>, bool)>,
+    latest: Option<&EarlierReview>,
     base: Option<&str>,
     head: &str,
     changes_only: bool,
 ) -> Scope {
-    let Some((known, known_base, partial)) = known else {
+    let Some(previous) = latest else {
         return Scope::First;
     };
+    let known = previous.sha.as_str();
     if known == head || !changes_only {
         return Scope::Whole;
     }
     let range = format!("{known}..{head}");
     let known = known.to_string();
-    if known_base == base
-        && !partial
+    if previous.base.as_deref() == base
+        && !previous.partial
         && git::ok(dir, &["merge-base", "--is-ancestor", &known, head])
         && git::run(dir, &["log", "--merges", "--pretty=format:%H", &range])
             .is_ok_and(|s| s.trim().is_empty())

@@ -713,7 +713,7 @@ fn a_refused_security_angle_is_skipped_and_the_review_posts_without_approval() {
         (
             &json!("NOT APPROVED"),
             &json!([{"code": "specialist_skipped",
-                "message": "⏱️ Partial review — specialist(s) did not complete and were skipped: `security`"}])
+                "message": "⏱️ Partial review — skipped angles: `security`"}])
         ),
         "{result}"
     );

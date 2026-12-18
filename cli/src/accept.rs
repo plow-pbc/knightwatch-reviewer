@@ -134,6 +134,16 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
 /// written.
 fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result<Outcome, String> {
     let scratch = plan.scratch();
+    // A specialist or critic that fails its contract by declining in prose is
+    // skipped, as the fleet drops the angle; any other failure is retried.
+    let rejected = |why| {
+        if formats::probe_ids(text).is_empty() && IN_BAND_REFUSAL.is_match(text) {
+            skip(&scratch, step);
+            Outcome::Skipped("the model declined the role in its answer".into())
+        } else {
+            Outcome::Retry(why)
+        }
+    };
     match step {
         "intent" => {
             let intent = match formats::parse_intent(text) {
@@ -174,12 +184,7 @@ fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result
         }
         s if prompts::is_specialist(s) => {
             if let Err(why) = formats::check_specialist(text) {
-                if formats::probe_ids(text).is_empty() && IN_BAND_REFUSAL.is_match(text) {
-                    return Ok(Outcome::Skipped(
-                        "the model declined the role in its answer".into(),
-                    ));
-                }
-                return Ok(Outcome::Retry(why));
+                return Ok(rejected(why));
             }
             if formats::probe_ids(text).is_empty() {
                 put(&specialist_file(&scratch, s), &formats::layer(text, None))?;
@@ -195,7 +200,7 @@ fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result
                 format!("the {angle} specialist has no accepted output to criticize")
             })?;
             if let Err(why) = formats::check_critic(&spec, text) {
-                return Ok(Outcome::Retry(why));
+                return Ok(rejected(why));
             }
             put(
                 &specialist_file(&scratch, angle),

@@ -249,7 +249,7 @@ pub fn finalize(
         reasons.push(Reason::new(
             SPECIALIST_SKIPPED,
             format!(
-                "⏱️ Partial review — specialist(s) did not complete and were skipped: `{}`",
+                "⏱️ Partial review — skipped angles: `{}`",
                 partial.join(",")
             ),
         ));
