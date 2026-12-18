@@ -33,6 +33,14 @@ ARG COMPOSE_VERSION=5.1.4
 # plow is actually tested against.
 ARG JQ_VERSION=1.7.1
 ARG CODEX_CLI_VERSION=0.177.3
+ARG UV_VERSION=0.13.17
+# sha256 of each download above, so a swapped release asset fails the build.
+ARG JQ_SHA256=5942c9b0934e510ee61eb3e30273f1b3fe2590df93933a93d7c58b81d19c8ff5
+ARG GH_SHA256=7b530eee6a4bc2ad96d6eaa60d54ebd57b5dda4e2491f6aa48a6c679152484b2
+ARG JUST_SHA256=bc7c9f377944f8de9cd0418b11d2955adebfa25a488c0b5e3dd2d2c0e9d732da
+ARG DOCKER_CLI_SHA256=9b4f6fe406e50f9085ee474c451e2bb5adb119a03591f467922d3b4e2ddf31d3
+ARG COMPOSE_SHA256=33b208d7e76639db742fae84b966cc01dacae58ca3fc4dabbc907045aefdf0c4
+ARG UV_SHA256=aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c
 
 # System deps a reviewed repo's `just test` shells out to. The May-2026
 # containerization (#103) + host-reviewer retirement (#119) moved test execution
@@ -52,25 +60,34 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       git ca-certificates curl gnupg coreutils procps python3 python3-venv \
       sqlite3 ffmpeg \
  && curl -fsSL "https://github.com/jqlang/jq/releases/download/jq-${JQ_VERSION}/jq-linux-amd64" -o /usr/local/bin/jq \
+ && echo "${JQ_SHA256}  /usr/local/bin/jq" | sha256sum -c - \
  && chmod +x /usr/local/bin/jq \
  && curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.deb" -o /tmp/gh.deb \
+ && echo "${GH_SHA256}  /tmp/gh.deb" | sha256sum -c - \
  && apt-get install -y /tmp/gh.deb && rm /tmp/gh.deb \
- && curl -fsSL https://just.systems/install.sh | bash -s -- --tag "${JUST_VERSION}" --to /usr/local/bin \
+ && curl -fsSL "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-x86_64-unknown-linux-musl.tar.gz" -o /tmp/just.tgz \
+ && echo "${JUST_SHA256}  /tmp/just.tgz" | sha256sum -c - \
+ && tar -xzf /tmp/just.tgz -C /usr/local/bin just && rm /tmp/just.tgz \
  && rm -rf /var/lib/apt/lists/*
 
 # docker CLI (client only — the daemon lives in the dind sidecar) + the compose
 # plugin into the system cli-plugins dir, so it resolves for every user incl. the
 # `env -i HOME=/home/reviewer-test` test user (default plugin search path).
 RUN curl -fsSL "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz" -o /tmp/d.tgz \
+ && echo "${DOCKER_CLI_SHA256}  /tmp/d.tgz" | sha256sum -c - \
  && tar -xzf /tmp/d.tgz -C /usr/local/bin --strip-components=1 docker/docker \
  && rm /tmp/d.tgz \
  && mkdir -p /usr/local/lib/docker/cli-plugins \
  && curl -fsSL "https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64" \
       -o /usr/local/lib/docker/cli-plugins/docker-compose \
+ && echo "${COMPOSE_SHA256}  /usr/local/lib/docker/cli-plugins/docker-compose" | sha256sum -c - \
  && chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 
 # uv (python tool runner used by plow `just test`)
-RUN curl -fsSL https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+RUN curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/uv.tgz \
+ && echo "${UV_SHA256}  /tmp/uv.tgz" | sha256sum -c - \
+ && tar -xzf /tmp/uv.tgz -C /usr/local/bin --strip-components=1 uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx \
+ && rm /tmp/uv.tgz
 
 # Rust toolchain for Rust repos' `just test` (plow-pbc/swarm: cargo fmt --check,
 # clippy, test — its CI installs stable + rustfmt + clippy). The standalone
@@ -99,7 +116,7 @@ RUN UV_TOOL_BIN_DIR=/usr/local/bin uv tool install 'vulture==2.16'
 # time. Pinned to the merged commit so a rebuild can't change embedding behavior
 # outside an explicit bump (matches the GH/JUST/DOCKER/codex pins).
 RUN UV_TOOL_BIN_DIR=/usr/local/bin uv tool install \
-      'keepitdry @ git+https://github.com/srosro/knightwatch-kid.git@9893db6'
+      'keepitdry @ git+https://github.com/srosro/knightwatch-kid.git@9893db61760da4367c639108d299ab91cc1514b7'
 
 # codex CLI (npm global) — the reviewer agents. Pinned so a rebuild
 # can't change reviewer behavior outside the PR diff (matches GH/JUST/DOCKER pins).
