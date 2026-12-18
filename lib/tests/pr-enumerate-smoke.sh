@@ -88,12 +88,16 @@ assert_eq() {
 : > "$STUB_CALL_LOG"
 export MOCK_GRAPHQL_user_plow_pbc_is_pr_is_open_archived_false='{"data":{"search":{"nodes":[
     {"number":1,"title":"a","headRefName":"feat/a","headRefOid":"aaa","author":{"login":"alice"},"repository":{"nameWithOwner":"plow-pbc/seed"}},
-    {"number":2,"title":"b","headRefName":"feat/b","headRefOid":"bbb","author":{"login":"bob"},"repository":{"nameWithOwner":"plow-pbc/seed-1password"}}
+    {"number":2,"title":"b","headRefName":"feat/b","headRefOid":"bbb","author":{"__typename":"Bot","login":"bob"},"repository":{"nameWithOwner":"plow-pbc/seed-1password"}}
 ]}}}'
 ( REPOS=("plow-pbc/seed" "plow-pbc/seed-1password"); ORGS=("plow-pbc")
   source "$PROJECT_ROOT/lib/pr-enumerate.sh"
   out=$(enumerate_open_prs)
   assert_eq "scenario 1 count" 2 "$(echo "$out" | jq 'length')"
+  # An App author is spelled app/<slug>, never the bare slug a human could own:
+  # admission checks the author's push access by login.
+  assert_eq "scenario 1 App author spelled app/<slug>" '["alice","app/bob"]' \
+    "$(echo "$out" | jq -c '[.[].author.login]')"
   assert_eq "scenario 1 graphql calls" 1 "$(grep -c '^graphql ' "$STUB_CALL_LOG")"
 )
 

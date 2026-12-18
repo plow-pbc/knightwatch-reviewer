@@ -1525,9 +1525,8 @@ fi
 # The stub's PR author is test-user, so the requester arg is what makes these
 # two differ; neither sets GH_STUB_TRUSTED_USERS, so push access is denied.
 # One table for the allowlisted author's own PR: 10e a human with no push
-# access; 10g a GitHub App, which gh names "app/<slug>" while the dispatcher's
-# requester is "<slug>", beside a same-slug human WITH push access who must
-# lend it nothing. Each row: label | stub PR author | requester | trusted users.
+# access; 10g a GitHub App, "app/<slug>" to gh and the dispatcher alike, beside
+# a same-slug human WITH push access who must lend it nothing. Each row: label | stub PR author | requester | trusted users.
 while IFS='|' read -r label author requester trusted; do
     echo "  scenario $label: an allowlisted author is reviewed, and still executes nothing..."
     state="$TMPDIR/state-$label"; env_dir="$TMPDIR/repo-env-$label"
@@ -1550,7 +1549,7 @@ while IFS='|' read -r label author requester trusted; do
         || { echo "FAIL: scenario $label — no skip line; the mirror gate did not run at all, so the absence above proves nothing"; tail -n 30 "$run_dir/run.log"; exit 1; }
 done <<'ROWS'
 10e|test-user|test-user|
-10g|app/test-app|test-app|test-app
+10g|app/test-app|app/test-app|test-app
 ROWS
 
 echo "  scenario: an allowlisted THIRD PARTY does not admit someone else's PR..."
