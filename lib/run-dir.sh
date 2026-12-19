@@ -395,6 +395,11 @@ run_just_test() {
         # lets the unprivileged test user create its per-run subdir.
         # (SCENARIO_SHARED_DIR is a test seam; prod always uses the default.)
         local scenario_shared="${SCENARIO_SHARED_DIR:-/scenario-shared}"
+        # The test user's HOME holds every cache its `just test` fills (uv, pip,
+        # npm, cargo). It lives in the container's writable layer, which only a
+        # redeploy resets, so it is emptied with the bridge before each run.
+        # (REVIEWER_TEST_HOME is a test seam; prod always uses the default.)
+        local test_home="${REVIEWER_TEST_HOME:-/home/$REVIEWER_TEST_USER}"
         # Reset the bridge before EVERY run: the named volume persists
         # PR-written state, and a stale root-owned nested dir turns later runs'
         # mktemp into EACCES rendered as a generic test failure (issue #172 —
@@ -413,7 +418,7 @@ run_just_test() {
         local orphans
         # shellcheck disable=SC2086 — one container id per line, word-split intended
         orphans=$(docker ps -aq) && { [ -z "$orphans" ] || docker rm -fv $orphans >/dev/null; } \
-            && mkdir -p "$scenario_shared" && find "$scenario_shared" -mindepth 1 -delete && chmod 1777 "$scenario_shared" \
+            && mkdir -p "$scenario_shared" && find "$scenario_shared" "$test_home" -mindepth 1 -delete && chmod 1777 "$scenario_shared" \
             || { log "$PR_ID: FATAL — scenario-shared bridge reset failed (dind reap or bridge prep)"; exit 1; }
         prune_stale_scenario_artifacts "$repo_dir"
         local rc=0
@@ -424,13 +429,13 @@ run_just_test() {
         # PR-influenceable shared volume — the source of both the stale-root-ownership
         # EACCES that spuriously failed tests AND the symlink/ownership races a
         # dind-side process could run against an in-place root repair. On HOME they're
-        # created fresh, test-user-owned, on a path dind can't touch — no repair needed.
+        # created fresh each run, test-user-owned, on a path dind can't touch.
         timeout -k "$test_kill_after" "$test_timeout" \
             runuser -u "$REVIEWER_TEST_USER" -- \
-            env -i PATH="$PATH" HOME="/home/$REVIEWER_TEST_USER" DOCKER_HOST="$DOCKER_HOST" \
+            env -i PATH="$PATH" HOME="$test_home" DOCKER_HOST="$DOCKER_HOST" \
                 XDG_CACHE_HOME="$scenario_shared" \
-                UV_CACHE_DIR="/home/$REVIEWER_TEST_USER/.cache/uv" \
-                PIP_CACHE_DIR="/home/$REVIEWER_TEST_USER/.cache/pip" \
+                UV_CACHE_DIR="$test_home/.cache/uv" \
+                PIP_CACHE_DIR="$test_home/.cache/pip" \
                 just --justfile "$just_file" --working-directory "$repo_dir" test \
             > "$test_log" 2>&1 || rc=$?
         # The test ran as reviewer-test on a reviewer-test-owned tree; everything

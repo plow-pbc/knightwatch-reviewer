@@ -31,6 +31,8 @@ printf '#!/bin/bash\nexit 1\n'             > "$d/bin/pgrep"
 # un-privileged and the discard contract is asserted for real below. The dind
 # reap (docker) is stubbed: no daemon at unit-test time.
 export SCENARIO_SHARED_DIR="$d/sshared"
+# Same for the test user's HOME, whose caches the per-run reset must discard.
+export REVIEWER_TEST_HOME="$d/home"
 # The stub records argv and answers `ps -aq` with ORPHAN_ID when set, so BOTH
 # reap paths are asserted for real: the common clean-dind run (no orphans →
 # no docker rm, prunes still fire) and the orphan run (found → rm -f'd).
@@ -80,11 +82,14 @@ export PATH="$d/bin:$PATH" DOCKER_HOST="tcp://127.0.0.1:2375" GH_TOKEN="secret-x
 # to assert the per-run reset actually discards it and leaves the root 1777.
 export REVIEWER_TEST_USER=reviewer-test
 mkdir -p "$d/sshared/plow-scenario-shared"; touch "$d/sshared/plow-scenario-shared/stale"
+mkdir -p "$d/home/.cache/uv" "$d/home/.npm"; touch "$d/home/.cache/uv/stale-wheel" "$d/home/.npm/stale"
 : > "$d/docker.calls"   # phase-scope the call ledger: greps below see only this run
 run_just_test /dev/null "$d/repo" "$d/log" 30s 5s
 [ "$(stat -c %a "$d/repo")" = 700 ] || fail "credential-bearing test clone is traversable by other reviewer identities"
 [ ! -e "$d/sshared/plow-scenario-shared" ] || fail "stale bridge entries survived the per-run reset (issue #172 class)"
 [ "$(stat -c %a "$d/sshared")" = "1777" ]  || fail "bridge root not left mode 1777 after the reset"
+[ -d "$d/home" ] && [ -z "$(ls -A "$d/home")" ] \
+    || fail "a prior run's caches survived in the test user's HOME — they pile up in the container's writable layer until a redeploy"
 grep -q "docker rm -f" "$d/docker.calls" && fail "reap ran docker rm on a clean dind (no orphans — empty-args rm would abort every review)" || true
 # The reap must empty the dind, not just its containers — why, once, at
 # prune_stale_scenario_artifacts in lib/run-dir.sh.
@@ -99,8 +104,8 @@ grep -q "XDG_CACHE_HOME_VISIBLE=$d/sshared" "$d/log" || fail "XDG_CACHE_HOME not
 # uv/pip package caches must be redirected OFF the dind-shared volume (onto the test
 # user's HOME) so no dind-side process can race them and no stale root ownership can
 # accrue there — while XDG_CACHE_HOME stays /scenario-shared for plow's bridge.
-grep -q "UV_CACHE_DIR_VISIBLE=/home/reviewer-test/.cache/uv" "$d/log"   || fail "UV_CACHE_DIR not redirected off /scenario-shared to the test user's HOME"
-grep -q "PIP_CACHE_DIR_VISIBLE=/home/reviewer-test/.cache/pip" "$d/log" || fail "PIP_CACHE_DIR not redirected off /scenario-shared to the test user's HOME"
+grep -q "UV_CACHE_DIR_VISIBLE=$d/home/.cache/uv" "$d/log"   || fail "UV_CACHE_DIR not redirected off /scenario-shared to the test user's HOME"
+grep -q "PIP_CACHE_DIR_VISIBLE=$d/home/.cache/pip" "$d/log" || fail "PIP_CACHE_DIR not redirected off /scenario-shared to the test user's HOME"
 grep -qF "_CACHE_DIR_VISIBLE=$d/sshared" "$d/log" && fail "a package cache is still pointed at the dind-shared bridge volume" || true
 
 # Mode-strip: the container branch strips group/other write from the checkout
