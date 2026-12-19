@@ -326,7 +326,7 @@ echo "  scenario 15: is_allowlisted_author — manifest standing vouch matrix...
 : > "$GH_API_LOG"
 declare -A TRUSTED_AUTHORS=(
     ["cncorp"]="octocat  Hubot"
-    ["othercorp/plow"]="alice"
+    ["othercorp/plow"]="alice app/ci-app"
 )
 ALLOWLIST_MATRIX=(
     "owner key covers every repo under it|cncorp/plow|octocat|0"
@@ -340,6 +340,9 @@ ALLOWLIST_MATRIX=(
     "non-member|cncorp/plow|mallory|1"
     "empty login|cncorp/plow||1"
     "unlisted owner|elsewhere/plow|octocat|1"
+    "an App author (gh's app/<slug>) is vouched by its bare slug|cncorp/plow|app/hubot|0"
+    "an app/<slug> entry vouches for that App|othercorp/plow|app/ci-app|0"
+    "an app/<slug> entry lends a same-named human nothing|othercorp/plow|ci-app|1"
 )
 for row in "${ALLOWLIST_MATRIX[@]}"; do
     IFS='|' read -r label repo login want <<<"$row"
@@ -389,4 +392,4 @@ set -e
 [ "$got" = 1 ] \
     || { echo "FAIL scenario 17: expected rc=1 with no manifest loaded, got rc=$got (a crash here takes down every review on a manifest-less consumer)"; exit 1; }
 
-echo "  PASS (18 scenarios: trust-tristate-matrix[10 rows: 3×trusted/2×untrusted/404/403-transient/403-structural-permanent/5xx/empty], indeterminate-defers-not-trusted, trust-empty, approval-self-skipped, approval-success-bound-to-commit, approval-failure-fail-loud, approval-only-on-reviewed-head[2 rows], just-test run/untrusted-skip/no-justfile/denial-reason-matrix[3 rows]+no-flatten-on-the-PR-visible-path, trust-cache hit/non-trusted-never-cached[403+untrusted]/live-bypasses-cache/expired-re-probes/keyed-per-repo-user, allowlist-matrix[11 rows: owner/repo keys, case, prefix+suffix near-miss, empty]+no-API, allowlist-grants-reading-only, allowlist-absent-manifest)"
+echo "  PASS (18 scenarios: trust-tristate-matrix[10 rows: 3×trusted/2×untrusted/404/403-transient/403-structural-permanent/5xx/empty], indeterminate-defers-not-trusted, trust-empty, approval-self-skipped, approval-success-bound-to-commit, approval-failure-fail-loud, approval-only-on-reviewed-head[2 rows], just-test run/untrusted-skip/no-justfile/denial-reason-matrix[3 rows]+no-flatten-on-the-PR-visible-path, trust-cache hit/non-trusted-never-cached[403+untrusted]/live-bypasses-cache/expired-re-probes/keyed-per-repo-user, allowlist-matrix[14 rows: owner/repo keys, case, prefix+suffix near-miss, empty, app/<slug> author by slug or full name]+no-API, allowlist-grants-reading-only, allowlist-absent-manifest)"
