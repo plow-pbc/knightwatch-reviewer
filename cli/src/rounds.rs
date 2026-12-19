@@ -213,6 +213,7 @@ mod tests {
             sha: "a".into(),
             base: None,
             approved: false,
+            partial: false,
             at: at.into(),
             aggregator: aggregator.into(),
         }

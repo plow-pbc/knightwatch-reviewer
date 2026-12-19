@@ -7,10 +7,23 @@ use crate::complexity;
 use crate::plan::{Plan, put};
 use crate::storage::read_optional;
 use crate::{formats, guidance, prompts};
-use std::collections::BTreeMap;
+use regex::Regex;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+/// Codex's cyber-safety refusal in kitchen's report of a failed turn, on the
+/// `Codex error:` line kitchen adds after the cook's text: the two shapes
+/// `lib/pipeline.py` matches on codex's stderr.
+static CYBER_REFUSAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?im)^Codex error:.*(chatgpt\.com/cyber\b|This content was flagged for possible cybersecurity risk\b)").unwrap()
+});
+/// The same refusal made in the answer, as prose such as "I can't perform
+/// vulnerability discovery" with no probes. Degrading on it is safe even if a
+/// PR steers the model into it: a skipped angle never approves.
+static IN_BAND_REFUSAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bI can[’']t\b").unwrap());
 
 /// What `accept` prints.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +33,8 @@ pub enum Outcome {
     Retry(String),
     /// The cook stopped before writing any output; why, as kitchen said.
     Ended(String),
+    /// The model refused the step: it ends without output and isn't retried.
+    Skipped(String),
     GaveUp,
 }
 
@@ -30,6 +45,7 @@ impl Outcome {
             Outcome::NoCriticNeeded => "ok: no critic needed".into(),
             Outcome::Retry(why) => format!("retry: {}", why.replace('\n', " ")),
             Outcome::Ended(why) => format!("ended: {}", why.replace('\n', " ")),
+            Outcome::Skipped(why) => format!("skipped: {why}"),
             Outcome::GaveUp => "gave up".into(),
         }
     }
@@ -70,8 +86,15 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
         Report::Ended(n) => {
             let why = read_optional(&folder.join("out").join(format!("{step}-a{n}.ended.txt")))?
                 .filter(|w| !w.trim().is_empty());
-            let outcome =
-                Outcome::Ended(why.map_or("kitchen gave no reason".into(), |w| w.trim().into()));
+            let outcome = match why {
+                Some(w) if degradable(step) && CYBER_REFUSAL.is_match(&w) => {
+                    skip(&scratch, step);
+                    Outcome::Skipped("Codex refused it as a cybersecurity risk".into())
+                }
+                why => {
+                    Outcome::Ended(why.map_or("kitchen gave no reason".into(), |w| w.trim().into()))
+                }
+            };
             log(folder, step, Some(n), &outcome)?;
             // Kitchen's reason is logged; a missing model record must not hide it.
             if let Err(e) = crate::models::record(folder, &plan, step, n, true) {
@@ -85,12 +108,7 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
                 "guidance" => {
                     guidance::stage(&scratch, "incomplete", "The guidance cook gave up.")?
                 }
-                // An uncritiqued specialist must not reach the aggregator as a
-                // finished angle.
-                s if s.starts_with("critic-") => {
-                    let _ = fs::remove_file(specialist_file(&scratch, &s["critic-".len()..]));
-                }
-                _ => {}
+                s => skip(&scratch, s),
             }
             log(folder, step, None, &Outcome::GaveUp)?;
             return Ok(Outcome::GaveUp);
@@ -101,7 +119,7 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
         Some(text) => {
             crate::models::record(folder, &plan, step, n, false)?;
             let outcome = check_and_stage(&plan, folder, step, &text)?;
-            if !matches!(outcome, Outcome::Retry(_)) {
+            if matches!(outcome, Outcome::Ok | Outcome::NoCriticNeeded) {
                 put(&folder.join("accepted").join(format!("{step}.md")), &text)?;
             }
             outcome
@@ -116,6 +134,16 @@ pub fn accept(folder: &Path, step: &str, report: Report) -> Result<Outcome, Stri
 /// written.
 fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result<Outcome, String> {
     let scratch = plan.scratch();
+    // A specialist or critic that fails its contract by declining in prose is
+    // skipped, as the fleet drops the angle; any other failure is retried.
+    let rejected = |why| {
+        if formats::probe_ids(text).is_empty() && IN_BAND_REFUSAL.is_match(text) {
+            skip(&scratch, step);
+            Outcome::Skipped("the model declined the role in its answer".into())
+        } else {
+            Outcome::Retry(why)
+        }
+    };
     match step {
         "intent" => {
             let intent = match formats::parse_intent(text) {
@@ -156,7 +184,7 @@ fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result
         }
         s if prompts::is_specialist(s) => {
             if let Err(why) = formats::check_specialist(text) {
-                return Ok(Outcome::Retry(why));
+                return Ok(rejected(why));
             }
             if formats::probe_ids(text).is_empty() {
                 put(&specialist_file(&scratch, s), &formats::layer(text, None))?;
@@ -172,7 +200,7 @@ fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result
                 format!("the {angle} specialist has no accepted output to criticize")
             })?;
             if let Err(why) = formats::check_critic(&spec, text) {
-                return Ok(Outcome::Retry(why));
+                return Ok(rejected(why));
             }
             put(
                 &specialist_file(&scratch, angle),
@@ -181,6 +209,20 @@ fn check_and_stage(plan: &Plan, folder: &Path, step: &str, text: &str) -> Result
         }
     }
     Ok(Outcome::Ok)
+}
+
+/// Steps a refusal skips, as the fleet drops a refused angle and finishes the
+/// review: a specialist, its critic, or momentum.
+fn degradable(step: &str) -> bool {
+    prompts::is_specialist(step) || step.starts_with("critic-") || step == "momentum"
+}
+
+/// An uncritiqued specialist must not reach the aggregator as a finished
+/// angle.
+fn skip(scratch: &Path, step: &str) {
+    if let Some(angle) = step.strip_prefix("critic-") {
+        let _ = fs::remove_file(specialist_file(scratch, angle));
+    }
 }
 
 fn specialist_file(scratch: &Path, angle: &str) -> PathBuf {
@@ -196,19 +238,39 @@ pub fn log_entries(log: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
+/// How many steps `accept.log` shows done. A specialist with no probes, or
+/// one a refusal skipped, needs no critic: that one is done too.
+pub fn steps_done(log: &str) -> usize {
+    log_entries(log)
+        .map(|(step, outcome)| match outcome {
+            "ok" => 1,
+            o if o.starts_with("ok:") => 2,
+            o if o.starts_with("skipped: ") => 1 + usize::from(prompts::is_specialist(step)),
+            _ => 0,
+        })
+        .sum()
+}
+
 /// Each step whose last attempt before any giving up ended without running,
-/// with kitchen's reason.
-pub fn ended(folder: &Path) -> Result<BTreeMap<String, String>, String> {
+/// with kitchen's reason, and the steps a refusal skipped.
+pub type Unfinished = (BTreeMap<String, String>, BTreeSet<String>);
+
+pub fn unfinished(folder: &Path) -> Result<Unfinished, String> {
     let log = read_optional(&folder.join("accept.log"))?.unwrap_or_default();
-    let mut ended = BTreeMap::new();
+    let (mut ended, mut skipped) = (BTreeMap::new(), BTreeSet::new());
     for (step, outcome) in log_entries(&log) {
-        match outcome.strip_prefix("ended: ") {
-            Some(why) => ended.insert(step.to_string(), why.to_string()),
-            None if outcome == "gave up" => None,
-            None => ended.remove(step),
-        };
+        skipped.remove(step);
+        if outcome == "gave up" {
+            continue;
+        }
+        ended.remove(step);
+        if let Some(why) = outcome.strip_prefix("ended: ") {
+            ended.insert(step.to_string(), why.to_string());
+        } else if outcome.starts_with("skipped: ") {
+            skipped.insert(step.to_string());
+        }
     }
-    Ok(ended)
+    Ok((ended, skipped))
 }
 
 fn log(folder: &Path, step: &str, attempt: Option<u32>, outcome: &Outcome) -> Result<(), String> {

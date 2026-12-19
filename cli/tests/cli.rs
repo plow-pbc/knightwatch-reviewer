@@ -479,8 +479,15 @@ fn report_renders_markdown_and_escapes_raw_html_and_guidance() {
         folder.join("accepted/aggregator.md"),
         "## Widget checks\n\n- Tested the **constructor**.\n\n<script>alert('block')</script>\n\nInline <script>alert('inline')</script>.\n\nVERDICT: APPROVE — pending: tidy <imports>\n",
     ).unwrap();
-    let result = finalize(&pr, &folder, AT).unwrap().0;
+    let (result, comment) = finalize(&pr, &folder, AT).unwrap();
     assert_eq!(result["verdict"], "APPROVED");
+    // The comment keeps the pending items, without the editor's raw line.
+    let comment = comment.unwrap();
+    assert!(
+        comment.contains("\n**Pending items:** tidy &lt;imports>\n"),
+        "{comment}"
+    );
+    assert!(!comment.contains("VERDICT:"));
     let html = fs::read_to_string(folder.join("report.html")).unwrap();
     for snippet in [
         ">APPROVED</h1>",
