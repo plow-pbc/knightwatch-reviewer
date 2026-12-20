@@ -724,10 +724,9 @@ if [ -z "$BASE_REF_SHA" ]; then
     exit 1
 fi
 
-# Tear down any stale per-PR workdir and create a fresh shared clone.
+# Fresh shared clone (review.sh empties WORKDIRS_DIR before every tick).
 # --shared gives us hardlinked objects from canonical, so this is cheap.
 # Canonical's refs/heads/$PR_BRANCH shows up here as origin/$PR_BRANCH.
-rm -rf "$REPO_DIR" "$TEST_DIR"
 mkdir -p "$(dirname "$REPO_DIR")"
 if ! git clone --shared "$CANONICAL_DIR" "$REPO_DIR" --no-single-branch --quiet; then
     log "$PR_ID: git clone --shared failed — aborting"
