@@ -976,10 +976,8 @@ def run_specialist(
     return 0
 
 
-def _abort(repo_dir: Path, msg: str) -> int:
+def _abort(msg: str) -> int:
     log(msg)
-    if repo_dir.exists():
-        shutil.rmtree(repo_dir, ignore_errors=True)
     return 1
 
 
@@ -1233,7 +1231,7 @@ def run_pipeline(
     # it, so nothing has been spent. A dead-code-search failure is absorbed
     # inside dead_code_node (it stages a marked-failed dead-code.md, returns 0).
     if intent_rc != 0:
-        return _abort(repo, f"{pr_id}: intent inference failed (exit={intent_rc}) — aborting")
+        return _abort(f"{pr_id}: intent inference failed (exit={intent_rc}) — aborting")
 
     timed_out: list[str] = []
     hard_failures: list[str] = []
@@ -1252,9 +1250,7 @@ def run_pipeline(
     # Hard failures (contract violations, crashes) are genuine breakage: abort
     # loudly so a real bug never ships a half-built review.
     if hard_failures:
-        return _abort(
-            repo, f"{pr_id}: specialist hard failures: {'; '.join(hard_failures)} — aborting"
-        )
+        return _abort(f"{pr_id}: specialist hard failures: {'; '.join(hard_failures)} — aborting")
 
     # Timeouts (rc=124) do NOT abort: re-paying the whole fan-out for the angles
     # that already succeeded was pure quota waste and never converged. Name the
@@ -1288,7 +1284,7 @@ def run_pipeline(
     # budget pays off, so it runs at xhigh regardless of the size-scaled effort.
     rc = timed("aggregator", partial(run_codex, "aggregator", str(repo), agg_prompt, str(agg_dir), effort="xhigh"))()
     if rc != 0:
-        return _abort(repo, f"{pr_id}: aggregator failed (exit={rc}) — aborting")
+        return _abort(f"{pr_id}: aggregator failed (exit={rc}) — aborting")
     log(f"{pr_id}: aggregator complete")
     return 0
 

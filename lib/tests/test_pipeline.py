@@ -1816,8 +1816,6 @@ class TestRunPipeline(unittest.TestCase):
         })
         rc = self._run()
         self.assertNotEqual(rc, 0)
-        # Repo dir should be cleaned up
-        self.assertFalse(self.repo_dir.exists())
 
     @patch("pipeline.subprocess.Popen")
     def test_dead_code_failure_stages_a_marker_and_keeps_consumers(self, mock_popen):
@@ -1863,7 +1861,6 @@ class TestRunPipeline(unittest.TestCase):
         })
         rc = self._run()
         self.assertNotEqual(rc, 0)
-        self.assertFalse(self.repo_dir.exists())
 
     @patch("pipeline.subprocess.Popen")
     def test_aggregator_failure_aborts(self, mock_popen):
@@ -1874,7 +1871,6 @@ class TestRunPipeline(unittest.TestCase):
         })
         rc = self._run()
         self.assertNotEqual(rc, 0)
-        self.assertFalse(self.repo_dir.exists())
 
     @patch("pipeline.subprocess.Popen")
     def test_intent_must_have_inferred_intent_prefix(self, mock_popen):
@@ -1883,7 +1879,6 @@ class TestRunPipeline(unittest.TestCase):
         })
         rc = self._run()
         self.assertNotEqual(rc, 0)
-        self.assertFalse(self.repo_dir.exists())
 
     @patch("pipeline.subprocess.Popen")
     def test_intent_extra_lines_survive_and_only_the_line_is_staged(self, mock_popen):
