@@ -738,7 +738,6 @@ fi
 # test block, so both clones observe the same canonical state.
 if ! git clone --shared "$CANONICAL_DIR" "$TEST_DIR" --no-single-branch --quiet; then
     log "$PR_ID: git clone --shared (test clone) failed — aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 chmod 700 "$TEST_DIR" || {
@@ -755,7 +754,6 @@ exec {CANONICAL_LOCK_FD}>&-
 # re-review diff against the wrong base.
 if ! git -C "$REPO_DIR" checkout -B "pr-$PR_NUM" "origin/$PR_BRANCH" --quiet; then
     log "$PR_ID: checkout of origin/$PR_BRANCH failed in workdir — aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 
@@ -776,7 +774,6 @@ fi
 REVIEWED_SHA=$(git -C "$REPO_DIR" rev-parse HEAD)
 if [ -z "$REVIEWED_SHA" ]; then
     log "$PR_ID: rev-parse HEAD returned empty after checkout — aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 if [ "$REVIEWED_SHA" != "$PR_SHA" ]; then
@@ -791,7 +788,6 @@ post_knightwatch_status "$REPO" "$REVIEWED_SHA" pending "Review in progress" || 
 # Pin the test clone to the exact same commit codex will read.
 if ! git -C "$TEST_DIR" checkout --detach "$REVIEWED_SHA" --quiet; then
     log "$PR_ID: test-clone checkout of ${REVIEWED_SHA:0:7} failed — aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 
@@ -822,7 +818,6 @@ if ! jq -n \
         '{repo: $repo, pr_id: $pr_id, pr_num: $pr_num, sha: $sha, branch: $branch, base_ref: $base_ref, title: $title, force_whole_pr: ($force_whole_pr == "true"), workdir: $workdir, started_at: $started_at, queued_since: $queued_since, worker: $worker}' \
         > "$RUN_DIR/meta.json"; then
     log "$PR_ID: failed to write $RUN_DIR/meta.json — aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 
@@ -886,12 +881,10 @@ fi
 if ! FULL_PR_DIFF=$(git -C "$REPO_DIR" diff "$BASE_REF_SHA...$REVIEWED_SHA" 2>/dev/null); then
     diff_err=$(git -C "$REPO_DIR" diff "$BASE_REF_SHA...$REVIEWED_SHA" 2>&1 >/dev/null | head -c 300)
     log "$PR_ID: FATAL — git diff ${BASE_REF_SHA:0:7}...${REVIEWED_SHA:0:7} failed: ${diff_err}"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 if [ -z "$FULL_PR_DIFF" ]; then
     log "$PR_ID: local git diff origin/${BASE_REF}...${REVIEWED_SHA:0:7} returned empty — aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 # Changed-line count (added + deleted) of the REVIEWED diff via structured
@@ -978,7 +971,6 @@ REVIEW_TASK+=" Base commit: $BASE_REF_SHA."
 
 if [ -z "$KID_INPUT_DIFF" ]; then
     log "$PR_ID: empty diff — gh pr diff / git diff returned nothing (possible auth, network, or rebase issue), aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 
@@ -1002,7 +994,6 @@ TEST_TIMEOUT=30m
 
 if ! command -v just >/dev/null 2>&1; then
     log "$PR_ID: \`just\` not on PATH — aborting (host misconfig; check Environment=PATH / rerun install.sh)"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 
@@ -1044,7 +1035,7 @@ case $_conv_rc in
         log "$PR_ID: convention repo — will stage convention.md from $CONVENTION_DOC (review by its grammar)" ;;
     1)  : ;;  # no convention applies — review as a general repo
     2)  log "$PR_ID: kwr-config active but broken (or a matched binding's doc missing) — failing loud, aborting"
-        rm -rf "$REPO_DIR"; exit 1 ;;
+        exit 1 ;;
 esac
 
 # Read standards HERE too, in the same early moment as the convention body/note —
@@ -1338,7 +1329,7 @@ DEAD_CODE_CMD=""
 DEAD_CODE_CMD=$(read_knightwatch_file "$REPO_DIR" "$BASE_REF_SHA" "dead-code.sh")
 case $? in
     0|1) : ;;  # PRESENT or ABSENT: use as-is (empty / unset = no check)
-    *) log "$PR_ID: knightwatch-config error reading dead-code.sh — aborting"; rm -rf "$REPO_DIR"; exit 1 ;;
+    *) log "$PR_ID: knightwatch-config error reading dead-code.sh — aborting"; exit 1 ;;
 esac
 # TOUCHED_FILES_ARR is hoisted earlier (post-image side, shared with the
 # strict-typing scope gate) so no inline rebuild here. Empty array → skip.
@@ -1417,7 +1408,7 @@ STRICT_TYPING_CMD=""
 STRICT_TYPING_CMD=$(read_knightwatch_file "$REPO_DIR" "$BASE_REF_SHA" "strict-typing.sh")
 case $? in
     0|1) : ;;  # PRESENT or ABSENT: use as-is (empty / unset = no check)
-    *) log "$PR_ID: knightwatch-config error reading strict-typing.sh — aborting"; rm -rf "$REPO_DIR"; exit 1 ;;
+    *) log "$PR_ID: knightwatch-config error reading strict-typing.sh — aborting"; exit 1 ;;
 esac
 if [ -n "$STRICT_TYPING_CMD" ]; then
     STRICT_STDERR=$(mktemp)
@@ -1457,7 +1448,6 @@ log "$PR_ID: diff is ${#KID_INPUT_DIFF} bytes"
 # into per-prompt rediscovery again.
 if ! SEARCH_ROOTS=$(stage_search_roots "$REPO" "$REPO_DIR" "$BASE_REF_SHA"); then
     log "$PR_ID: stage_search_roots failed (knightwatch-config error) — aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 
@@ -1480,7 +1470,6 @@ while IFS= read -r line; do
 done <<< "$SEARCH_ROOTS"
 if ! materialize_sibling_symlinks "$REPO_DIR" SOURCE_PATHS "${INCLUDED_SLUGS[@]}"; then
     log "$PR_ID: materialize_sibling_symlinks failed — aborting (would otherwise serve partial sibling content while claiming full coverage)"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 
@@ -1567,7 +1556,7 @@ fi
 # cleanup; PRESENT/ABSENT both yield usable content.
 REVIEW_MD=$(resolve_review_md "$REPO_DIR" "$BASE_REF_SHA") && REVIEW_MD_RC=0 || REVIEW_MD_RC=$?
 [ "$REVIEW_MD_RC" = 2 ] \
-    && { log "$PR_ID: knightwatch-config error reading REVIEW.md — aborting"; rm -rf "$REPO_DIR"; exit 1; }
+    && { log "$PR_ID: knightwatch-config error reading REVIEW.md — aborting"; exit 1; }
 write_scratch "$REPO_DIR" "review.md" "$REVIEW_MD"
 # rc=1 → org default substituted. Disclosed in REVIEW_NOTES below, because the
 # posted review's AI-author footer points readers at "the repo's REVIEW.md" and
@@ -1693,7 +1682,6 @@ COMPLEXITY_NOTE="" COMPLEXITY_OVER="" COMPLEXITY_MARKER=""
 if is_operator_repo "$REPO"; then
     if ! _CX_COMMENTS=$(fetch_issue_comments "$REPO" "$PR_NUM"); then
         log "$PR_ID: complexity budget needs the PR's comments and the fetch failed — aborting (orchestrator will retry)"
-        rm -rf "$REPO_DIR"
         exit 1
     fi
     read -r _CX_ADDS _CX_DELS < <(_diff_adds_dels "$REPO_DIR" "$BASE_REF_SHA" "$REVIEWED_SHA")
@@ -1715,7 +1703,6 @@ fi
 COMMITS=$(git -C "$REPO_DIR" log --pretty=format:'%h %s' "$BASE_REF_SHA..$REVIEWED_SHA")
 if [ -z "$COMMITS" ]; then
     log "$PR_ID: git log $BASE_REF_SHA..$REVIEWED_SHA returned no commits — aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 write_scratch "$REPO_DIR" "commits.md" "$COMMITS"
@@ -1737,7 +1724,6 @@ PRE_SPEND_HEAD=$(gh pr view "$PR_NUM" --repo "$REPO" --json headRefOid --jq '.he
 if [ -n "$PRE_SPEND_HEAD" ] && [ "$PRE_SPEND_HEAD" != "$REVIEWED_SHA" ]; then
     log "$PR_ID: head moved before specialist kickoff (reviewed=${REVIEWED_SHA:0:7}, now=${PRE_SPEND_HEAD:0:7}) — aborting pre-spend"
     EYES_ABORT_BODY="⏭ review superseded — head moved from \`${REVIEWED_SHA:0:7}\` to \`${PRE_SPEND_HEAD:0:7}\` before the LLM specialists started; aborted pre-spend. The next tick reviews the new head."
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 
@@ -1774,8 +1760,7 @@ AGG_OUT="$RUN_DIR/agents/aggregator/output.md"
 
 # Aggregator output is what gets posted to GitHub — abort on any pipeline
 # error even if a partial output happens to be non-empty, so a truncated
-# review never ships. pipeline.py rm -rf's REPO_DIR on its own abort path;
-# the safety-net check below handles any race or unexpected exit.
+# review never ships.
 if [ "$PIPELINE_EXIT" -ne 0 ] || [ ! -s "$AGG_OUT" ]; then
     log "$PR_ID: pipeline failed (exit=$PIPELINE_EXIT, agg empty=$([ ! -s "$AGG_OUT" ] && echo true || echo false)) — aborting"
     # pipeline.py may write the quota sentinel naming the reset time. Hand the
@@ -1840,7 +1825,6 @@ if [ "$PIPELINE_EXIT" -ne 0 ] || [ ! -s "$AGG_OUT" ]; then
         EYES_ABORT_BODY="⏸ knightwatch offline — codex auth for reviewer account ${WORKER_ID} is invalid (token reused/revoked, not a usage cap). This PR stays queued; any active account picks it up on an upcoming tick. This account resumes automatically once the operator re-authenticates it. Pool: $(pool_status)"
         log "$PR_ID: codex auth invalid — worker OFFLINE until re-login (auth-offline marker @ mtime=$(head -n1 "$(auth_offline_file)" 2>/dev/null))"
     fi
-    [ -d "$REPO_DIR" ] && rm -rf "$REPO_DIR"
     exit 1
 fi
 
@@ -1856,7 +1840,6 @@ fi
 wait "$TEST_JOB_PID"
 IFS=$'\t' read -r TESTS_RAN TEST_SUMMARY TEST_LOCK_WAIT_S TEST_RUN_S < "$RUN_DIR/test-outcome.tsv" || {
     log "$PR_ID: test job left no outcome (test-outcome.tsv missing) — internal invariant violated, aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 }
 # Cleared only AFTER that read, so the trap stops signalling a recycled pid: a
@@ -1866,14 +1849,12 @@ TEST_JOB_PID=""
 REVIEW=$(cat "$AGG_OUT")
 if ! echo "$REVIEW" | grep -q '^VERDICT:'; then
     log "$PR_ID: aggregator output missing VERDICT line — aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 VERDICT=$(echo "$REVIEW" | grep '^VERDICT:' | tail -1)
 COMMENT_BODY=$(echo "$REVIEW" | grep -v '^VERDICT:' | sed '/^[[:space:]]*$/{ N; /^\n$/d }')
 if [ -z "$COMMENT_BODY" ]; then
     log "Empty review body for $PR_ID, skipping"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 # Leading HTML comment is the orchestrator's discriminator for "this is
@@ -1941,7 +1922,6 @@ log "$PR_ID: review scope = $REVIEW_SCOPE"
 REVIEW_NOTES=()
 if ! SCOPE_NOTE=$(format_review_scope "$REVIEW_SCOPE" "$REVIEWED_SHA"); then
     log "$PR_ID: format_review_scope failed for '$REVIEW_SCOPE' (head=${REVIEWED_SHA:0:7}) — internal invariant violated, aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 REVIEW_NOTES+=("$SCOPE_NOTE")
@@ -1969,13 +1949,11 @@ _CONV_HEADER=""
 [ -z "$JUST_FILE" ] && _CONV_HEADER="$CONVENTION_TEST_HEADER"
 if ! TESTS_NOTE=$(format_tests_note "$TESTS_RAN" "$TEST_SUMMARY" "$_CONV_HEADER"); then
     log "$PR_ID: format_tests_note failed (ran='$TESTS_RAN', summary='$TEST_SUMMARY') — internal invariant violated, aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 REVIEW_NOTES+=("$TESTS_NOTE")
 if ! KID_NOTE=$(format_kid_note "$KID_RAN" "$KID_DETAIL"); then
     log "$PR_ID: format_kid_note failed (ran='$KID_RAN') — internal invariant violated, aborting"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 REVIEW_NOTES+=("$KID_NOTE")
@@ -1995,7 +1973,6 @@ log "$PR_ID: review-notes = ${#REVIEW_NOTES[@]} (${REVIEW_NOTES[*]:-none})"
 
 if ! COMMENT_BODY=$(prepend_review_header "$COMMENT_BODY" "${REVIEW_NOTES[@]}"); then
     log "$PR_ID: prepend_review_header failed (notes=${#REVIEW_NOTES[@]}) — internal invariant violated, aborting (orchestrator will retry)"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 
@@ -2037,7 +2014,6 @@ elif [ "$COMPLEXITY_OVER" = false ]; then
         && { [ "$_CX_LABELED" = false ] || gh pr edit "$PR_NUM" --repo "$REPO" --remove-label needs-owner-ok >/dev/null; }
 fi || {
     log "$PR_ID: reconciling needs-owner-ok FAILED — not posting (next tick will retry)"
-    rm -rf "$REPO_DIR"
     exit 1
 }
 
@@ -2047,7 +2023,6 @@ fi || {
 # tick re-ran the entire review (full LLM spend) to POST into the same throttle.
 if ! gh pr comment "$PR_NUM" --repo "$REPO" --body "$COMMENT_BODY"; then
     log "$PR_ID: gh pr comment FAILED — not updating state (next tick will retry)"
-    rm -rf "$REPO_DIR"
     exit 1
 fi
 # Mark "we posted" as a runtime fact; finalize_run will guarantee
