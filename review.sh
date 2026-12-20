@@ -71,6 +71,10 @@ if [ -f "$LOG_FILE" ] && [ "$(wc -c < "$LOG_FILE" 2>/dev/null | tr -d ' ')" -gt 
 fi
 
 mkdir -p "$STATE_DIR" "$REPOS_DIR" "$WORKDIRS_DIR" "$STATE_DIR/locks"
+# This tick runs at most one review, in the foreground, so no other review owns
+# a workdir now; a worker killed mid-review (timeout, container stop) leaves its
+# checkout and -test clone behind, and this is what sweeps them.
+find "$WORKDIRS_DIR" -mindepth 1 -delete
 
 # Fail loud at the dispatcher level if the worker script is missing
 # or not executable. Catches the catastrophic class of dispatch failures

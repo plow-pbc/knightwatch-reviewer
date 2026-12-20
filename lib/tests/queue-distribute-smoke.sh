@@ -159,7 +159,9 @@ echo "  OK G"
 echo "  H: one claim per tick — exactly 1 dispatch, the triggered PR..."
 write_queue "$STATE_DIR" "$(date +%s)" "$(jq -c '.[0].since = "2026-05-29T02:00:00Z" | .[0].trigger_user = "dev"
     | .[1].since = "2026-05-29T01:00:00Z"' <<<"$TWO_SPECS")"
+mkdir -p "$WORKDIRS_DIR/cncorp_plow__9/.git" "$WORKDIRS_DIR/cncorp_plow__9-test/.git"   # a killed run's leftovers
 run_review env ENUMERATE_SECS=999
+[ -z "$(ls -A "$WORKDIRS_DIR")" ] || { echo "FAIL H: a killed review's workdirs survived the next tick — they pile up on /local until the same PR is reviewed again"; ls -A "$WORKDIRS_DIR"; exit 1; }
 n=$(grep -c '^WORKER_DISPATCHED ' "$LOG_FILE" 2>/dev/null || true)
 [ "${n:-0}" -eq 1 ] || { echo "FAIL H: expected exactly 1 dispatch per tick, got ${n:-0}"; cat "$LOG_FILE"; exit 1; }
 grep -q 'WORKER_DISPATCHED repo=cncorp/plow pr=1' "$LOG_FILE" || { echo "FAIL H: triggered PR1 not dispatched ahead of the older PR2"; cat "$LOG_FILE"; exit 1; }
