@@ -1910,7 +1910,7 @@ class TestRunPipeline(unittest.TestCase):
         )
         (inputs / "complexity-comments.json").write_text("[]\n")
         (inputs / "complexity-meta.json").write_text(
-            json.dumps({"actual": 300, "bot": "bot", "sha": "abc123", "author": "alice"}) + "\n"
+            json.dumps({"actual": 300, "authors": ["bot"], "sha": "abc123", "author": "alice"}) + "\n"
         )
         mock_popen.side_effect = _make_codex_stub({
             "intent": (0, "Inferred intent: ship retry.\nMinimal fix estimate: +100 net LOC\n"

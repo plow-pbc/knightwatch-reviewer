@@ -75,7 +75,6 @@ jq -n \
 # then invoke pipeline.py against a fresh checkout at $SHA. The post-
 # pipeline gh-posting step is deliberately skipped — we only want the rendered review.
 . "$LIB_DIR/state-io.sh"
-. "$LIB_DIR/gh-retry.sh"   # gh_retry — replay spends the same PAT as the fleet
 . "$LIB_DIR/gh-comments.sh"
 . "$LIB_DIR/run-dir.sh"
 . "$LIB_DIR/scratch.sh"
@@ -83,6 +82,8 @@ jq -n \
 . "$LIB_DIR/conventions.sh"
 STATE_DIR="${STATE_DIR:-$HOME/.pr-reviewer}"
 . "$LIB_DIR/tracked-repos.sh"
+. "$LIB_DIR/auth.sh"
+resolve_github_identity
 # Pipeline shape (intent ∥ dead-code-search ∥ just-test gate → the SPECIALISTS
 # as their inputs land, each → critic; ∥ momentum on re-review → aggregator) is
 # implemented in lib/pipeline.py.
@@ -227,9 +228,9 @@ if is_operator_repo "$REPO"; then
         > "$RUN_DIR/inputs/complexity-actual.txt"
     printf '%s' "$REPLAY_PR_META" | jq -r '.body // ""' > "$RUN_DIR/inputs/complexity-body.md"
     fetch_issue_comments "$REPO" "$PR" > "$RUN_DIR/inputs/complexity-comments.json"
-    jq -n --argjson actual "$(cat "$RUN_DIR/inputs/complexity-actual.txt")" \
-        --arg bot "${BOT_USER:-srosro}" --arg sha "$SHA" --arg author "$PR_AUTHOR" \
-        '{actual: $actual, bot: $bot, sha: $sha, author: $author}' > "$RUN_DIR/inputs/complexity-meta.json"
+    jq -n --argjson actual "$(cat "$RUN_DIR/inputs/complexity-actual.txt")" --argjson authors "$REVIEW_AUTHORS_JSON" \
+        --arg sha "$SHA" --arg author "$PR_AUTHOR" \
+        '{actual: $actual, authors: $authors, sha: $sha, author: $author}' > "$RUN_DIR/inputs/complexity-meta.json"
 fi
 
 

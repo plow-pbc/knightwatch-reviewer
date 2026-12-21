@@ -10,7 +10,7 @@
 # One channel: `## PR thread` — every TRUSTED non-bot comment (operator +
 # the push-access commenters resolved by fetch_pr_comments), emitted
 # verbatim as **context**, each labeled operator vs participant. Operators
-# are BOT_USER plus repo admins (live collaborator permission `admin`). Untrusted
+# are OPERATOR_USER plus repo admins (live collaborator permission `admin`). Untrusted
 # drive-by prose is filtered out before staging so it never reaches the
 # sandbox-bypassed Codex agents. This is what lets a specialist/critic see
 # that a probe it raised last round was already answered, instead of blindly
@@ -36,20 +36,18 @@ _PR_COMMENTS_LIB_DIR="${REVIEWER_LIB_DIR:-$(dirname "${BASH_SOURCE[0]}")}"
 # (The trust resolution that needs gh lives in fetch_pr_comments; this
 # function just consumes the resolved set, keeping it testable.)
 _pr_comments_from_json() {
-    local raw="$1" trusted_logins="$2" unverified="${3:-0}" operator_logins="${4:-${BOT_USER:-srosro}}"
+    local raw="$1" trusted_logins="$2" unverified="${3:-0}" operator_logins="${4:-${OPERATOR_USER:-srosro}}"
     if [ -z "$raw" ] || [ "$raw" = "null" ] || [ "$raw" = "[]" ]; then
         echo "(no PR comments)"
         return 0
     fi
 
-    # BOT_USER is the GitHub login seam (review.sh:26, learn-from-replies.sh:36,
-    # poll-pr-actions.sh). Distinct from OPERATOR_NAME (the voice/display
-    # seam in lib/pipeline.py). The bot's own auto-posts sign as $operator
-    # (kw-reviewer's GH identity is the operator's account); the HTML marker
-    # distinguishes bot output from human-authored replies. Unmarked comments
-    # from a login in $operator_logins (BOT_USER + live-verified repo admins)
+    # OPERATOR_USER is the human login seam, distinct from BOT_USER (the account
+    # that signs automated posts) and OPERATOR_NAME (the voice/display seam).
+    # The HTML marker distinguishes bot output from human-authored replies.
+    # Unmarked comments from a login in $operator_logins (the operator plus admins)
     # are operator replies; every other trusted non-bot comment is a participant.
-    local operator="${BOT_USER:-srosro}"
+    local operator="${OPERATOR_USER:-srosro}"
     local marker="${BOT_AUTO_POST_MARKER:-<!-- knightwatch-reviewer:auto-post -->}"
     # The re-request poller's auto-trigger carries its own marker (not the
     # auto-post one, which would suppress dispatch). Filter it here too so the
@@ -158,7 +156,7 @@ fetch_pr_comments() {
     # not the number of comments. That dedup plus a small participant count is
     # why an UNCACHED call is affordable here — not a cache; see the live-gate
     # rationale at the call below.
-    local operator="${BOT_USER:-srosro}"
+    local operator="${OPERATOR_USER:-srosro}"
     local trusted="$operator" operators="$operator" login rc unverified=0
     while IFS= read -r login; do
         [ -z "$login" ] && continue

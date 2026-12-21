@@ -7,7 +7,6 @@
 # loads config.env, which the others and the consumer's require_*/container-mode
 # logic read.
 STATE_DIR="${STATE_DIR:-$HOME/.pr-reviewer}"
-BOT_USER="${BOT_USER:-srosro}"
 BOT_CMD_PREFIX="${BOT_CMD_PREFIX:-srosro}"
 # Marker prepended to every bot auto-post. PRODUCER-SIDE CONTRACT: lead the
 # body with this marker (never with a slash command), and post as $BOT_USER.
@@ -44,5 +43,6 @@ BOT_DECLINE_MARKER="${BOT_DECLINE_MARKER:-<!-- knightwatch-reviewer:already-revi
 
 . "$REVIEWER_LIB_DIR/tracked-repos.sh"
 . "$REVIEWER_LIB_DIR/auth.sh"
+resolve_github_identity
 . "$REVIEWER_LIB_DIR/state-io.sh"
 . "$REVIEWER_LIB_DIR/gh-comments.sh"

@@ -161,7 +161,8 @@ export CANONICAL_LOCKS_DIR="$STATE_DIR/canonical-locks"
 export PR_REVIEW_LOCK_DIR="$STATE_DIR/locks"
 mkdir -p "$STATE_DIR" "$REPOS_DIR" "$WORKDIRS_DIR" "$CANONICAL_LOCKS_DIR" "$PR_REVIEW_LOCK_DIR"
 echo "{}" > "$STATE_FILE"
-export BOT_USER="test-user"
+export BOT_USER="${BOT_USER:-test-user}"
+export OPERATOR_USER="test-user"
 export REVIEWER_LIB_DIR="$PROJECT_ROOT/lib"
 
 # ---- "GitHub-side" bare repo + canonical clone ----

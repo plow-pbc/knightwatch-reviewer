@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+_AUTH_LIB_DIR="${REVIEWER_LIB_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)}"
+. "$_AUTH_LIB_DIR/github-app.sh"
 # Author-trust gating. Trust is "has push access" — `admin`, `write`, or
 # `maintain` from the collaborators API. Two entry points, split by what the
 # caller does with the answer:
@@ -62,9 +64,6 @@
 #
 # Reuses gh_api_retry: it bounded-retries 5xx/network but intentionally NOT
 # 403 — exactly the "transient couldn't-verify vs definitive" split here.
-_AUTH_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$_AUTH_LIB_DIR/gh-retry.sh"  # defines gh() — the rate-limit seam
-
 # is_bot_account LOGIN → 0 when the login is a bot/automation account.
 #
 # One owner for a policy three authorization-adjacent paths consult: the
@@ -266,7 +265,7 @@ trust_denial_reason() {
 post_knightwatch_status() {
     local repo="$1" sha="$2" state="$3" description="$4" attempt
     for attempt in 1 2 3; do
-        gh api "repos/$repo/statuses/$sha" --method POST -f context=knightwatch \
+        github_post "$repo" api "repos/$repo/statuses/$sha" --method POST -f context=knightwatch \
             -f state="$state" -f description="$description" >/dev/null 2>&1 && return 0
         [ "$attempt" -lt 3 ] && sleep "$(( attempt * ${GH_API_RETRY_DELAY:-2} ))"
     done

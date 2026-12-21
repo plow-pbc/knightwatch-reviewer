@@ -10,7 +10,7 @@
 #                      submit an APPROVE review (presence-deduped in
 #                      approves-seen.json via the flock-safe state-io seen store).
 #   rerequest_check  — scan the enumeration's review_requested events
-#                      targeting $BOT_USER and post a /<prefix>-review trigger,
+#                      targeting $OPERATOR_USER and post a /<prefix>-review trigger,
 #                      watermarked per PR by latest event time in re-request-seen.json.
 set -o pipefail
 # PATH inherited from the systemd unit (system dirs first; writable user dirs
@@ -141,15 +141,14 @@ Approved on @${USER}'s /${BOT_CMD_PREFIX}-approve request."
         # the next tick would post a second approve plus a duplicate comment.
         # Approval and status both bind to HEAD, so a push landing during this
         # tick inherits neither.
-        if ! submit_approval "$REPO" "$PR_NUM" "$BOT_USER" "$PR_AUTHOR" "$APPROVE_BODY" "$HEAD" \
+        if ! submit_approval "$REPO" "$PR_NUM" "$OPERATOR_USER" "$PR_AUTHOR" "$APPROVE_BODY" "$HEAD" \
            && gh_pause_active; then
             log "$APPROVE_KEY: github rate-limited — leaving unseen to retry after the pause"
             continue
         fi
-        # A trusted approve is the verdict even when GitHub refuses the review
-        # itself (the bot's own PRs): without it, a PR converged by declining
-        # findings keeps the review's `failure` and a required check never clears.
-        post_knightwatch_status "$REPO" "$HEAD" success "Approved by @${USER}'s /${BOT_CMD_PREFIX}-approve" \
+        # A trusted approve clears the failure status even if GitHub refuses the review.
+        # This host poller cannot read the root-only App key, so its status keeps operator auth.
+        KWR_GITHUB_APP=0 post_knightwatch_status "$REPO" "$HEAD" success "Approved by @${USER}'s /${BOT_CMD_PREFIX}-approve" \
             || log "$APPROVE_KEY: knightwatch status not set; re-post /${BOT_CMD_PREFIX}-approve to retry"
         seen_set "$APPROVES_SEEN_FILE" "$APPROVE_KEY" \
             || log "$APPROVE_KEY: WARNING — seen_set failed after approval attempt; next tick may reprocess"
@@ -159,7 +158,7 @@ Approved on @${USER}'s /${BOT_CMD_PREFIX}-approve request."
 # Translate a new GitHub "Re-request review" event into a /<prefix>-review trigger.
 rerequest_check() {
     local REPO="$1" PR_NUM="$2" PR_KEY="$1#$2" LATEST LAST_SEEN
-    LATEST=$(printf '%s' "$3" | jq -r --arg u "$BOT_USER" \
+    LATEST=$(printf '%s' "$3" | jq -r --arg u "$OPERATOR_USER" \
         '[.reviewRequests.nodes[] | select(.login == $u)] | last | .createdAt // empty') || {
         log "$PR_KEY: review requests unparseable — skipping re-request check this tick"
         return 0
@@ -172,8 +171,7 @@ rerequest_check() {
     fi
     log "$PR_KEY: re-request review event at $LATEST — posting /${BOT_CMD_PREFIX}-review trigger"
     # Command + a human-facing attribution so the auto-post isn't mistaken for a
-    # hand-typed comment (it lands under BOT_USER, which is the operator's own
-    # identity in a single-account deploy). The trailing BOT_AUTO_TRIGGER_MARKER
+    # hand-typed comment. The trailing BOT_AUTO_TRIGGER_MARKER
     # tells the orchestrator to treat the body as a bare command — dropping this
     # note from the staged trigger-comment.md so it isn't weighted as requester
     # framing (the original reason this was kept bare).

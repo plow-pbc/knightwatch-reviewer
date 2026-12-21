@@ -479,8 +479,8 @@ refresh_queue() {
                 # cutoff and re-arms the post. It needs no new state, since
                 # COMMENTS_JSON is already in hand here.
                 #
-                # Recognized the same way the worker reuses its placeholder
-                # (lib/review-one-pr.sh:525): BOT_USER authorship + an EXACT
+                # Recognized the same way the worker reuses its placeholder:
+                # historical posting authorship + an exact
                 # header prefix, off one shared DECLINE_HEADER so the writer and
                 # the matcher can't drift. A bare substring match would let any
                 # commenter mute the requester's notification for the round by
@@ -489,8 +489,8 @@ refresh_queue() {
 $BOT_DECLINE_MARKER
 "
                 DECLINED_ALREADY=$(printf '%s' "$COMMENTS_JSON" |
-                    jq --arg since "$REVIEWED_AT_ISO" --arg header "$DECLINE_HEADER" --arg bot "$BOT_USER" \
-                        '[.[] | select(.user.login == $bot and (.body | startswith($header)) and .created_at > $since)] | length')
+                    jq --arg since "$REVIEWED_AT_ISO" --arg header "$DECLINE_HEADER" --argjson authors "$REVIEW_AUTHORS_JSON" \
+                        '[.[] | select((.user.login | IN($authors[])) and (.body | startswith($header)) and .created_at > $since)] | length')
                 if [ "${DECLINED_ALREADY:-0}" -eq 0 ]; then
                     # Leads with BOT_AUTO_POST_MARKER, so `asks` — which reads
                     # only the first non-blank line — can't read the decline as
@@ -501,7 +501,7 @@ $BOT_DECLINE_MARKER
                     # an opaque message with no diagnosable cause.
                     DECLINE_ERR=$(mktemp)
                     # Creates a comment — gh_retry's create guard refuses the retry.
-                    if ! gh api "repos/$REPO/issues/$PR_NUM/comments" --method POST \
+                    if ! github_post "$REPO" api "repos/$REPO/issues/$PR_NUM/comments" --method POST \
                         -f body="${DECLINE_HEADER}⏭ nothing to re-review — \`${PR_SHA:0:7}\` is already the reviewed head, so an incremental diff would be empty.
 
 This request stays open and fires automatically on your next push. To force a whole-PR pass on the unchanged head, post \`/${BOT_CMD_PREFIX}-review\`." >/dev/null 2>"$DECLINE_ERR"; then
@@ -669,10 +669,9 @@ A maintainer with push access can unblock it by posting \`/${BOT_CMD_PREFIX}-rev
             # Empty login (ghost account) would render "@ does not have push
             # access"; a bot cannot act on the instruction at all.
             if [ -z "$PR_AUTHOR" ] || is_bot_account "$PR_AUTHOR"; then :; else
-                    # Bound note: this keys on BOT_USER matching the identity the
-                    # token posts as — a repo-wide invariant DECLINED_ALREADY,
-                    # is_approve_request's self-skip and learn-from-replies all
-                    # already rely on. Unlike those, a mismatch here cannot spin:
+                    # Bound note: this keys on the recognized posting identities,
+                    # the same rollback-safe set used by DECLINED_ALREADY. A
+                    # mismatch here cannot spin:
                     # the drop below watermarks unconditionally, so the notice can
                     # re-post at most once per updatedAt change, never per tick.
                     #
@@ -681,8 +680,8 @@ A maintainer with push access can unblock it by posting \`/${BOT_CMD_PREFIX}-rev
                     # would let any drive-by paste it and permanently mute the
                     # author's only notification. Same shape as DECLINED_ALREADY.
                     NOTICED_ALREADY=$(printf '%s' "${COMMENTS_JSON:-[]}" |
-                        jq --arg bot "$BOT_USER" --arg mark "$UNTRUSTED_NOTICE_MARKER" \
-                            '[.[] | select(.user.login == $bot and (.body | contains($mark)))] | length' 2>/dev/null)
+                        jq --argjson authors "$REVIEW_AUTHORS_JSON" --arg mark "$UNTRUSTED_NOTICE_MARKER" \
+                            '[.[] | select((.user.login | IN($authors[])) and (.body | contains($mark)))] | length' 2>/dev/null)
                     if [ "${NOTICED_ALREADY:-0}" -eq 0 ]; then
                         # Capture stderr like the sibling decline POST: this path has
                         # the same permanent-failure modes (archived/locked PR, lost
@@ -690,7 +689,7 @@ A maintainer with push access can unblock it by posting \`/${BOT_CMD_PREFIX}-rev
                         # the branch watermarks regardless, so a cause-free line would
                         # leave an undeliverable notice undiagnosable.
                         NOTICE_ERR=$(mktemp)
-                        gh api "repos/$REPO/issues/$PR_NUM/comments" --method POST \
+                        github_post "$REPO" api "repos/$REPO/issues/$PR_NUM/comments" --method POST \
                             -f body="${BOT_AUTO_POST_MARKER}${UNTRUSTED_NOTICE_MARKER}
 ${NOTICE_BODY}" >/dev/null 2>"$NOTICE_ERR" \
                             || log "$PR_ID: could not post the no-push-access notice: $(tr '\n' ' ' < "$NOTICE_ERR" 2>/dev/null | head -c 400)"

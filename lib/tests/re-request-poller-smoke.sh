@@ -32,7 +32,7 @@ export LOG_FILE="$STATE_DIR/re-request.log"
 export SEEN_FILE="$STATE_DIR/re-request-seen.json"
 export RR_SEEN_FILE="$SEEN_FILE"   # poll-pr-actions.sh reads RR_SEEN_FILE for the re-request watermark
 mkdir -p "$STATE_DIR"
-export BOT_USER="srosro"
+export BOT_USER="${BOT_USER:-srosro}"
 
 export HOME="$TMPDIR/home"
 mkdir -p "$HOME/.local/bin"
@@ -115,6 +115,8 @@ export REVIEWER_LIB_DIR="$TMPDIR/lib"
 mkdir -p "$REVIEWER_LIB_DIR"
 cp "$PROJECT_ROOT/lib/bootstrap.sh"     "$REVIEWER_LIB_DIR/bootstrap.sh"  # sources the core below
 cp "$PROJECT_ROOT/lib/tracked-repos.sh" "$REVIEWER_LIB_DIR/tracked-repos.sh"
+cp "$PROJECT_ROOT/lib/github-app.sh"     "$REVIEWER_LIB_DIR/github-app.sh"
+cp "$PROJECT_ROOT/lib/github-app-token.py" "$REVIEWER_LIB_DIR/github-app-token.py"
 cp "$PROJECT_ROOT/lib/pr-enumerate.sh"  "$REVIEWER_LIB_DIR/pr-enumerate.sh"
 # poll-pr-actions.sh also sources these for its approve check (log/seen, trust,
 # comment fetch) — the merged script needs the full lib set, not just enumerate.

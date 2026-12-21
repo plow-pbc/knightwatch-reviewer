@@ -99,6 +99,10 @@ test:
     bash lib/tests/auth-smoke.sh
 
     echo ""
+    echo "=== GitHub App smoke test ==="
+    bash lib/tests/github-app-smoke.sh
+
+    echo ""
     echo "=== gh-comments smoke test ==="
     bash lib/tests/gh-comments-smoke.sh
 

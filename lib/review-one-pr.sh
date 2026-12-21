@@ -119,7 +119,6 @@ WORKDIRS_DIR="${WORKDIRS_DIR:-$STATE_DIR/workdirs}"
 # below needs, and `set -u` makes a late source a hard abort. Defines a
 # function and a constant only; nothing here depends on the run dir.
 . "$_LIB_DIR_EARLY/scratch.sh"
-BOT_USER="${BOT_USER:-srosro}"
 BOT_CMD_PREFIX="${BOT_CMD_PREFIX:-srosro}"
 BOT_AUTO_POST_MARKER="${BOT_AUTO_POST_MARKER:-<!-- knightwatch-reviewer:auto-post -->}"
 # Tags the transient "👀 reviewing" placeholder (and its abort/paused edits)
@@ -137,6 +136,7 @@ _LIB_DIR="${REVIEWER_LIB_DIR:-$(dirname "${BASH_SOURCE[0]}")}"
 _LIB_DIR=$(cd "$_LIB_DIR" && pwd -P)
 . "$_LIB_DIR/state-io.sh"
 . "$_LIB_DIR/auth.sh"
+resolve_github_identity
 
 # --- knightwatch-config helper (per-repo .knightwatch/ reads) ---
 . "$_LIB_DIR/knightwatch-config.sh"
@@ -459,7 +459,7 @@ cleanup_eyes() {
     # fixed body, so a retry after a blip the server already applied just rewrites
     # the same comment. Only the POST that CREATES a placeholder is
     # non-idempotent, and that one alone caps retries.
-    gh api "repos/$REPO/issues/comments/$EYES_COMMENT_ID" --method PATCH \
+    github_post "$REPO" api "repos/$REPO/issues/comments/$EYES_COMMENT_ID" --method PATCH \
         -f body="${PLACEHOLDER_HEADER}${EYES_ABORT_BODY}" \
         >/dev/null 2>&1 || true
 }
@@ -674,8 +674,8 @@ fi
 # Lookup goes through the shared fetch_issue_comments seam (paginated, so a
 # placeholder on page 2 of a long thread is still found, and a non-placeholder
 # auto-post like a learn-from-replies ACK doesn't hide it). A prior comment is
-# accepted as a reusable placeholder ONLY when it is unmistakably ours: authored
-# by BOT_USER, and its body starts with the exact auto-post/ai-author/placeholder
+# accepted as a reusable placeholder when it is unmistakably ours: authored
+# by a recognized posting identity, with the exact auto-post/ai-author/placeholder
 # marker header that POST/PATCH below write. A real review — or a third-party
 # comment that merely quotes the placeholder marker — therefore can't be adopted
 # as EYES_COMMENT_ID and later PATCHed/DELETEd under the bot token. If the fetch
@@ -686,14 +686,14 @@ fi
 EYES_COMMENT_ID=""
 if ALL_ISSUE_COMMENTS=$(fetch_issue_comments "$REPO" "$PR_NUM"); then
     EYES_COMMENT_ID=$(printf '%s' "$ALL_ISSUE_COMMENTS" | jq -r \
-        --arg bot_user "$BOT_USER" --arg header "$PLACEHOLDER_HEADER" \
-        '[ .[] | select(.user.login == $bot_user)
+        --argjson authors "$REVIEW_AUTHORS_JSON" --arg header "$PLACEHOLDER_HEADER" \
+        '[ .[] | select(.user.login | IN($authors[]))
                | select(.body | startswith($header)) ] | last | .id // empty')
     if [ -n "$EYES_COMMENT_ID" ]; then
         log "$PR_ID: reusing prior placeholder (comment id=$EYES_COMMENT_ID) — not stacking a new one"
     else
         # Creates a comment — gh_retry's create guard refuses the retry (see there).
-        EYES_COMMENT_ID=$(gh api "repos/$REPO/issues/$PR_NUM/comments" \
+        EYES_COMMENT_ID=$(github_post "$REPO" api "repos/$REPO/issues/$PR_NUM/comments" \
             --method POST \
             -f body="${PLACEHOLDER_HEADER}👀 reviewing — [sam's ai review bot](https://github.com/srosro/knightwatch-reviewer)" \
             --jq '.id' 2>/dev/null) || EYES_COMMENT_ID=""
@@ -1687,8 +1687,8 @@ if is_operator_repo "$REPO"; then
     read -r _CX_ADDS _CX_DELS < <(_diff_adds_dels "$REPO_DIR" "$BASE_REF_SHA" "$REVIEWED_SHA")
     printf '%s' "$PR_INTENT_DATA" | jq -r '.body // ""' > "$RUN_DIR/inputs/complexity-body.md"
     printf '%s' "$_CX_COMMENTS" > "$RUN_DIR/inputs/complexity-comments.json"
-    jq -n --argjson actual "$((_CX_ADDS - _CX_DELS))" --arg bot "$BOT_USER" --arg sha "$REVIEWED_SHA" \
-        --arg author "$PR_AUTHOR" '{actual: $actual, bot: $bot, sha: $sha, author: $author}' \
+    jq -n --argjson actual "$((_CX_ADDS - _CX_DELS))" --argjson authors "$REVIEW_AUTHORS_JSON" --arg sha "$REVIEWED_SHA" \
+        --arg author "$PR_AUTHOR" '{actual: $actual, authors: $authors, sha: $sha, author: $author}' \
         > "$RUN_DIR/inputs/complexity-meta.json"
 fi
 
@@ -2021,8 +2021,8 @@ fi || {
 # content creation — so it is the call most likely to 403. As a bare `gh` it was
 # the one call that could not stamp the pause, and a throttled post meant the next
 # tick re-ran the entire review (full LLM spend) to POST into the same throttle.
-if ! gh pr comment "$PR_NUM" --repo "$REPO" --body "$COMMENT_BODY"; then
-    log "$PR_ID: gh pr comment FAILED — not updating state (next tick will retry)"
+if ! github_post "$REPO" api "repos/$REPO/issues/$PR_NUM/comments" --method POST -f body="$COMMENT_BODY" >/dev/null; then
+    log "$PR_ID: verdict comment POST failed — not updating state (next tick will retry)"
     exit 1
 fi
 # Mark "we posted" as a runtime fact; finalize_run will guarantee
@@ -2047,7 +2047,7 @@ EYES_RESOLVED=true
 if [ -n "$EYES_COMMENT_ID" ]; then
     # Full retry budget: DELETE of a specific comment id is idempotent, and a
     # blip stranding the 👀 placeholder on the PR is the worse outcome.
-    if gh api "repos/$REPO/issues/comments/$EYES_COMMENT_ID" --method DELETE \
+    if github_post "$REPO" api "repos/$REPO/issues/comments/$EYES_COMMENT_ID" --method DELETE \
             >/dev/null 2>&1; then
         log "Posted review on $PR_ID (deleted placeholder id=$EYES_COMMENT_ID)"
     else
@@ -2071,7 +2071,7 @@ if review_is_approval "$VERDICT" "$RUN_DIR"; then
     fi
     # PR_AUTHOR was fetched at line ~305 — pass it through so submit_approval
     # doesn't re-query GitHub for a value the worker already has.
-    approve_reviewed_head "$REPO" "$PR_NUM" "$BOT_USER" "$PR_AUTHOR" "$APPROVE_BODY" "$REVIEWED_SHA" || true
+    approve_reviewed_head "$REPO" "$PR_NUM" "$OPERATOR_USER" "$PR_AUTHOR" "$APPROVE_BODY" "$REVIEWED_SHA" || true
     post_knightwatch_status "$REPO" "$REVIEWED_SHA" success "Approved: no findings that block merge" || true
 else
     log "Commented on $PR_ID (no approval)"

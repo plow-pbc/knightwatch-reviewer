@@ -25,7 +25,7 @@ TMPDIR_BASE=$(mktemp -d -t queue-dist-XXXXXX); trap 'rm -rf "$TMPDIR_BASE"' EXIT
 export STATE_DIR="$TMPDIR_BASE/state"; export LOG_FILE="$STATE_DIR/orchestrator.log"
 export REPOS_DIR="$STATE_DIR/repos"; export WORKDIRS_DIR="$STATE_DIR/workdirs"
 mkdir -p "$STATE_DIR/locks" "$REPOS_DIR" "$WORKDIRS_DIR"
-export BOT_USER="srosro"
+export BOT_USER="${BOT_USER:-srosro}"
 export WORKER_ID="solo"
 cat > "$STATE_DIR/repos.conf" <<'CONF'
 REPOS=("cncorp/plow" "cncorp/plow-content")
@@ -55,7 +55,7 @@ write_worker_flock_stub_if_missing "$HOME/.local/bin"
 write_worker_timeout_stub_if_missing "$HOME/.local/bin"
 
 export REVIEWER_LIB_DIR="$TMPDIR_BASE/lib"; mkdir -p "$REVIEWER_LIB_DIR"
-for f in bootstrap.sh state-io.sh auth.sh gh-retry.sh locking.sh tracked-repos.sh gh-comments.sh run-dir.sh pr-enumerate.sh queue.sh; do
+for f in bootstrap.sh state-io.sh auth.sh github-app.sh gh-retry.sh locking.sh tracked-repos.sh gh-comments.sh run-dir.sh pr-enumerate.sh queue.sh; do
     cp "$PROJECT_ROOT/lib/$f" "$REVIEWER_LIB_DIR/$f"
 done
 cat > "$REVIEWER_LIB_DIR/review-one-pr.sh" <<'WORKER'

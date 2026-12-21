@@ -75,7 +75,7 @@ export REPOS_DIR="$STATE_DIR/repos"
 export WORKDIRS_DIR="$STATE_DIR/workdirs"
 mkdir -p "$STATE_DIR" "$REPOS_DIR" "$WORKDIRS_DIR"
 echo "{}" > "$STATE_FILE"
-export BOT_USER="srosro"
+export BOT_USER="${BOT_USER:-srosro}"
 
 # Sandboxed repos.conf — review.sh fails loud now if no tracked repos
 # are defined. The gh stub below returns a PR for "cncorp/plow" only,
@@ -263,6 +263,8 @@ write_worker_timeout_stub_if_missing "$HOME/.local/bin"
 export REVIEWER_LIB_DIR="$TMPDIR/lib"
 mkdir -p "$REVIEWER_LIB_DIR"
 cp "$PROJECT_ROOT/lib/bootstrap.sh"     "$REVIEWER_LIB_DIR/bootstrap.sh"  # sources the core below
+cp "$PROJECT_ROOT/lib/github-app.sh"     "$REVIEWER_LIB_DIR/github-app.sh"
+cp "$PROJECT_ROOT/lib/github-app-token.py" "$REVIEWER_LIB_DIR/github-app-token.py"
 cp "$PROJECT_ROOT/lib/state-io.sh"      "$REVIEWER_LIB_DIR/state-io.sh"
 cp "$PROJECT_ROOT/lib/auth.sh"          "$REVIEWER_LIB_DIR/auth.sh"
 cp "$PROJECT_ROOT/lib/gh-retry.sh"      "$REVIEWER_LIB_DIR/gh-retry.sh"   # auth.sh sources it
@@ -595,9 +597,9 @@ fi
 # commenter's prose is kept off that path. Stranger is deliberately
 # omitted from MOCK_TRUSTED_USERS for this scenario.
 echo "  scenario 6: same SHA + /srosro-review from untrusted commenter (trigger-comment trust gate)..."
-MOCK_TRUSTED_USERS="srosro" \
+MOCK_TRUSTED_USERS="$BOT_USER" \
     printf '[{"created_at":"%s","user":{"login":"stranger"},"body":"/srosro-review please"}]\n' "$NOW_ISO" > "$MOCK_COMMENTS_FILE"
-MOCK_TRUSTED_USERS="srosro" run_orchestrator
+MOCK_TRUSTED_USERS="$BOT_USER" run_orchestrator
 n=$(count_dispatches)
 if [ "$n" -ne 1 ]; then
     echo "FAIL scenario 6: expected 1 dispatch (review still triggered), got $n"
@@ -727,7 +729,8 @@ echo "  scenario 7b: decline posted at most once per round (re-post loop fence).
 # fence. Posting bumps updatedAt past the watermark, so the next tick finds the
 # SAME unconsumed trigger; without suppression that's one comment per tick,
 # forever — the one failure mode visible to every repo the bot watches.
-assert_decline_suppression_case "$BOT_USER" "$NOW_ISO" 0 "scenario 7b (decline re-post loop)"
+BOT_USER='plow-knightwatch[bot]' MOCK_TRUSTED_USERS='plow-knightwatch[bot] someuser' \
+    assert_decline_suppression_case 'plow-knightwatch[bot]' "$NOW_ISO" 0 "scenario 7b (decline re-post loop)"
 # Positive control — must stay attached to the run above, whose only assertion is
 # negative. run_orchestrator truncates $LOG_FILE, so any run inserted between the
 # two describes the WRONG invocation and silently re-opens the vacuity gap:
@@ -750,7 +753,8 @@ fi
 # …but only a BOT-authored decline suppresses. A non-bot commenter pasting the
 # marker must NOT mute the notification (authorship + exact-header, not a bare
 # substring). The expected-1 assertion is itself the positive control.
-assert_decline_suppression_case someuser "$NOW_ISO" 1 "scenario 7b (marker spoofed by a non-bot commenter)"
+BOT_USER='plow-knightwatch[bot]' MOCK_TRUSTED_USERS='plow-knightwatch[bot] someuser' \
+    assert_decline_suppression_case someuser "$NOW_ISO" 1 "scenario 7b (marker spoofed by a non-bot commenter)"
 
 # Scenario 7c: the OTHER half of the idempotency contract — suppression is
 # scoped to the current review round, not the PR's lifetime. A decline that

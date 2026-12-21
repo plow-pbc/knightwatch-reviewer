@@ -57,7 +57,7 @@ ARG UV_SHA256=aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c
 # (No shellcheck: the suite syntax-checks with `bash -n`; the repo's
 # `# shellcheck source=` lines are directives for external linting, not runs.)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      git ca-certificates curl gnupg coreutils procps python3 python3-venv \
+      git ca-certificates curl gnupg coreutils procps openssl python3 python3-venv \
       sqlite3 ffmpeg \
  && curl -fsSL "https://github.com/jqlang/jq/releases/download/jq-${JQ_VERSION}/jq-linux-amd64" -o /usr/local/bin/jq \
  && echo "${JQ_SHA256}  /usr/local/bin/jq" | sha256sum -c - \

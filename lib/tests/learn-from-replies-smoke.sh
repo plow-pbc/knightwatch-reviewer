@@ -27,7 +27,7 @@ export STATE_DIR="$TMPDIR/state"
 export REPLIES_SEEN_FILE="$STATE_DIR/replies-seen.json"
 export LOG_FILE="$STATE_DIR/learn.log"
 mkdir -p "$STATE_DIR"
-export BOT_USER="srosro"
+export BOT_USER="${BOT_USER:-srosro}"
 export BOT_AUTO_POST_MARKER="<!-- knightwatch-reviewer:auto-post -->"
 # CLAUDE_DIR is only read on the codex path (which we don't reach in
 # these scenarios), but set it to a tmp path anyway so a regression
@@ -147,6 +147,8 @@ export REVIEWER_LIB_DIR="$TMPDIR/lib"
 mkdir -p "$REVIEWER_LIB_DIR" "$TMPDIR/prompts"
 cp "$PROJECT_ROOT/prompts/model.txt"    "$TMPDIR/prompts/model.txt"
 cp "$PROJECT_ROOT/lib/bootstrap.sh"     "$REVIEWER_LIB_DIR/bootstrap.sh"  # sources the core below
+cp "$PROJECT_ROOT/lib/github-app.sh"     "$REVIEWER_LIB_DIR/github-app.sh"
+cp "$PROJECT_ROOT/lib/github-app-token.py" "$REVIEWER_LIB_DIR/github-app-token.py"
 cp "$PROJECT_ROOT/lib/auth.sh"          "$REVIEWER_LIB_DIR/auth.sh"
 cp "$PROJECT_ROOT/lib/gh-retry.sh"      "$REVIEWER_LIB_DIR/gh-retry.sh"   # auth.sh sources it
 cp "$PROJECT_ROOT/lib/state-io.sh"      "$REVIEWER_LIB_DIR/state-io.sh"
