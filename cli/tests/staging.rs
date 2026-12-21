@@ -130,14 +130,14 @@ impl Fx {
     }
 
     fn stage(&self, head: &str, earlier: &[EarlierReview]) -> Result<(Worktree, Staged), String> {
-        self.stage_gh(head, earlier, false, &no_comments)
+        self.stage_gh(head, earlier, true, &no_comments)
     }
 
     fn stage_gh(
         &self,
         head: &str,
         earlier: &[EarlierReview],
-        changes_only: bool,
+        whole_pr: bool,
         gh: Gh,
     ) -> Result<(Worktree, Staged), String> {
         let wt = self.worktree(head)?;
@@ -146,7 +146,7 @@ impl Fx {
             ["pr", "view"] => Ok(format!(r#"{{"headRefOid":"{head}","baseRefName":"main"}}"#)),
             _ => gh(args),
         };
-        let staged = stage(&self.pr(head), &wt, earlier, changes_only, &self.home, &gh)?;
+        let staged = stage(&self.pr(head), &wt, earlier, whole_pr, &self.home, &gh)?;
         Ok((wt, staged))
     }
 
@@ -231,19 +231,22 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
     finalize(&pr, &no_aggregator, "2026-12-04T09:38:00Z").unwrap();
 
     let history = History::load(&fx.home, pr.pr_url().unwrap()).unwrap();
-    let earlier = history.earlier().unwrap();
+    let mut earlier = history.earlier().unwrap();
     assert_eq!(
         earlier,
         [EarlierReview {
             sha: c1.clone(),
             base: Some("main".into()),
             approved: true,
-            partial: false,
+            // Its 3 changed lines left angles under their floor, which never
+            // saw c1, so the next review takes the full diff.
+            partial: true,
             at: AT.into(),
             aggregator: aggregator.clone(),
         }]
     );
-    let (wt, _) = fx.stage_gh(&c2, &earlier, true, &no_comments).unwrap();
+    earlier[0].partial = false;
+    let (wt, _) = fx.stage_gh(&c2, &earlier, false, &no_comments).unwrap();
     assert!(
         scratch(&wt, "review-task.md")
             .unwrap()
@@ -362,7 +365,7 @@ fn a_first_review_stages_the_full_diff_and_the_pr() {
 }
 
 #[test]
-fn first_whole_changes_only_same_head_and_rebase_scopes() {
+fn first_incremental_whole_pr_same_head_and_rebase_scopes() {
     let fx = Fx::new();
     let base = fx.commit(&BASE, &[], "base");
     let big: String = (0..600).map(|i| format!("fn f{i}() {{}}\n")).collect();
@@ -371,10 +374,8 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
     let l2 = "fn a() {}\nfn c() {}\nfn d() {}\n";
     let c2 = fx.commit(&[BASE[0], ("src/lib.rs", l2), big], &[&c1], "two");
     fx.publish(&base, &c2);
-    let run = |earlier: &[EarlierReview], changes_only| {
-        let (wt, staged) = fx
-            .stage_gh(&c2, earlier, changes_only, &no_comments)
-            .unwrap();
+    let run = |earlier: &[EarlierReview], whole_pr| {
+        let (wt, staged) = fx.stage_gh(&c2, earlier, whole_pr, &no_comments).unwrap();
         let get = |n| scratch(&wt, n);
         (
             staged,
@@ -396,10 +397,11 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
         "Review the diff at .codex-scratch/diff.patch against the standards in .codex-scratch/standards.md."
     );
 
-    // A follow-up of two lines on a 600-line PR: whole by default.
+    // A follow-up of two lines on a 600-line PR: only those by default, the
+    // whole PR with --whole-pr.
     let follow_up_modes = [
         (
-            false,
+            true,
             Scope::Whole,
             602,
             true,
@@ -407,7 +409,7 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
             "Whole-PR re-review. Review the FULL PR diff".to_string(),
         ),
         (
-            true,
+            false,
             Scope::Incremental { known: c1.clone() },
             2,
             false,
@@ -418,8 +420,8 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
             ),
         ),
     ];
-    for (changes_only, scope, lines, has_earlier_diff, effort, task_prefix) in follow_up_modes {
-        let (staged, diff, whole, task, previous) = run(&earlier(&c1), changes_only);
+    for (whole_pr, scope, lines, has_earlier_diff, effort, task_prefix) in follow_up_modes {
+        let (staged, diff, whole, task, previous) = run(&earlier(&c1), whole_pr);
         assert_eq!((staged.scope, staged.changed_lines), (scope, lines));
         assert_eq!(diff.contains("+fn f0() {}"), has_earlier_diff);
         assert!(diff.contains("+fn d() {}"));
@@ -431,14 +433,15 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
         assert!(previous.contains("Looks close."));
     }
 
-    let (same, diff, whole, _, _) = run(&earlier(&c2), true);
+    let (same, diff, whole, _, _) = run(&earlier(&c2), false);
     assert_eq!((same.scope, same.changed_lines), (Scope::Whole, 602));
     assert_eq!((&diff, whole.as_ref()), (&full, Some(&full)));
 
-    // Changes-only takes the full diff again after a rebase evicted the
+    // A re-review takes the full diff again after a rebase evicted the
     // earlier commit, a retarget (the new base can expose changes outside
-    // the incremental range), a merge from the base, or a partial earlier
-    // review, whose skipped angle never saw the earlier commits.
+    // the incremental range), a merge from the base, a partial earlier
+    // review, whose skipped angle never saw the earlier commits, or an empty
+    // increment, such as an empty commit, on a PR that still has a diff.
     let gone = fx.commit(
         &[BASE[0], ("src/lib.rs", "fn a() {}\nfn z() {}\n")],
         &[&base],
@@ -454,14 +457,16 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
         &[&c2, &base2],
         "merge main",
     );
+    let empty = fx.commit(&[BASE[0], ("src/lib.rs", l2), big], &[&c2], "empty");
     for (pr_base, head, earlier, known) in [
         (&base, &c2, earlier(&gone), &gone),
         (&base, &c2, retargeted, &c1),
         (&base, &c2, partial, &c1),
         (&base2, &merged, earlier(&c1), &c1),
+        (&base, &empty, earlier(&c2), &c2),
     ] {
         fx.publish(pr_base, head);
-        let (wt, staged) = fx.stage_gh(head, &earlier, true, &no_comments).unwrap();
+        let (wt, staged) = fx.stage_gh(head, &earlier, false, &no_comments).unwrap();
         let get = |n| scratch(&wt, n).unwrap();
         assert_eq!(
             staged.scope,
@@ -704,7 +709,7 @@ fn no_github_check_is_read_and_no_test_run_is_staged() {
         calls.borrow_mut().push(args.join(" "));
         no_comments(args)
     };
-    let (wt, _) = fx.stage_gh(&head, &[], false, &gh).unwrap();
+    let (wt, _) = fx.stage_gh(&head, &[], true, &gh).unwrap();
     assert!(
         calls.borrow().is_empty(),
         "only the head is confirmed on a first review: {:?}",
@@ -738,7 +743,7 @@ fn a_re_review_stages_the_trusted_thread_without_bots() {
         ["api", ..] => Ok(comments.to_string()),
         _ => no_comments(args),
     };
-    let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), false, &gh).unwrap();
+    let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), true, &gh).unwrap();
     let thread = scratch(&wt, "pr-comments.md").unwrap();
     assert!(thread.contains("(operators: pat and repo admins), restricted to trusted"));
     assert!(thread.ends_with(
@@ -801,7 +806,7 @@ fn a_banner_the_hosted_reviewer_fired_counts_as_fired() {
         }
         _ => no_comments(args),
     };
-    let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), false, &gh).unwrap();
+    let (wt, _) = fx.stage_gh(&c2, &earlier(&c1), true, &gh).unwrap();
     let reeval = scratch(&wt, "reeval-status.md").unwrap();
     assert!(
         reeval.ends_with("REEVAL-LOC-FIRED: no\nREEVAL-STALL-FIRED: yes"),

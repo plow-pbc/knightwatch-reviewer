@@ -95,6 +95,14 @@ impl SavedReview {
     }
 }
 
+/// Some specialist of the review in `folder` was under its floor, so its
+/// angle never saw that review's commits.
+fn under_floor(folder: &Path) -> Result<bool, String> {
+    let ran = crate::plan::Plan::read(folder)?.specialists;
+    let roster = crate::prompts::specialists();
+    Ok(roster.iter().any(|(s, _)| !ran.contains(s)))
+}
+
 /// The path to the final editor's review in `folder`, or null.
 pub fn findings(folder: &Path) -> Value {
     let path = folder.join("accepted/aggregator.md");
@@ -146,7 +154,8 @@ impl History {
                     sha: review.saved.head_sha.clone(),
                     base: review.saved.base.clone(),
                     approved: review.saved.verdict == Verdict::Approved,
-                    partial: review.has(crate::review::SPECIALIST_SKIPPED),
+                    partial: review.has(crate::review::SPECIALIST_SKIPPED)
+                        || under_floor(&review.folder)?,
                     at: review.saved.at.clone(),
                     aggregator,
                 });
@@ -182,16 +191,15 @@ impl History {
     }
 
     /// The current review of `target`, if complete, run with `guidance`, and
-    /// whole-PR unless `changes_only` is asked for: when it ran, and its
-    /// folder.
+    /// whole-PR if `whole_pr` is asked for: when it ran, and its folder.
     pub fn reusable(
         &self,
         target: &Target,
         guidance: Option<&str>,
-        changes_only: bool,
+        whole_pr: bool,
     ) -> Option<(String, &Path)> {
         let review = self.current(&target.head_sha, target.base()?)?;
-        let scope_ok = changes_only || review.saved.whole_pr;
+        let scope_ok = !whole_pr || review.saved.whole_pr;
         // A partial review's skipped angle gets another chance.
         let partial = review.has(crate::review::SPECIALIST_SKIPPED);
         (review.complete() && !partial && review.saved.guidance.as_deref() == guidance && scope_ok)

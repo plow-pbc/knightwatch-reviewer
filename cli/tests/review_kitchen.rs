@@ -178,7 +178,7 @@ esac
             &self.kitchen(),
             review::Options {
                 guidance: None,
-                changes_only: false,
+                whole_pr: true,
                 deadline,
             },
             stop,
@@ -725,8 +725,8 @@ fn a_refused_security_angle_is_skipped_and_the_review_posts_without_approval() {
     let report = fs::read_to_string(result["report"].as_str().unwrap()).unwrap();
     let posted = fs::read_to_string(fx.kh.join("posted")).unwrap();
     assert!(!posted.contains("VERDICT:") && !report.contains("VERDICT:"));
-    // The next changes-only review covers the whole PR, and the same head
-    // isn't answered from the partial review.
+    // The next re-review covers the whole PR, and the same head isn't
+    // answered from the partial review, even with the old --changes-only.
     let history = History::load(&fx.home, fx.pr().pr_url().unwrap()).unwrap();
     assert!(history.earlier().unwrap().last().unwrap().partial);
     fx.command()

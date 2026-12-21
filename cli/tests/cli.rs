@@ -825,13 +825,13 @@ mod status {
 }
 
 #[test]
-fn a_changes_only_review_is_reused_only_by_a_changes_only_run() {
+fn a_changes_only_review_is_never_reused_by_a_whole_pr_run() {
     let dir = tempfile::tempdir().unwrap();
     let pr = pr();
-    let reuse = |changes_only| {
+    let reuse = |whole_pr| {
         History::load(dir.path(), pr.pr_url().unwrap())
             .unwrap()
-            .reusable(&pr, None, changes_only)
+            .reusable(&pr, None, whole_pr)
             .map(|(_, folder)| folder.to_path_buf())
     };
     let whole = finished_review(dir.path(), &pr, "20261204T093000Z-aaaa", None);
@@ -847,17 +847,17 @@ fn a_changes_only_review_is_reused_only_by_a_changes_only_run() {
     saved["whole_pr"] = json!(false);
     fs::write(&plan, saved.to_string()).unwrap();
     finalize(&pr, &delta, "2026-12-04T09:35:00Z").unwrap();
-    assert_eq!((reuse(false), reuse(true)), (None, Some(delta.clone())));
+    assert_eq!((reuse(true), reuse(false)), (None, Some(delta.clone())));
 
     // Saved before the field existed, when changes-only was the default;
-    // a --changes-only cache hit finalizes it again.
+    // a default cache hit finalizes it again.
     for file in ["plan.json", "verdict.json"] {
         let path = delta.join(file);
         let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         saved.as_object_mut().unwrap().remove("whole_pr");
         fs::write(&path, saved.to_string()).unwrap();
     }
-    assert_eq!((reuse(false), reuse(true)), (None, Some(delta.clone())));
+    assert_eq!((reuse(true), reuse(false)), (None, Some(delta.clone())));
     finalize(&pr, &delta, "2026-12-04T09:35:00Z").unwrap();
-    assert_eq!((reuse(false), reuse(true)), (None, Some(delta)));
+    assert_eq!((reuse(true), reuse(false)), (None, Some(delta)));
 }
