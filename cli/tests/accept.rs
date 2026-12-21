@@ -378,31 +378,26 @@ Codex error: {"message":"This content was flagged for possible cybersecurity ris
 #[test]
 fn a_critic_that_declines_in_prose_withdraws_its_angle() {
     let r = Review::new();
-    let spec = format!("{PROBE}\n### Probe 2\n**Q:** is c used?\n");
-    let refusal = "I can’t validate suspected vulnerabilities involving private guest messages.\n";
+    r.out(
+        "shape-a1.md",
+        &format!("{PROBE}\n### Probe 2\n**Q:** is c used?\n"),
+    );
+    assert_eq!(r.accept(&["shape", "1"]), (0, "ok\n".into()));
     // Answers that break the contract are retried, even with "I can't" in
     // them; prose with no answers withdraws the angle.
-    for (n, critic) in [
-        (1, CRITIC.to_string()),
-        (
-            2,
-            format!("{CRITIC}\n### Probe 2\n**Answer:** yes\nI can't confirm this from history\n"),
-        ),
-    ] {
-        r.out("shape-a1.md", &spec);
-        assert_eq!(r.accept(&["shape", "1"]), (0, "ok\n".into()));
-        r.out(&format!("critic-shape-a{n}.md"), &critic);
+    let unsure =
+        format!("{CRITIC}\n### Probe 2\n**Answer:** yes\nI can't confirm this from history\n");
+    for (critic, n) in [CRITIC, &unsure].into_iter().zip(1..) {
+        r.out(&format!("critic-shape-a{n}.md"), critic);
         retry(r.accept(&["critic-shape", &n.to_string()]));
         assert!(r.scratch.join("specialists/shape.md").exists());
     }
-    r.out("critic-shape-a3.md", refusal);
-    assert_eq!(
-        r.accept(&["critic-shape", "3"]),
-        (
-            0,
-            "skipped: the model declined the role in its answer\n".into()
-        )
+    r.out(
+        "critic-shape-a3.md",
+        "I can’t validate suspected vulnerabilities involving private guest messages.\n",
     );
+    let declined = "skipped: the model declined the role in its answer\n";
+    assert_eq!(r.accept(&["critic-shape", "3"]), (0, declined.into()));
     assert!(!r.scratch.join("specialists/shape.md").exists());
     assert!(!r.folder.join("accepted/critic-shape.md").exists());
     let (_, skipped) = knightwatch::accept::unfinished(&r.folder).unwrap();
