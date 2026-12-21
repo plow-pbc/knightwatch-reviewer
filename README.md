@@ -212,7 +212,7 @@ On wakeup, run `scripts/register-github-app.py` as root with `--config-env` set
 to the deployed `docker/secrets/config.env` and `--key` to its sibling
 `github-app.pem`, then temporarily route
 `https://wakeup.tail3b4d58.ts.net/knightwatch-app/` to `127.0.0.1:8790`.
-The manifest creates a private `knightwatch` App in `plow-pbc`, disables
+The manifest creates a private `plow-knightwatch` App in `plow-pbc`, disables
 webhooks, and requests pull requests/issues/statuses write plus contents read;
 GitHub grants metadata read to every App. The callback exchanges the one-time
 code on wakeup, writes the key root-owned mode `0600`, records the App ID and
@@ -227,6 +227,7 @@ enumeration, trigger comments, and formal approvals keep the operator token.
 The key is root-only from ordinary host users and reviewer test processes, but
 an odio or docker-group process can ask Docker to mount and read it; that
 existing host trust boundary can forge the App identity.
+The host-side `/srosro-approve` poller remains operator-posted, including its `knightwatch` status, because odio cannot read the root-only App key.
 
 ### Author allowlist
 

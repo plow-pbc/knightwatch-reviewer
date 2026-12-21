@@ -3,11 +3,12 @@
 # formal approvals continue to use the ambient GH_TOKEN.
 
 _GITHUB_APP_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+. "$_GITHUB_APP_LIB_DIR/gh-retry.sh"
 
 resolve_github_identity() {
     if [ "${KWR_GITHUB_APP:-0}" = 1 ]; then
         OPERATOR_USER="${OPERATOR_USER:-srosro}"
-        BOT_USER="${BOT_USER:-knightwatch[bot]}"
+        BOT_USER="${KWR_GITHUB_APP_SLUG:-plow-knightwatch}[bot]"
     else
         BOT_USER="${BOT_USER:-srosro}"
         OPERATOR_USER="${OPERATOR_USER:-$BOT_USER}"

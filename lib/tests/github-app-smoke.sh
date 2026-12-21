@@ -48,12 +48,14 @@ PY
 python3 "$TMP/server.py" "$PORT" "$TMP/api.log" & SERVER_PID=$!
 
 export KWR_GITHUB_APP=1
+export KWR_GITHUB_APP_SLUG=renamed-knightwatch
 export KWR_GITHUB_APP_ID=99
 export KWR_GITHUB_APP_KEY="$TMP/app.pem"
 export KWR_GITHUB_API_URL="http://127.0.0.1:$PORT"
-unset BOT_USER OPERATOR_USER
+export BOT_USER=srosro
+unset OPERATOR_USER
 resolve_github_identity
-[ "$BOT_USER" = 'knightwatch[bot]' ] && [ "$OPERATOR_USER" = srosro ]
+[ "$BOT_USER" = 'renamed-knightwatch[bot]' ] && [ "$OPERATOR_USER" = srosro ]
 github_post plow-pbc/plow pr comment 7 --repo plow-pbc/plow --body verdict
 
 grep -q '^GET /repos/plow-pbc/plow/installation$' "$TMP/api.log"

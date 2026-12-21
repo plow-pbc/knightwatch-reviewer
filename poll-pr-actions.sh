@@ -146,10 +146,9 @@ Approved on @${USER}'s /${BOT_CMD_PREFIX}-approve request."
             log "$APPROVE_KEY: github rate-limited — leaving unseen to retry after the pause"
             continue
         fi
-        # A trusted approve is the verdict even when GitHub refuses the review
-        # itself (the bot's own PRs): without it, a PR converged by declining
-        # findings keeps the review's `failure` and a required check never clears.
-        post_knightwatch_status "$REPO" "$HEAD" success "Approved by @${USER}'s /${BOT_CMD_PREFIX}-approve" \
+        # A trusted approve clears the failure status even if GitHub refuses the review.
+        # This host poller cannot read the root-only App key, so its status keeps operator auth.
+        KWR_GITHUB_APP=0 post_knightwatch_status "$REPO" "$HEAD" success "Approved by @${USER}'s /${BOT_CMD_PREFIX}-approve" \
             || log "$APPROVE_KEY: knightwatch status not set; re-post /${BOT_CMD_PREFIX}-approve to retry"
         seen_set "$APPROVES_SEEN_FILE" "$APPROVE_KEY" \
             || log "$APPROVE_KEY: WARNING — seen_set failed after approval attempt; next tick may reprocess"

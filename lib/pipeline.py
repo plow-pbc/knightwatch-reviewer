@@ -1158,7 +1158,7 @@ def run_pipeline(
                 result = complexity.assess(
                     (run / "inputs" / "complexity-body.md").read_text(), meta["actual"],
                     json.loads((run / "inputs" / "complexity-comments.json").read_text()),
-                    meta["bot"], meta["sha"], meta["author"], model_expected, sketch,
+                    meta["bot"], meta["sha"], meta["author"], model_expected, sketch, meta.get("operator"),
                 )
             except (OSError, ValueError, KeyError, json.JSONDecodeError) as e:
                 log(f"{pr_id}: complexity assessment failed: {e} — aborting")

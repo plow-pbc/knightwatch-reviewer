@@ -228,8 +228,8 @@ if is_operator_repo "$REPO"; then
     printf '%s' "$REPLAY_PR_META" | jq -r '.body // ""' > "$RUN_DIR/inputs/complexity-body.md"
     fetch_issue_comments "$REPO" "$PR" > "$RUN_DIR/inputs/complexity-comments.json"
     jq -n --argjson actual "$(cat "$RUN_DIR/inputs/complexity-actual.txt")" \
-        --arg bot "${BOT_USER:-srosro}" --arg sha "$SHA" --arg author "$PR_AUTHOR" \
-        '{actual: $actual, bot: $bot, sha: $sha, author: $author}' > "$RUN_DIR/inputs/complexity-meta.json"
+        --arg bot "${BOT_USER:-srosro}" --arg operator "${OPERATOR_USER:-srosro}" --arg sha "$SHA" --arg author "$PR_AUTHOR" \
+        '{actual: $actual, bot: $bot, operator: $operator, sha: $sha, author: $author}' > "$RUN_DIR/inputs/complexity-meta.json"
 fi
 
 

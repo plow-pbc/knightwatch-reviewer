@@ -19,10 +19,9 @@ if os.geteuid() != 0:
     parser.error("run as root so the private key is root-owned")
 
 manifest = {
-    "name": "knightwatch",
+    "name": "plow-knightwatch",
     "url": "https://github.com/plow-pbc/knightwatch-reviewer",
     "redirect_url": args.public_url,
-    "hook_attributes": {"active": False},
     "public": False,
     "default_permissions": {
         "contents": "read",
@@ -40,7 +39,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             action = "https://github.com/organizations/plow-pbc/settings/apps/new"
             body = (f'<form method="post" action="{action}">'
                     f'<input type="hidden" name="manifest" value="{html.escape(json.dumps(manifest), quote=True)}">'
-                    '<button type="submit">Create private knightwatch App in plow-pbc</button></form>')
+                    '<button type="submit">Create private plow-knightwatch App in plow-pbc</button></form>')
             self.reply(200, body)
             return
         req = urllib.request.Request(
@@ -59,11 +58,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise RuntimeError(f"{config} already has GitHub App configuration")
         with config.open("a") as stream:
             stream.write(f"\nexport KWR_GITHUB_APP_ID={app['id']}\n")
+            stream.write(f"export KWR_GITHUB_APP_SLUG={app['slug']}\n")
             stream.write(f"export KWR_GITHUB_APP_KEY={key}\n")
             stream.write("export KWR_GITHUB_APP=0\n")
         os.chmod(config, 0o600)
-        install = "https://github.com/apps/knightwatch/installations/new"
-        self.reply(200, f'Key saved root-only. <a href="{install}">Install knightwatch on plow-pbc</a>.')
+        install = f"https://github.com/apps/{app['slug']}/installations/new"
+        self.reply(200, f'Key saved root-only. <a href="{install}">Install {app["slug"]} on plow-pbc</a>.')
         self.server.done = True
 
     def reply(self, status, body):

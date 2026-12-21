@@ -501,7 +501,7 @@ $BOT_DECLINE_MARKER
                     # an opaque message with no diagnosable cause.
                     DECLINE_ERR=$(mktemp)
                     # Creates a comment — gh_retry's create guard refuses the retry.
-                    if ! gh api "repos/$REPO/issues/$PR_NUM/comments" --method POST \
+                    if ! github_post "$REPO" api "repos/$REPO/issues/$PR_NUM/comments" --method POST \
                         -f body="${DECLINE_HEADER}⏭ nothing to re-review — \`${PR_SHA:0:7}\` is already the reviewed head, so an incremental diff would be empty.
 
 This request stays open and fires automatically on your next push. To force a whole-PR pass on the unchanged head, post \`/${BOT_CMD_PREFIX}-review\`." >/dev/null 2>"$DECLINE_ERR"; then
@@ -690,7 +690,7 @@ A maintainer with push access can unblock it by posting \`/${BOT_CMD_PREFIX}-rev
                         # the branch watermarks regardless, so a cause-free line would
                         # leave an undeliverable notice undiagnosable.
                         NOTICE_ERR=$(mktemp)
-                        gh api "repos/$REPO/issues/$PR_NUM/comments" --method POST \
+                        github_post "$REPO" api "repos/$REPO/issues/$PR_NUM/comments" --method POST \
                             -f body="${BOT_AUTO_POST_MARKER}${UNTRUSTED_NOTICE_MARKER}
 ${NOTICE_BODY}" >/dev/null 2>"$NOTICE_ERR" \
                             || log "$PR_ID: could not post the no-push-access notice: $(tr '\n' ' ' < "$NOTICE_ERR" 2>/dev/null | head -c 400)"

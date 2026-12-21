@@ -148,6 +148,10 @@ class TestAssess(unittest.TestCase):
         self.assertNotIn("Expected was edited", later["note"])
         self.assertEqual(later["marker"], first["marker"])
 
+    def test_app_identity_reuses_operator_posted_frozen_card(self):
+        self.assertIn("expected +100 net LOC (frozen at the first card)", complexity.assess(
+            body("+1000"), 500, [card(100)], "plow-knightwatch[bot]", SHA, "patrick", operator="srosro")["note"])
+
 
 if __name__ == "__main__":
     unittest.main()

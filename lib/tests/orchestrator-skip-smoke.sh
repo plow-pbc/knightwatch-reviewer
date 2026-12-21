@@ -729,7 +729,8 @@ echo "  scenario 7b: decline posted at most once per round (re-post loop fence).
 # fence. Posting bumps updatedAt past the watermark, so the next tick finds the
 # SAME unconsumed trigger; without suppression that's one comment per tick,
 # forever — the one failure mode visible to every repo the bot watches.
-assert_decline_suppression_case "$BOT_USER" "$NOW_ISO" 0 "scenario 7b (decline re-post loop)"
+BOT_USER='plow-knightwatch[bot]' MOCK_TRUSTED_USERS='plow-knightwatch[bot] someuser' \
+    assert_decline_suppression_case 'plow-knightwatch[bot]' "$NOW_ISO" 0 "scenario 7b (decline re-post loop)"
 # Positive control — must stay attached to the run above, whose only assertion is
 # negative. run_orchestrator truncates $LOG_FILE, so any run inserted between the
 # two describes the WRONG invocation and silently re-opens the vacuity gap:
@@ -752,7 +753,8 @@ fi
 # …but only a BOT-authored decline suppresses. A non-bot commenter pasting the
 # marker must NOT mute the notification (authorship + exact-header, not a bare
 # substring). The expected-1 assertion is itself the positive control.
-assert_decline_suppression_case someuser "$NOW_ISO" 1 "scenario 7b (marker spoofed by a non-bot commenter)"
+BOT_USER='plow-knightwatch[bot]' MOCK_TRUSTED_USERS='plow-knightwatch[bot] someuser' \
+    assert_decline_suppression_case someuser "$NOW_ISO" 1 "scenario 7b (marker spoofed by a non-bot commenter)"
 
 # Scenario 7c: the OTHER half of the idempotency contract — suppression is
 # scoped to the current review round, not the PR's lifetime. A decline that

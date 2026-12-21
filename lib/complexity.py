@@ -80,10 +80,10 @@ def budget(expected):
     return (5 * expected + 2 * abs(expected) + 250) // 5
 
 
-def frozen_budget(comments, bot):
+def frozen_budget(comments, bot, operator=None):
     """Frozen budget data from the bot's first complexity card, or None."""
     for c in comments:
-        if (c.get("user") or {}).get("login") != bot:
+        if (c.get("user") or {}).get("login") not in (bot, operator):
             continue
         lines = (c.get("body") or "").replace("\r\n", "\n").rstrip().split("\n")
         m = MARKER_RE.match(lines[-1])
@@ -96,14 +96,14 @@ def frozen_budget(comments, bot):
     return None
 
 
-def assess(body, actual, comments, bot, sha, author, model_expected=None, sketch=""):
+def assess(body, actual, comments, bot, sha, author, model_expected=None, sketch="", operator=None):
     fields = parse_body(body)
     if fields["missing"] and model_expected is None:
         return {"over": None, "marker": "",
                 "note": "📐 Complexity budget unchecked — the PR body is missing "
                         + ", ".join(fields["missing"])
                         + "; fill in those PR-template fields so the next review can check the budget"}
-    frozen = frozen_budget(comments, bot)
+    frozen = frozen_budget(comments, bot, operator)
     if frozen is None:
         source = "model" if model_expected is not None and (
             fields["expected"] is None or model_expected <= fields["expected"]

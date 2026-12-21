@@ -1688,8 +1688,8 @@ if is_operator_repo "$REPO"; then
     read -r _CX_ADDS _CX_DELS < <(_diff_adds_dels "$REPO_DIR" "$BASE_REF_SHA" "$REVIEWED_SHA")
     printf '%s' "$PR_INTENT_DATA" | jq -r '.body // ""' > "$RUN_DIR/inputs/complexity-body.md"
     printf '%s' "$_CX_COMMENTS" > "$RUN_DIR/inputs/complexity-comments.json"
-    jq -n --argjson actual "$((_CX_ADDS - _CX_DELS))" --arg bot "$BOT_USER" --arg sha "$REVIEWED_SHA" \
-        --arg author "$PR_AUTHOR" '{actual: $actual, bot: $bot, sha: $sha, author: $author}' \
+    jq -n --argjson actual "$((_CX_ADDS - _CX_DELS))" --arg bot "$BOT_USER" --arg operator "$OPERATOR_USER" --arg sha "$REVIEWED_SHA" \
+        --arg author "$PR_AUTHOR" '{actual: $actual, bot: $bot, operator: $operator, sha: $sha, author: $author}' \
         > "$RUN_DIR/inputs/complexity-meta.json"
 fi
 
