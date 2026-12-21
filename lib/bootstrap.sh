@@ -42,8 +42,7 @@ BOT_AUTO_TRIGGER_MARKER="${BOT_AUTO_TRIGGER_MARKER:-<!-- knightwatch-reviewer:au
 BOT_DECLINE_MARKER="${BOT_DECLINE_MARKER:-<!-- knightwatch-reviewer:already-reviewed -->}"
 
 . "$REVIEWER_LIB_DIR/tracked-repos.sh"
-. "$REVIEWER_LIB_DIR/github-app.sh"
-resolve_github_identity
 . "$REVIEWER_LIB_DIR/auth.sh"
+resolve_github_identity
 . "$REVIEWER_LIB_DIR/state-io.sh"
 . "$REVIEWER_LIB_DIR/gh-comments.sh"

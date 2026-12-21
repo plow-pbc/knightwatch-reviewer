@@ -112,8 +112,6 @@ WORKDIRS_DIR="${WORKDIRS_DIR:-$STATE_DIR/workdirs}"
 # systemd unit tears down under detached workers (see lib/tracked-repos.sh
 # and PR #33 for the full why).
 . "$_LIB_DIR_EARLY/tracked-repos.sh"
-. "$_LIB_DIR_EARLY/github-app.sh"
-resolve_github_identity
 # write_scratch lives in lib/scratch.sh so lib/replay.sh can stage scratch
 # with the same shape (real files under .codex-scratch/, archived to
 # $RUN_DIR/inputs/) without reimplementing the contract. Sourced EARLY —
@@ -138,6 +136,7 @@ _LIB_DIR="${REVIEWER_LIB_DIR:-$(dirname "${BASH_SOURCE[0]}")}"
 _LIB_DIR=$(cd "$_LIB_DIR" && pwd -P)
 . "$_LIB_DIR/state-io.sh"
 . "$_LIB_DIR/auth.sh"
+resolve_github_identity
 
 # --- knightwatch-config helper (per-repo .knightwatch/ reads) ---
 . "$_LIB_DIR/knightwatch-config.sh"
@@ -675,8 +674,8 @@ fi
 # Lookup goes through the shared fetch_issue_comments seam (paginated, so a
 # placeholder on page 2 of a long thread is still found, and a non-placeholder
 # auto-post like a learn-from-replies ACK doesn't hide it). A prior comment is
-# accepted as a reusable placeholder ONLY when it is unmistakably ours: authored
-# by BOT_USER, and its body starts with the exact auto-post/ai-author/placeholder
+# accepted as a reusable placeholder when it is unmistakably ours: authored
+# by a recognized posting identity, with the exact auto-post/ai-author/placeholder
 # marker header that POST/PATCH below write. A real review — or a third-party
 # comment that merely quotes the placeholder marker — therefore can't be adopted
 # as EYES_COMMENT_ID and later PATCHed/DELETEd under the bot token. If the fetch
@@ -687,8 +686,8 @@ fi
 EYES_COMMENT_ID=""
 if ALL_ISSUE_COMMENTS=$(fetch_issue_comments "$REPO" "$PR_NUM"); then
     EYES_COMMENT_ID=$(printf '%s' "$ALL_ISSUE_COMMENTS" | jq -r \
-        --arg bot_user "$BOT_USER" --arg operator_user "$OPERATOR_USER" --arg header "$PLACEHOLDER_HEADER" \
-        '[ .[] | select(.user.login == $bot_user or .user.login == $operator_user)
+        --argjson authors "$REVIEW_AUTHORS_JSON" --arg header "$PLACEHOLDER_HEADER" \
+        '[ .[] | select(.user.login | IN($authors[]))
                | select(.body | startswith($header)) ] | last | .id // empty')
     if [ -n "$EYES_COMMENT_ID" ]; then
         log "$PR_ID: reusing prior placeholder (comment id=$EYES_COMMENT_ID) — not stacking a new one"
@@ -1688,8 +1687,8 @@ if is_operator_repo "$REPO"; then
     read -r _CX_ADDS _CX_DELS < <(_diff_adds_dels "$REPO_DIR" "$BASE_REF_SHA" "$REVIEWED_SHA")
     printf '%s' "$PR_INTENT_DATA" | jq -r '.body // ""' > "$RUN_DIR/inputs/complexity-body.md"
     printf '%s' "$_CX_COMMENTS" > "$RUN_DIR/inputs/complexity-comments.json"
-    jq -n --argjson actual "$((_CX_ADDS - _CX_DELS))" --arg bot "$BOT_USER" --arg operator "$OPERATOR_USER" --arg sha "$REVIEWED_SHA" \
-        --arg author "$PR_AUTHOR" '{actual: $actual, bot: $bot, operator: $operator, sha: $sha, author: $author}' \
+    jq -n --argjson actual "$((_CX_ADDS - _CX_DELS))" --argjson authors "$REVIEW_AUTHORS_JSON" --arg sha "$REVIEWED_SHA" \
+        --arg author "$PR_AUTHOR" '{actual: $actual, authors: $authors, sha: $sha, author: $author}' \
         > "$RUN_DIR/inputs/complexity-meta.json"
 fi
 
@@ -2022,8 +2021,8 @@ fi || {
 # content creation — so it is the call most likely to 403. As a bare `gh` it was
 # the one call that could not stamp the pause, and a throttled post meant the next
 # tick re-ran the entire review (full LLM spend) to POST into the same throttle.
-if ! github_post "$REPO" pr comment "$PR_NUM" --repo "$REPO" --body "$COMMENT_BODY"; then
-    log "$PR_ID: gh pr comment FAILED — not updating state (next tick will retry)"
+if ! github_post "$REPO" api "repos/$REPO/issues/$PR_NUM/comments" --method POST -f body="$COMMENT_BODY" >/dev/null; then
+    log "$PR_ID: verdict comment POST failed — not updating state (next tick will retry)"
     exit 1
 fi
 # Mark "we posted" as a runtime fact; finalize_run will guarantee

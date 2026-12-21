@@ -37,18 +37,15 @@ mkdir -p "$STATE_DIR"
 
 REVIEWER_LIB_DIR="${REVIEWER_LIB_DIR:-$HOME/.pr-reviewer/lib}"
 . "$REVIEWER_LIB_DIR/tracked-repos.sh"
-. "$REVIEWER_LIB_DIR/github-app.sh"
+. "$REVIEWER_LIB_DIR/auth.sh"
 resolve_github_identity
 BOT_CMD_PREFIX="${BOT_CMD_PREFIX:-srosro}"
 BOT_AUTO_POST_MARKER="${BOT_AUTO_POST_MARKER:-<!-- knightwatch-reviewer:auto-post -->}"
 require_repos
-mapfile -t REVIEW_AUTHORS < <(printf '%s\n' "$BOT_USER" "$OPERATOR_USER" "$GITHUB_APP_BOT_USER" | sort -fu)
-REVIEW_AUTHORS_JSON=$(printf '%s\n' "${REVIEW_AUTHORS[@]}" | jq -R . | jq -s .)
 
 . "$REVIEWER_LIB_DIR/bakeoff-parsers.sh"
 . "$REVIEWER_LIB_DIR/bakeoff-store.sh"
 . "$REVIEWER_LIB_DIR/pr-enumerate.sh"
-. "$REVIEWER_LIB_DIR/gh-retry.sh"
 # JQ_FIRSTLINE — the shared "first non-blank line" jq fragment the feedback
 # scan below anchors on. Same definition the trigger/vouch/staging selectors use.
 . "$REVIEWER_LIB_DIR/gh-comments.sh"

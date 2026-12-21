@@ -64,9 +64,6 @@ _AUTH_LIB_DIR="${REVIEWER_LIB_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 
 #
 # Reuses gh_api_retry: it bounded-retries 5xx/network but intentionally NOT
 # 403 — exactly the "transient couldn't-verify vs definitive" split here.
-_AUTH_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$_AUTH_LIB_DIR/gh-retry.sh"  # defines gh() — the rate-limit seam
-
 # is_bot_account LOGIN → 0 when the login is a bot/automation account.
 #
 # One owner for a policy three authorization-adjacent paths consult: the

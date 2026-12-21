@@ -51,9 +51,7 @@ token = request(
     {
         "repositories": [name],
         "permissions": {
-            "contents": "read",
             "issues": "write",
-            "pull_requests": "write",
             "statuses": "write",
         },
     },
