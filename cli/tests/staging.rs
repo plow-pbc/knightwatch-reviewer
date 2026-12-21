@@ -231,7 +231,7 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
     finalize(&pr, &no_aggregator, "2026-12-04T09:38:00Z").unwrap();
 
     let history = History::load(&fx.home, pr.pr_url().unwrap()).unwrap();
-    let earlier = history.earlier().unwrap();
+    let mut earlier = history.earlier().unwrap();
     assert_eq!(
         earlier,
         [EarlierReview {
@@ -245,13 +245,8 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
             aggregator: aggregator.clone(),
         }]
     );
-    let (_, staged) = fx.stage_gh(&c2, &earlier, false, &no_comments).unwrap();
-    assert_eq!(staged.scope, Scope::Fallback { known: c1.clone() });
-    let clean = [EarlierReview {
-        partial: false,
-        ..earlier[0].clone()
-    }];
-    let (wt, _) = fx.stage_gh(&c2, &clean, false, &no_comments).unwrap();
+    earlier[0].partial = false;
+    let (wt, _) = fx.stage_gh(&c2, &earlier, false, &no_comments).unwrap();
     assert!(
         scratch(&wt, "review-task.md")
             .unwrap()

@@ -36,8 +36,9 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       the CLI's latest complete review of the PR, with the full diff as
       context; it reviews the full diff when there is no clean delta (a
       rebase, a merge, a new base, the same head again, or an earlier
-      review that skipped an angle). --whole-pr reviews the whole PR
-      afresh, as /srosro-review. Guidance text appears in the PR comment:
+      review that skipped an angle). --whole-pr covers the full diff, as
+      /srosro-review, and may still answer from a saved whole-PR review;
+      add --force to rerun. Guidance text appears in the PR comment:
         knightwatch review pr https://github.com/acme/app/pull/7 \\
           --guidance \"run just test\"
   knightwatch review branch [--head COMMIT] [--base REF]
