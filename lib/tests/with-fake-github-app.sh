@@ -27,5 +27,6 @@ for _ in 1 2 3 4 5; do
 done
 
 export KWR_GITHUB_APP=1 KWR_GITHUB_APP_ID=99 KWR_GITHUB_APP_KEY="$TMP/app.pem"
+export KWR_GITHUB_APP_SLUG=plow-knightwatch BOT_USER='plow-knightwatch[bot]'
 export KWR_GITHUB_API_URL="http://127.0.0.1:$PORT"
 "$@"

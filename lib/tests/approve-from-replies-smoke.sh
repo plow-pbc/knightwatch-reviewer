@@ -40,7 +40,7 @@ export APPROVES_SEEN_FILE="$STATE_DIR/approves-seen.json"
 export HEADS_SEEN_FILE="$STATE_DIR/pr-heads-seen.json"
 export LOG_FILE="$STATE_DIR/approve.log"
 mkdir -p "$STATE_DIR"
-export BOT_USER="srosro"
+export BOT_USER="${BOT_USER:-srosro}"
 export BOT_AUTO_POST_MARKER="<!-- knightwatch-reviewer:auto-post -->"
 
 # Sandbox HOME and prepend its bin dir to PATH so the script's command
@@ -220,7 +220,7 @@ count_approves() {
 }
 
 NOW_ISO=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-export MOCK_TRUSTED_USERS="srosro someuser"
+export MOCK_TRUSTED_USERS="$BOT_USER someuser"
 
 # Scenario 1: no comments
 echo "  scenario 1: empty comments — no approve..."

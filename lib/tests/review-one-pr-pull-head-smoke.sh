@@ -143,7 +143,7 @@ run_scenario() {
     export PR_REVIEW_LOCK_DIR="$STATE_DIR/locks"
     export HOME="$scenario_dir/home"
     export PATH="$HOME/.local/bin:$PATH"
-    export BOT_USER="srosro"
+    export BOT_USER="${BOT_USER:-srosro}"
     export REVIEWER_LIB_DIR="$PROJECT_ROOT/lib"
 
     write_probe_repos_conf "$STATE_DIR/repos.conf"

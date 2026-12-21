@@ -75,7 +75,7 @@ export REPOS_DIR="$STATE_DIR/repos"
 export WORKDIRS_DIR="$STATE_DIR/workdirs"
 mkdir -p "$STATE_DIR" "$REPOS_DIR" "$WORKDIRS_DIR"
 echo "{}" > "$STATE_FILE"
-export BOT_USER="srosro"
+export BOT_USER="${BOT_USER:-srosro}"
 
 # Sandboxed repos.conf — review.sh fails loud now if no tracked repos
 # are defined. The gh stub below returns a PR for "cncorp/plow" only,
@@ -597,9 +597,9 @@ fi
 # commenter's prose is kept off that path. Stranger is deliberately
 # omitted from MOCK_TRUSTED_USERS for this scenario.
 echo "  scenario 6: same SHA + /srosro-review from untrusted commenter (trigger-comment trust gate)..."
-MOCK_TRUSTED_USERS="srosro" \
+MOCK_TRUSTED_USERS="$BOT_USER" \
     printf '[{"created_at":"%s","user":{"login":"stranger"},"body":"/srosro-review please"}]\n' "$NOW_ISO" > "$MOCK_COMMENTS_FILE"
-MOCK_TRUSTED_USERS="srosro" run_orchestrator
+MOCK_TRUSTED_USERS="$BOT_USER" run_orchestrator
 n=$(count_dispatches)
 if [ "$n" -ne 1 ]; then
     echo "FAIL scenario 6: expected 1 dispatch (review still triggered), got $n"

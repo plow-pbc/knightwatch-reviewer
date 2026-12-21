@@ -32,7 +32,7 @@ export LOG_FILE="$STATE_DIR/re-request.log"
 export SEEN_FILE="$STATE_DIR/re-request-seen.json"
 export RR_SEEN_FILE="$SEEN_FILE"   # poll-pr-actions.sh reads RR_SEEN_FILE for the re-request watermark
 mkdir -p "$STATE_DIR"
-export BOT_USER="srosro"
+export BOT_USER="${BOT_USER:-srosro}"
 
 export HOME="$TMPDIR/home"
 mkdir -p "$HOME/.local/bin"
