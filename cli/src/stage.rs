@@ -83,12 +83,21 @@ pub fn stage(
     let (base, head) = (&wt.base_sha, &wt.head_sha);
     let full_range = format!("{base}...{head}");
     let latest = earlier.last();
-    let scope = scope(dir, latest, target.base(), head, whole_pr);
-    let range = match &scope {
+    let mut scope = scope(dir, latest, target.base(), head, whole_pr);
+    let mut range = match &scope {
         Scope::Incremental { known } => format!("{known}..{head}"),
         _ => full_range.clone(),
     };
-    let patch = diff(dir, &[], &range)?;
+    let mut patch = diff(dir, &[], &range)?;
+    // An empty increment, such as an empty commit or a change and its
+    // revert, still leaves the PR's own diff to review.
+    if let (true, Scope::Incremental { known }) = (patch.is_empty(), &scope) {
+        scope = Scope::Fallback {
+            known: known.clone(),
+        };
+        range = full_range.clone();
+        patch = diff(dir, &[], &range)?;
+    }
     if patch.is_empty() {
         return Err(format!(
             "there is nothing to review: the diff {range} is empty"

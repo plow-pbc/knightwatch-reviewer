@@ -439,8 +439,9 @@ fn first_incremental_whole_pr_same_head_and_rebase_scopes() {
 
     // A re-review takes the full diff again after a rebase evicted the
     // earlier commit, a retarget (the new base can expose changes outside
-    // the incremental range), a merge from the base, or a partial earlier
-    // review, whose skipped angle never saw the earlier commits.
+    // the incremental range), a merge from the base, a partial earlier
+    // review, whose skipped angle never saw the earlier commits, or an empty
+    // increment, such as an empty commit, on a PR that still has a diff.
     let gone = fx.commit(
         &[BASE[0], ("src/lib.rs", "fn a() {}\nfn z() {}\n")],
         &[&base],
@@ -456,11 +457,13 @@ fn first_incremental_whole_pr_same_head_and_rebase_scopes() {
         &[&c2, &base2],
         "merge main",
     );
+    let empty = fx.commit(&[BASE[0], ("src/lib.rs", l2), big], &[&c2], "empty");
     for (pr_base, head, earlier, known) in [
         (&base, &c2, earlier(&gone), &gone),
         (&base, &c2, retargeted, &c1),
         (&base, &c2, partial, &c1),
         (&base2, &merged, earlier(&c1), &c1),
+        (&base, &empty, earlier(&c2), &c2),
     ] {
         fx.publish(pr_base, head);
         let (wt, staged) = fx.stage_gh(head, &earlier, false, &no_comments).unwrap();
