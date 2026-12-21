@@ -42,6 +42,8 @@ resolve_github_identity
 BOT_CMD_PREFIX="${BOT_CMD_PREFIX:-srosro}"
 BOT_AUTO_POST_MARKER="${BOT_AUTO_POST_MARKER:-<!-- knightwatch-reviewer:auto-post -->}"
 require_repos
+mapfile -t REVIEW_AUTHORS < <(printf '%s\n' "$BOT_USER" "$OPERATOR_USER" "$GITHUB_APP_BOT_USER" | sort -fu)
+REVIEW_AUTHORS_JSON=$(printf '%s\n' "${REVIEW_AUTHORS[@]}" | jq -R . | jq -s .)
 
 . "$REVIEWER_LIB_DIR/bakeoff-parsers.sh"
 . "$REVIEWER_LIB_DIR/bakeoff-store.sh"
@@ -53,7 +55,7 @@ require_repos
 
 store_init "$DB_FILE"
 
-SUBSTANTIVE_REVIEW_JQ='(.user.login == $bot_user or .user.login == $operator_user)
+SUBSTANTIVE_REVIEW_JQ='(.user.login | IN($review_authors[]))
     and (.body | contains($marker))
     and (.body | contains("👀 reviewing") | not)
     and (.body | contains("How to use: auto-reviews"))
@@ -108,19 +110,15 @@ if gh_pause_active; then
     exit 0
 fi
 
-if ! active_list=$(repos_with_bot_activity_since "$discovery_floor" "$BOT_USER" 2>>"$LOG_FILE"); then
-    log "PARTIAL RUN: batched bot-activity discovery failed (GitHub API budget?) — $OUT_FILE not updated"
-    echo "PARTIAL: bot-activity discovery failed; $OUT_FILE not updated" >&2
-    exit 1
-fi
-if [ "$OPERATOR_USER" != "$BOT_USER" ]; then
-    if ! legacy_active=$(repos_with_bot_activity_since "$discovery_floor" "$OPERATOR_USER" 2>>"$LOG_FILE"); then
-        log "PARTIAL RUN: legacy bot-activity discovery failed (GitHub API budget?) — $OUT_FILE not updated"
-        echo "PARTIAL: legacy bot-activity discovery failed; $OUT_FILE not updated" >&2
+active_list=
+for review_author in "${REVIEW_AUTHORS[@]}"; do
+    if ! author_active=$(repos_with_bot_activity_since "$discovery_floor" "$review_author" 2>>"$LOG_FILE"); then
+        log "PARTIAL RUN: batched bot-activity discovery for @$review_author failed (GitHub API budget?) — $OUT_FILE not updated"
+        echo "PARTIAL: bot-activity discovery failed; $OUT_FILE not updated" >&2
         exit 1
     fi
-    active_list=$(printf '%s\n%s\n' "$active_list" "$legacy_active" | sed '/^$/d' | sort -u)
-fi
+    active_list=$(printf '%s\n%s\n' "$active_list" "$author_active" | sed '/^$/d' | sort -u)
+done
 declare -A active_repos=()
 while IFS= read -r _ar; do [ -n "$_ar" ] && active_repos["$_ar"]=1; done <<< "$active_list"
 
@@ -383,7 +381,7 @@ for repo in "${REPOS[@]}"; do
 
         walked_reviews=$((walked_reviews + 1))
     done < <(printf '%s' "$comments_capped" \
-        | jq -r --arg bot_user "$BOT_USER" --arg operator_user "$OPERATOR_USER" --arg marker "$BOT_AUTO_POST_MARKER" --arg window_floor "$window_floor" \
+        | jq -r --argjson review_authors "$REVIEW_AUTHORS_JSON" --arg marker "$BOT_AUTO_POST_MARKER" --arg window_floor "$window_floor" \
              ".[] | select($SUBSTANTIVE_REVIEW_JQ) | [.id, .issue_url, .created_at, .body] | @tsv")
 
     # Pass 2: feedback comments. For each feedback signal, find the most-recent
@@ -444,10 +442,10 @@ for repo in "${REPOS[@]}"; do
     # clean rolling REWALK_HOURS rate, not a variable backfill width.
     if [ "$repo_failures" -eq 0 ]; then
         total_in_window=$(printf '%s' "$comments_capped" \
-            | jq --arg bot_user "$BOT_USER" --arg operator_user "$OPERATOR_USER" --arg marker "$BOT_AUTO_POST_MARKER" --arg window_floor "$rewalk_floor" \
+            | jq --argjson review_authors "$REVIEW_AUTHORS_JSON" --arg marker "$BOT_AUTO_POST_MARKER" --arg window_floor "$rewalk_floor" \
                  "[.[] | select($SUBSTANTIVE_REVIEW_JQ)] | length")
         with_marker_in_window=$(printf '%s' "$comments_capped" \
-            | jq --arg bot_user "$BOT_USER" --arg operator_user "$OPERATOR_USER" --arg marker "$BOT_AUTO_POST_MARKER" --arg roster "$ROSTER_MARKER_REGEX" --arg window_floor "$rewalk_floor" \
+            | jq --argjson review_authors "$REVIEW_AUTHORS_JSON" --arg marker "$BOT_AUTO_POST_MARKER" --arg roster "$ROSTER_MARKER_REGEX" --arg window_floor "$rewalk_floor" \
                  "[.[] | select($SUBSTANTIVE_REVIEW_JQ and (.body | test(\$roster)))] | length")
         # Advance the watermark to the window ceiling (≤ walk_started_at), not to
         # now: this is what splits the day into WINDOW_HOURS chunks. The ceiling is

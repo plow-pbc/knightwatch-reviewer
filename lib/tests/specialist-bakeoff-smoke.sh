@@ -86,6 +86,8 @@ export OUT_FILE="$STATE_DIR/specialist-bakeoff.md"
 export LOG_FILE="$STATE_DIR/bakeoff.log"
 export DB_FILE="$STATE_DIR/bakeoff.db"
 export BOT_USER="${BOT_USER:-testbot}"
+export KWR_GITHUB_APP_SLUG=fixture-knightwatch
+export FIXTURE_APP_BOT_USER="${KWR_GITHUB_APP_SLUG}[bot]"
 export BOT_AUTO_POST_MARKER="<!-- knightwatch-reviewer:auto-post -->"
 # REWALK_HOURS wide enough to cover all fixture timestamps (max 480 h = 20 days).
 # SCORECARD_DAYS wide enough to cover the same (default 14 would exclude them).
@@ -305,7 +307,7 @@ build_bot_review() {
     # printf %b decodes \n escapes in $probes (and the boilerplate) into real
     # newlines, then jq --arg json-escapes the result back into a JSON string.
     body=$(printf '%b' "${BOT_AUTO_POST_MARKER}\n<!-- knightwatch-bakeoff: specialists=$spec -->\n\n**Probes**\n\n$probes\n\n_How to use: auto-reviews every new PR..._")
-    jq -n --argjson id "$id" --arg bot "$BOT_USER" \
+    jq -n --argjson id "$id" --arg bot "$FIXTURE_APP_BOT_USER" \
           --arg url "https://api.github.com/repos/srosro/test-repo/issues/$pr" \
           --arg ts "$ts" --arg body "$body" \
         '{id: $id, issue_url: $url, created_at: $ts, user: {login: $bot}, body: $body}'
@@ -384,7 +386,7 @@ TS_TRUSTED=$(hours_ago 477)  # load-bearing: AFTER review for attribution
 python3 - <<PYEOF > "$MOCK_COMMENTS_FILE"
 import json
 comments = [
-    {"id": 1, "issue_url": "https://api.github.com/repos/srosro/test-repo/issues/20", "created_at": "${TS_REVIEW}", "user": {"login": "${BOT_USER}"}, "body": "${BOT_AUTO_POST_MARKER}\n<!-- knightwatch-bakeoff: specialists=aggregator,tests,security,shape -->\n\n**Probes**\n\n1. [blocking] [from: aggregator] The aggregator logic is overfit.\n\n_How to use: auto-reviews every new PR and re-reviews after an hour of inactivity..._"},
+    {"id": 1, "issue_url": "https://api.github.com/repos/srosro/test-repo/issues/20", "created_at": "${TS_REVIEW}", "user": {"login": "${KWR_GITHUB_APP_SLUG}[bot]"}, "body": "${BOT_AUTO_POST_MARKER}\n<!-- knightwatch-bakeoff: specialists=aggregator,tests,security,shape -->\n\n**Probes**\n\n1. [blocking] [from: aggregator] The aggregator logic is overfit.\n\n_How to use: auto-reviews every new PR and re-reviews after an hour of inactivity..._"},
     {"id": 2, "issue_url": "https://api.github.com/repos/srosro/test-repo/issues/20", "created_at": "${TS_ACK}", "user": {"login": "${BOT_USER}"}, "body": "${BOT_AUTO_POST_MARKER}\n\n\U0001f440 reviewing..."},
     {"id": 3, "issue_url": "https://api.github.com/repos/srosro/test-repo/issues/20", "created_at": "${TS_UNTRUSTED}", "user": {"login": "untrusted-user"}, "body": "/srosro-props [from: aggregator]"},
 ]
@@ -519,7 +521,7 @@ print(json.dumps([{
     "id": 600,
     "issue_url": "https://api.github.com/repos/srosro/test-repo/issues/60",
     "created_at": "$(hours_ago 480)",
-    "user": {"login": "${BOT_USER}"},
+    "user": {"login": "${FIXTURE_APP_BOT_USER}"},
     "body": "${BOT_AUTO_POST_MARKER}\n\n**Probes**\n\n1. [blocking] [from: tests] missing test. Files: x.sh.\n\n_How to use: auto-reviews every new PR..._"
 }]))
 PYEOF
@@ -746,10 +748,10 @@ ack_body = "${BOT_AUTO_POST_MARKER}\n\n\U0001f440 reviewing..."
 # substring check.
 prose_only_body = "${BOT_AUTO_POST_MARKER}\n\n**Overview** — discussing the knightwatch-bakeoff marker shape in this PR.\n\n_How to use: auto-reviews every new PR..._"
 comments = [
-    {"id": 80, "issue_url": "https://api.github.com/repos/srosro/test-repo/issues/50", "created_at": "${TS_R1}", "user": {"login": "${BOT_USER}"}, "body": marker_body},
-    {"id": 81, "issue_url": "https://api.github.com/repos/srosro/test-repo/issues/51", "created_at": "${TS_R2}", "user": {"login": "${BOT_USER}"}, "body": no_marker_body},
-    {"id": 82, "issue_url": "https://api.github.com/repos/srosro/test-repo/issues/52", "created_at": "${TS_R3}", "user": {"login": "${BOT_USER}"}, "body": ack_body},
-    {"id": 83, "issue_url": "https://api.github.com/repos/srosro/test-repo/issues/53", "created_at": "${TS_R4}", "user": {"login": "${BOT_USER}"}, "body": prose_only_body},
+    {"id": 80, "issue_url": "https://api.github.com/repos/srosro/test-repo/issues/50", "created_at": "${TS_R1}", "user": {"login": "${FIXTURE_APP_BOT_USER}"}, "body": marker_body},
+    {"id": 81, "issue_url": "https://api.github.com/repos/srosro/test-repo/issues/51", "created_at": "${TS_R2}", "user": {"login": "${FIXTURE_APP_BOT_USER}"}, "body": no_marker_body},
+    {"id": 82, "issue_url": "https://api.github.com/repos/srosro/test-repo/issues/52", "created_at": "${TS_R3}", "user": {"login": "${FIXTURE_APP_BOT_USER}"}, "body": ack_body},
+    {"id": 83, "issue_url": "https://api.github.com/repos/srosro/test-repo/issues/53", "created_at": "${TS_R4}", "user": {"login": "${FIXTURE_APP_BOT_USER}"}, "body": prose_only_body},
 ]
 print(json.dumps(comments))
 PYEOF

@@ -4,11 +4,12 @@
 
 _GITHUB_APP_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 . "$_GITHUB_APP_LIB_DIR/gh-retry.sh"
+GITHUB_APP_BOT_USER="${KWR_GITHUB_APP_SLUG:-plow-knightwatch}[bot]"
 
 resolve_github_identity() {
     if [ "${KWR_GITHUB_APP:-0}" = 1 ]; then
         OPERATOR_USER="${OPERATOR_USER:-srosro}"
-        BOT_USER="${KWR_GITHUB_APP_SLUG:-plow-knightwatch}[bot]"
+        BOT_USER="$GITHUB_APP_BOT_USER"
     else
         BOT_USER="${BOT_USER:-srosro}"
         OPERATOR_USER="${OPERATOR_USER:-$BOT_USER}"

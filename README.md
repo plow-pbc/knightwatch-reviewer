@@ -208,21 +208,25 @@ The host auxiliary timers pick it up on their next tick; the containers read it 
 
 ### GitHub App registration (switch remains off)
 
-On wakeup, run `scripts/register-github-app.py` as root with `--config-env` set
-to the deployed `docker/secrets/config.env` and `--key` to its sibling
-`github-app.pem`, then temporarily route
-`https://wakeup.tail3b4d58.ts.net/knightwatch-app/` to `127.0.0.1:8790`.
-The manifest creates a private `plow-knightwatch` App in `plow-pbc`, disables
-webhooks, and requests pull requests/issues/statuses write plus contents read;
-GitHub grants metadata read to every App. The callback exchanges the one-time
-code on wakeup, writes the key root-owned mode `0600`, records the App ID and
-key path, and explicitly writes `KWR_GITHUB_APP=0`.
+Registration link (private, webhooks off, pull requests/issues/statuses write,
+contents read):
 
-Sam's steps are: (1) open the registration link and confirm, (2) follow the
-resulting install link and install on `plow-pbc`, (3) done. Later, changing
-`KWR_GITHUB_APP=0` to `1` makes review placeholders, verdict comments, and the
-`knightwatch` commit status use per-post installation tokens. Reads, clones,
-enumeration, trigger comments, and formal approvals keep the operator token.
+<https://github.com/organizations/plow-pbc/settings/apps/new?name=plow-knightwatch&url=https%3A%2F%2Fgithub.com%2Fplow-pbc%2Fknightwatch-reviewer&public=false&webhook_active=false&pull_requests=write&issues=write&statuses=write&contents=read>
+
+Sam's steps are: (1) open the link and click **Create GitHub App**; (2) on the
+App page, generate a private key and install the App on `plow-pbc`; (3) on
+wakeup, paste this command, enter the App ID and downloaded key path when
+prompted, and let it install the key root-owned mode `0600` with the switch off:
+
+```sh
+read -rp 'GitHub App ID: ' APP_ID; read -erp 'Downloaded private-key path: ' KEY; sudo install -o root -g root -m 0600 "$KEY" /home/odio/services/knightwatch-reviewer/docker/secrets/github-app.pem && printf '\nexport KWR_GITHUB_APP_ID=%s\nexport KWR_GITHUB_APP_SLUG=plow-knightwatch\nexport KWR_GITHUB_APP_KEY=/home/odio/services/knightwatch-reviewer/docker/secrets/github-app.pem\nexport KWR_GITHUB_APP=0\n' "$APP_ID" | sudo tee -a /home/odio/services/knightwatch-reviewer/docker/secrets/config.env >/dev/null
+```
+
+Later, changing `KWR_GITHUB_APP=0` to `1` makes review placeholders, verdict
+comments, and the `knightwatch` commit status use per-post installation tokens.
+Re-run the normal deploy after the flip so it recreates the reviewers with the
+key mount. Reads, clones, enumeration, trigger comments, and formal approvals
+keep the operator token.
 
 The key is root-only from ordinary host users and reviewer test processes, but
 an odio or docker-group process can ask Docker to mount and read it; that
