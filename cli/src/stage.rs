@@ -68,14 +68,14 @@ pub struct Staged {
 /// Writes the review material into `.codex-scratch/`, replacing any the PR
 /// carries, and sibling copies into `.siblings/`. `earlier` is the PR's earlier reviews, oldest first; `home` is
 /// the user's home. An empty diff is an error. A branch review reads
-/// nothing from GitHub. A re-review covers the whole PR unless
-/// `changes_only`, which reviews only what changed since the latest earlier
-/// review when that range is clean.
+/// nothing from GitHub. A re-review covers only what changed since the
+/// latest earlier review when that range is clean, or the whole PR if
+/// `whole_pr`.
 pub fn stage(
     target: &Target,
     wt: &Worktree,
     earlier: &[EarlierReview],
-    changes_only: bool,
+    whole_pr: bool,
     home: &Path,
     gh: Gh,
 ) -> Result<Staged, String> {
@@ -83,7 +83,7 @@ pub fn stage(
     let (base, head) = (&wt.base_sha, &wt.head_sha);
     let full_range = format!("{base}...{head}");
     let latest = earlier.last();
-    let scope = scope(dir, latest, target.base(), head, changes_only);
+    let scope = scope(dir, latest, target.base(), head, whole_pr);
     let range = match &scope {
         Scope::Incremental { known } => format!("{known}..{head}"),
         _ => full_range.clone(),
@@ -230,21 +230,21 @@ fn diff(dir: &Path, extra: &[&str], range: &str) -> Result<String, String> {
     git::run(dir, &args).map(|s| trim(&s).to_string())
 }
 
-/// From the latest earlier review's commit and base branch. Only
-/// `changes_only` reviews `known..head`, and only from the same base: a new
-/// base can change what the PR adds outside that range.
+/// From the latest earlier review's commit and base branch. Unless
+/// `whole_pr`, a re-review covers `known..head`, but only from the same
+/// base: a new base can change what the PR adds outside that range.
 fn scope(
     dir: &Path,
     latest: Option<&EarlierReview>,
     base: Option<&str>,
     head: &str,
-    changes_only: bool,
+    whole_pr: bool,
 ) -> Scope {
     let Some(previous) = latest else {
         return Scope::First;
     };
     let known = previous.sha.as_str();
-    if known == head || !changes_only {
+    if known == head || whole_pr {
         return Scope::Whole;
     }
     let range = format!("{known}..{head}");

@@ -52,8 +52,9 @@ pub struct Finished {
 
 pub struct Options<'a> {
     pub guidance: Option<&'a str>,
-    /// Review only what changed since the latest earlier review.
-    pub changes_only: bool,
+    /// Review the whole PR, not only what changed since the latest earlier
+    /// review.
+    pub whole_pr: bool,
     pub deadline: Duration,
 }
 
@@ -92,7 +93,7 @@ pub fn run(
     fs::create_dir_all(&folder.path)
         .map_err(|e| format!("couldn't create {}: {e}", folder.path.display()))?;
     let wt = Worktree::create(target, home, &review_id)?;
-    let staged = stage::stage(target, &wt, &earlier, options.changes_only, home, gh)?;
+    let staged = stage::stage(target, &wt, &earlier, options.whole_pr, home, gh)?;
     let specialists = prompts::specialists()
         .iter()
         .map(|(s, _)| s.clone())
@@ -173,7 +174,7 @@ pub fn run(
 /// A step ended without output; such a review is never posted or reused.
 pub const INFRA_FAILED: &str = "review_infra_failed";
 /// A refused specialist was skipped: the review is posted but never approves,
-/// and the next changes-only review covers the whole PR.
+/// and the next re-review covers the whole PR.
 pub const SPECIALIST_SKIPPED: &str = "specialist_skipped";
 
 #[derive(Serialize)]

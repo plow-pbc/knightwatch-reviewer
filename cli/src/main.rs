@@ -21,22 +21,23 @@ your gh login, or a commit of your branch before any PR, as advice only.
 
 Commands (URL is https://github.com/OWNER/REPO/pull/N):
   knightwatch review pr URL [--guidance \"TEXT\"] [--force] [--no-post]
-                            [--changes-only]
+                            [--whole-pr]
       Review the latest pushed commit (unpushed work is not seen), then
       post the verdict, the final editor's review and each review step's
       output to the PR; a guided run's report stays local. A commit whose
       latest review is complete, against the same base and with the same
-      guidance, is answered from it in seconds if that review covered the
-      whole PR or you pass --changes-only; it is posted only if that
+      guidance, is answered from it in seconds, unless you pass --whole-pr
+      and that review covered only changes; it is posted only if that
       verdict isn't on the PR yet. --force reviews it again. --no-post
       writes nothing to GitHub: comment is null, comment.md is still
       saved. GitHub checks are not read: --guidance is the only way to run
-      tests during review. A re-review covers the whole PR, as hosted's
-      /srosro-review; --changes-only reviews only what changed since the
-      CLI's latest complete review of the PR, as /srosro-update-review,
-      or the full diff when there is no clean delta (a rebase, a merge, a
-      new base, or the same head again). Guidance text appears in the PR
-      comment:
+      tests during review. As hosted's re-reviews and
+      /srosro-update-review, a re-review covers only what changed since
+      the CLI's latest complete review of the PR, with the full diff as
+      context; it reviews the full diff when there is no clean delta (a
+      rebase, a merge, a new base, the same head again, or an earlier
+      review that skipped an angle). --whole-pr reviews the whole PR
+      afresh, as /srosro-review. Guidance text appears in the PR comment:
         knightwatch review pr https://github.com/acme/app/pull/7 \\
           --guidance \"run just test\"
   knightwatch review branch [--head COMMIT] [--base REF]
@@ -145,7 +146,10 @@ fn main() {
 fn run(args: &[String]) -> Result<i32, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
-        [] | ["-h" | "--help" | "help"] | ["status", "-h" | "--help"] => {
+        []
+        | ["-h" | "--help" | "help"]
+        | ["status" | "review", "-h" | "--help"]
+        | ["review", "pr" | "branch", "-h" | "--help"] => {
             print!("{HELP}");
             Ok(0)
         }
@@ -166,7 +170,8 @@ fn run(args: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         ["review", "pr", url, ref flags @ ..] => {
-            let switches = ["--force", "--no-post", "--changes-only"];
+            // --changes-only, once needed for what is now the default, is ignored.
+            let switches = ["--force", "--no-post", "--whole-pr", "--changes-only"];
             let flags = parse_flags(flags, &["--guidance"], &switches)
                 .ok_or_else(|| unrecognized(&args))?;
             let url = PrUrl::parse(url)?;
@@ -176,7 +181,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                 flags.get("--guidance").copied(),
                 flags.contains_key("--force"),
                 !flags.contains_key("--no-post"),
-                flags.contains_key("--changes-only"),
+                flags.contains_key("--whole-pr"),
             )
         }
         ["review", "branch", ref flags @ ..] => {
@@ -191,7 +196,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         }
         ["review", ..] => Err(format!(
             "say which review: knightwatch review pr <PR URL> [--guidance TEXT] [--force] [--no-post] \
-             [--changes-only], or knightwatch review branch [--head COMMIT] [--base REF] [--description FILE] [--guidance TEXT]; got {args:?}"
+             [--whole-pr], or knightwatch review branch [--head COMMIT] [--base REF] [--description FILE] [--guidance TEXT]; got {args:?}"
         )),
         ["status", ref urls @ ..] if !urls.is_empty() => {
             let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
@@ -245,7 +250,7 @@ fn review(
     guidance: Option<&str>,
     force: bool,
     post: bool,
-    changes_only: bool,
+    whole_pr: bool,
 ) -> Result<i32, String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
     let stop = stop_on_signal()?;
@@ -261,7 +266,7 @@ fn review(
     let saved = match pr_url.filter(|_| !force) {
         None => None,
         Some(url) => storage::History::load(&home, url)?
-            .reusable(target, guidance, changes_only)
+            .reusable(target, guidance, whole_pr)
             .map(|(at, folder)| (at, folder.to_path_buf())),
     };
     let (folder, at) = match saved {
@@ -278,7 +283,7 @@ fn review(
                 &Kitchen::from_env(&home),
                 review::Options {
                     guidance,
-                    changes_only,
+                    whole_pr,
                     deadline: review::DEADLINE,
                 },
                 &stop,
