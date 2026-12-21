@@ -58,6 +58,8 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 PY_VERSION=$(python3 --version 2>&1 | awk '{print $2}')
 ok "python3: $PY_VERSION"
+command -v openssl >/dev/null \
+    || fail "openssl not on PATH — required to sign GitHub App installation-token JWTs"
 
 # gh CLI: review-one-pr.sh requests the `closingIssuesReferences` field on
 # `gh pr view --json`. 2.65 does NOT support it (rejects with "Unknown JSON

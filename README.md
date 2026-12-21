@@ -206,6 +206,28 @@ REPOS=(
 
 The host auxiliary timers pick it up on their next tick; the containers read it through the `manifest/` **directory** mounted at `/shared/manifest`, polled every 30s. The edit applies within one enumerate window (`ENUMERATE_SECS`, 60s) — no restart, no re-render. Not instantly: `queue.json` is refreshed on that floor and consumed every 30s, so specs enumerated just before the edit can still dispatch for up to a window afterward. It is a directory mount rather than a file mount deliberately: docker pins a file bind-mount to its source **inode**, and ordinary editors write a temp file and rename over the original, so a file mount would leave every container serving the pre-edit manifest while the host file looked correct — silently, with no error. Set `ORGS` for whole-org coverage; reserve `REPOS` for specific repos in partially-tracked orgs. `SOURCE_PATHS` in the same file enables cross-repo grep/search-roots and `KID_PATHS` wires kid-prior-art lookup. Per-repo **reviewer policy** — the operating point and any repo-specific calibration — lives in each tracked repo's root `REVIEW.md`; the **universal review policy** (security fence, voice posture, decline rules, review-loop rules) lives in [`prompts/policy.md`](prompts/policy.md) and is prepended to every agent by `lib/pipeline.py:build_prompt`, so no repo carries it (roborev gets the same rules from `seed-auto-roborev`'s installed `sync-review-config.sh`/`_src_rubric`); per-repo **pipeline mechanics** — sibling allowlist, dead-code command, strict-typing command — stay in that repo's `.knightwatch/` directory. Both are read from the base branch via `lib/knightwatch-config.sh`, so PR-head edits don't take effect until merged. A repo with no `REVIEW.md` gets the org default from `default_review_md`. See the inline comments in [`repos.conf.example`](repos.conf.example) for shapes and `lib/tracked-repos.sh` for the loader.
 
+### GitHub App registration (switch remains off)
+
+On wakeup, run `scripts/register-github-app.py` as root with `--config-env` set
+to the deployed `docker/secrets/config.env` and `--key` to its sibling
+`github-app.pem`, then temporarily route
+`https://wakeup.tail3b4d58.ts.net/knightwatch-app/` to `127.0.0.1:8790`.
+The manifest creates a private `knightwatch` App in `plow-pbc`, disables
+webhooks, and requests pull requests/issues/statuses write plus contents read;
+GitHub grants metadata read to every App. The callback exchanges the one-time
+code on wakeup, writes the key root-owned mode `0600`, records the App ID and
+key path, and explicitly writes `KWR_GITHUB_APP=0`.
+
+Sam's steps are: (1) open the registration link and confirm, (2) follow the
+resulting install link and install on `plow-pbc`, (3) done. Later, changing
+`KWR_GITHUB_APP=0` to `1` makes review placeholders, verdict comments, and the
+`knightwatch` commit status use per-post installation tokens. Reads, clones,
+enumeration, trigger comments, and formal approvals keep the operator token.
+
+The key is root-only from ordinary host users and reviewer test processes, but
+an odio or docker-group process can ask Docker to mount and read it; that
+existing host trust boundary can forge the App identity.
+
 ### Author allowlist
 
 Reviews are gated on **push access** (see [Use on a PR](#use-on-a-pr)). A recurring outside contributor would otherwise need a maintainer to type `/srosro-review` on every PR they open. `TRUSTED_AUTHORS` in the same manifest makes that vouch once:

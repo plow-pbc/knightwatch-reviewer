@@ -149,6 +149,9 @@ done
 # when possible — the shipped default renders as ./docker/secrets.
 OUT_DIR="$(cd "$(dirname "$OUT")" && pwd)"
 SECRETS_ABS="$(cd "$SECRETS_DIR" && pwd)"
+APP_KEY="$SECRETS_ABS/github-app.pem"
+[ ! -e "$APP_KEY" ] || [ -f "$APP_KEY" ] \
+    || die "$APP_KEY exists but is not a regular file"
 case "$SECRETS_ABS" in
     "$OUT_DIR"/*) SECRETS_REF="./${SECRETS_ABS#"$OUT_DIR"/}" ;;
     *)            SECRETS_REF="$SECRETS_ABS" ;;
@@ -315,6 +318,7 @@ EOF
       - $SECRETS_REF/claude-standards:/root/.claude:ro
       - \${HOME}/services/kwr-config:/root/.kwr-config:ro
 EOF
+    [ ! -f "$APP_KEY" ] || printf '      - %s:%s:ro\n' "$APP_KEY" "$APP_KEY" >>"$TMP"
     if [ -n "$KID_ROOT" ]; then
         printf '      - %s:/kwr:ro\n' "$KID_ROOT" >>"$TMP"
         for extra in $KID_EXTRA_MOUNTS; do printf '      - %s:%s:ro\n' "$extra" "$extra" >>"$TMP"; done

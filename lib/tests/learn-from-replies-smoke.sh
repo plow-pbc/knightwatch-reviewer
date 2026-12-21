@@ -147,6 +147,8 @@ export REVIEWER_LIB_DIR="$TMPDIR/lib"
 mkdir -p "$REVIEWER_LIB_DIR" "$TMPDIR/prompts"
 cp "$PROJECT_ROOT/prompts/model.txt"    "$TMPDIR/prompts/model.txt"
 cp "$PROJECT_ROOT/lib/bootstrap.sh"     "$REVIEWER_LIB_DIR/bootstrap.sh"  # sources the core below
+cp "$PROJECT_ROOT/lib/github-app.sh"     "$REVIEWER_LIB_DIR/github-app.sh"
+cp "$PROJECT_ROOT/lib/github-app-token.py" "$REVIEWER_LIB_DIR/github-app-token.py"
 cp "$PROJECT_ROOT/lib/auth.sh"          "$REVIEWER_LIB_DIR/auth.sh"
 cp "$PROJECT_ROOT/lib/gh-retry.sh"      "$REVIEWER_LIB_DIR/gh-retry.sh"   # auth.sh sources it
 cp "$PROJECT_ROOT/lib/state-io.sh"      "$REVIEWER_LIB_DIR/state-io.sh"
