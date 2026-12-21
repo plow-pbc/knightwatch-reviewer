@@ -28,6 +28,7 @@ For attempt 2 after a `retry`, end the ticket with: `Your previous attempt was r
 2. When intent is accepted, hire every specialist in `specialists` at once, except `consumers`, which waits until `dead-code-search` has ended, and `tests`, which waits until `guidance`, if planned, has ended (accepted or given up). If `re_review` is true, hire `momentum` too.
 3. When cook `<step>-a<N>` reports, acknowledge the report and run `KW accept FOLDER <step> <N>`. It prints one line:
    - `ok` or `ok: no critic needed`: the step is accepted and has ended.
+   - `skipped: <reason>`: the model refused the step; it has ended, with no further attempt.
    - `retry: <reason>` or `ended: <reason>`: after attempt 1, hire attempt 2 as Cooks says. After attempt 2, run `KW accept FOLDER <step> --gave-up`; the step has ended, given up.
    A cook whose hire or ticket is rejected, or whose ticket ends without its report (interrupted, blocked, failed, or it is gone), counts as reported: clock it out if it is still hired, write kitchen's report text (or the error) to `FOLDER/out/<step>-a<N>.ended.txt` with your file tool, never through a shell command, then run `KW accept FOLDER <step> <N> --ended` and act on its line the same way.
 4. When a specialist's accept prints plain `ok`, hire `critic-<specialist>`.

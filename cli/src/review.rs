@@ -140,14 +140,7 @@ pub fn run(
         let log = fs::read_to_string(folder.path.join("accept.log")).unwrap_or_default();
         if log.lines().count() > logged {
             logged = log.lines().count();
-            // A specialist with no probes needs no critic: that one is done too.
-            let done: usize = crate::accept::log_entries(&log)
-                .map(|(_, outcome)| match outcome {
-                    "ok" => 1,
-                    o if o.starts_with("ok:") => 2,
-                    _ => 0,
-                })
-                .sum();
+            let done = crate::accept::steps_done(&log);
             let secs = started.elapsed().as_secs();
             eprintln!(
                 "knightwatch: {done}/{total} steps done ({}m{:02}s)",
@@ -179,6 +172,9 @@ pub fn run(
 
 /// A step ended without output; such a review is never posted or reused.
 pub const INFRA_FAILED: &str = "review_infra_failed";
+/// A refused specialist was skipped: the review is posted but never approves,
+/// and the next changes-only review covers the whole PR.
+pub const SPECIALIST_SKIPPED: &str = "specialist_skipped";
 
 #[derive(Serialize)]
 pub(crate) struct Reason {
@@ -217,10 +213,12 @@ pub fn finalize(
     let aggregator = accepted("aggregator")?;
     // Without an intent the playbook runs no specialist or final editor.
     let intent = accepted("intent")?.is_some();
-    match aggregator
+    // Readers see the editor's body; the verdict line is this review's to give.
+    let (shown, parsed) = aggregator
         .as_deref()
         .and_then(|text| formats::parse_aggregator(text).ok())
-    {
+        .unzip();
+    match parsed {
         Some(AggregatorVerdict::Approve { pending: items }) => pending = items,
         Some(AggregatorVerdict::Comment) => reasons.push(Reason::new(
             "needs_changes",
@@ -229,10 +227,16 @@ pub fn finalize(
         None => missing.extend(intent.then(|| "aggregator".to_string())),
     }
     missing.extend((!intent).then(|| "intent".to_string()));
+    let (ended, skipped) = crate::accept::unfinished(&folder)?;
+    let mut partial = Vec::new();
     for step in plan.specialists.iter().filter(|_| intent) {
+        let critic = format!("critic-{step}");
+        if skipped.contains(step) || skipped.contains(&critic) {
+            partial.push(step.as_str());
+            continue;
+        }
         match accepted(step)? {
             Some(text) if !formats::probe_ids(&text).is_empty() => {
-                let critic = format!("critic-{step}");
                 if accepted(&critic)?.is_none() {
                     missing.push(critic);
                 }
@@ -240,6 +244,15 @@ pub fn finalize(
             Some(_) => {}
             None => missing.push(step.clone()),
         }
+    }
+    if !partial.is_empty() {
+        reasons.push(Reason::new(
+            SPECIALIST_SKIPPED,
+            format!(
+                "⏱️ Partial review — skipped angles: `{}`",
+                partial.join(",")
+            ),
+        ));
     }
     let guided = if let Some(text) = plan.guidance.as_deref() {
         let outcome = accepted("guidance")?.and_then(|output| guidance::result(&output).ok());
@@ -255,7 +268,6 @@ pub fn finalize(
         None
     };
     // Any step, needed or not, whose cook ended without output.
-    let ended = crate::accept::ended(&folder)?;
     missing.retain(|s| !ended.contains_key(s));
     if !ended.is_empty() {
         let why: Vec<_> = ended
@@ -287,7 +299,7 @@ pub fn finalize(
         let (name, base) = (&target.title, &b.base_sha);
         format!("**Advisory branch review** of {name} against {base}.")
     });
-    let about: Vec<String> = advisory
+    let mut about: Vec<String> = advisory
         .into_iter()
         .chain(size.iter().map(|s| format!("**Size:** {}", s.line())))
         .chain(budget.iter().map(|b| b.note.clone()))
@@ -303,12 +315,18 @@ pub fn finalize(
         &pending,
         &about,
         guided,
-        aggregator.as_deref(),
+        shown,
         &models,
     );
     fs::write(&report, html).map_err(|e| format!("couldn't write {}: {e}", report.display()))?;
     // A PR's comment. The final review is already shown, and the guided
     // run's report, which may print anything the commands did, stays local.
+    // The comment shows no verdict line, so it names the pending items, with
+    // '<' escaped so GitHub doesn't read one as an HTML tag.
+    if !pending.is_empty() {
+        let items = pending.join(", ").replace('<', "&lt;");
+        about.push(format!("**Pending items:** {items}"));
+    }
     let md = if link.is_some() {
         let mut steps = Vec::new();
         for step in plan
@@ -326,7 +344,7 @@ pub fn finalize(
             &reasons,
             &about,
             guided,
-            aggregator.as_deref(),
+            shown,
             &steps,
         ))
     } else {

@@ -192,6 +192,7 @@ fn earlier(sha: &str) -> Vec<EarlierReview> {
         sha: sha.into(),
         base: Some("main".into()),
         approved: false,
+        partial: false,
         at: "2026-12-01T10:00:00Z".into(),
         aggregator: "_Intent: add widgets._\n\nLooks close.\n\nVERDICT: COMMENT\n".into(),
     }]
@@ -237,6 +238,7 @@ fn rereview_stages_from_the_saved_earlier_round_and_freezes_first_intent() {
             sha: c1.clone(),
             base: Some("main".into()),
             approved: true,
+            partial: false,
             at: AT.into(),
             aggregator: aggregator.clone(),
         }]
@@ -435,7 +437,8 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
 
     // Changes-only takes the full diff again after a rebase evicted the
     // earlier commit, a retarget (the new base can expose changes outside
-    // the incremental range), or a merge from the base.
+    // the incremental range), a merge from the base, or a partial earlier
+    // review, whose skipped angle never saw the earlier commits.
     let gone = fx.commit(
         &[BASE[0], ("src/lib.rs", "fn a() {}\nfn z() {}\n")],
         &[&base],
@@ -443,6 +446,8 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
     );
     let mut retargeted = earlier(&c1);
     retargeted[0].base = Some("next".into());
+    let mut partial = earlier(&c1);
+    partial[0].partial = true;
     let base2 = fx.commit(&[BASE[0], BASE[1], ("NEWS", "n\n")], &[&base], "base moves");
     let merged = fx.commit(
         &[BASE[0], ("src/lib.rs", l2), big, ("NEWS", "n\n")],
@@ -452,6 +457,7 @@ fn first_whole_changes_only_same_head_and_rebase_scopes() {
     for (pr_base, head, earlier, known) in [
         (&base, &c2, earlier(&gone), &gone),
         (&base, &c2, retargeted, &c1),
+        (&base, &c2, partial, &c1),
         (&base2, &merged, earlier(&c1), &c1),
     ] {
         fx.publish(pr_base, head);

@@ -84,7 +84,7 @@ fn effort_agrees_with_the_fleet() {
 
 #[test]
 fn the_playbook_names_the_models_the_fleet_pins() {
-    let playbook = knightwatch::plan::playbook();
+    let playbook = knightwatch::plan::playbook().unwrap();
     let model = python("print(pipeline.MODEL)", &[]);
     let model = model.trim();
     assert!(
@@ -96,5 +96,43 @@ fn the_playbook_names_the_models_the_fleet_pins() {
     assert!(
         playbook.contains(&format!("`security`, which runs on `{security}`")),
         "the playbook doesn't run security on {security}"
+    );
+}
+
+#[test]
+fn model_pins_agree_with_the_fleet() {
+    let checked_in = include_str!("../../prompts/model.txt");
+    let cases = [
+        (checked_in, true),
+        ("gpt-6.3-astra\n", true),
+        (
+            "gpt-6.3-astra\ncritic-security gpt-6.2-sol\nmomentum gpt-6.2-sol\n",
+            true,
+        ),
+        ("gpt-6.3-astra\ngpt-6.2-sol\n", false),
+        ("gpt-6.3-astra\nsecurity gpt-6.2-sol high\n", false),
+        ("gpt-6.3-astra\nsecurty gpt-6.2-sol\n", false),
+        ("gpt-6.3-astra\ncritic-intent gpt-6.2-sol\n", false),
+    ];
+    for (text, valid) in cases {
+        let fleet = python(
+            "\ntry:\n    pipeline._model_pins(sys.argv[2]); print('ok')\nexcept ValueError: print('err')",
+            &[text],
+        );
+        let ours = knightwatch::plan::model_pins(text);
+        assert_eq!(
+            (fleet.trim() == "ok", ours.is_ok()),
+            (valid, valid),
+            "{text:?}: {ours:?}"
+        );
+    }
+    let err = |text| knightwatch::plan::model_pins(text).unwrap_err();
+    assert_eq!(
+        err("m\ngpt-6.2-sol\n"),
+        "prompts/model.txt line \"gpt-6.2-sol\" is not '<step> <model>'"
+    );
+    assert_eq!(
+        err("m\nsecurty gpt-6.2-sol\n"),
+        "prompts/model.txt pins \"securty\", which names no step"
     );
 }

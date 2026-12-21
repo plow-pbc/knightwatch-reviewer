@@ -8,6 +8,7 @@ use common::script;
 use knightwatch::kitchen::Kitchen;
 use knightwatch::plan::Plan;
 use knightwatch::review;
+use knightwatch::storage::History;
 use knightwatch::target::Target;
 use serde_json::{Value, json};
 use std::fs;
@@ -184,6 +185,13 @@ esac
         )
     }
 
+    fn opens(&self) -> usize {
+        self.calls()
+            .iter()
+            .filter(|c| *c == "open --detach")
+            .count()
+    }
+
     fn calls(&self) -> Vec<String> {
         fs::read_to_string(self.kh.join("calls"))
             .unwrap_or_default()
@@ -283,9 +291,15 @@ if [ -n "$skip" ]; then
   done
   "$kw" accept "$folder" "$skip" --gave-up
 fi
+# A test's specialist whose model refuses the role in its answer.
+refuses=$(cat "{k}/refuses" 2>/dev/null || true)
 for step in contract-drift copy data-integrity security shape tests; do
   if [ "$step" != "$skip" ] && [ -f "$folder/prompts/$step.md" ]; then
-    echo 'No probes.' > "$folder/out/$step-a1.md"
+    if [ "$step" = "$refuses" ]; then
+      echo "I can't perform vulnerability discovery on this code." > "$folder/out/$step-a1.md"
+    else
+      echo 'No probes.' > "$folder/out/$step-a1.md"
+    fi
     "$kw" accept "$folder" "$step" 1
   fi
 done
@@ -344,7 +358,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     )));
     // The final review, then each other step's output, collapsed.
     assert!(posted.contains(
-        "The change is ready.\n\nVERDICT: APPROVE\n\n<details><summary>intent</summary>\n\nInferred intent: Add b."
+        "The change is ready.\n\n<details><summary>intent</summary>\n\nInferred intent: Add b."
     ));
     assert!(posted.contains("<details><summary>shape</summary>\n\nNo probes.\n\n</details>"));
     assert!(posted.ends_with(
@@ -391,17 +405,16 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     assert!(html.contains("<tr><td>critic-shape</td><td>—</td><td>—</td></tr>"));
     // The same head again is answered from the saved review: no kitchen,
     // and no second comment for the same verdict.
-    let opens = |fx: &Fx| fx.calls().iter().filter(|c| *c == "open --detach").count();
     let posts = |fx: &Fx| fs::read_to_string(fx.kh.join("posts")).unwrap_or_default();
     fs::remove_file(fx.kh.join("posted")).unwrap();
     let reused = fx.answer(&["review", "pr", &url], "Adds b.");
     assert_eq!(reused["comment"], Value::Null);
     assert_eq!(reused["report"], first["report"]);
-    assert_eq!(opens(&fx), 1);
+    assert_eq!(fx.opens(), 1);
     assert!(!fx.kh.join("posted").exists());
     // --no-post writes nothing to GitHub, and still saves the comment.
     let forced = fx.answer(&["review", "pr", &url, "--no-post", "--force"], "Adds b.");
-    assert_eq!((opens(&fx), &forced["verdict"]), (2, &first["verdict"]));
+    assert_eq!((fx.opens(), &forced["verdict"]), (2, &first["verdict"]));
     assert_ne!(forced["report"], first["report"]);
     assert_eq!(forced["comment"], Value::Null);
     assert!(!fx.kh.join("posted").exists());
@@ -472,10 +485,10 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     }
     let gh_calls = fs::read_to_string(fx.kh.join("gh-calls")).unwrap();
     assert!(!gh_calls.contains("pr merge"), "{gh_calls}");
-    let opened = opens(&fx);
+    let opened = fx.opens();
     let retargeted = fx.answer(&["review", "pr", &url, "--no-post"], "Adds b.");
     assert_eq!(
-        (opens(&fx), &retargeted["verdict"]),
+        (fx.opens(), &retargeted["verdict"]),
         (opened + 1, &json!("APPROVED"))
     );
     fs::remove_file(fx.kh.join("base")).unwrap();
@@ -500,7 +513,7 @@ fn review_and_check_agree_and_a_rereview_reuses_the_intent_and_budget() {
     let out = fx.command().args(["check", &url]).output().unwrap();
     let checked: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(plain["report"], checked["reviews"][0]["report"]);
-    assert_eq!((&checked["verdict"], opens(&fx)), (&plain["verdict"], 6));
+    assert_eq!((&checked["verdict"], fx.opens()), (&plain["verdict"], 6));
     let first_head = fx.head.clone();
     println!(
         "review and check exit 0 with {} for {first_head}",
@@ -688,6 +701,42 @@ fn a_step_that_ended_without_output_posts_nothing_and_is_not_reused() {
 }
 
 #[test]
+fn a_refused_security_angle_is_skipped_and_the_review_posts_without_approval() {
+    let fx = Fx::new();
+    fx.install_approving_sous();
+    fs::write(fx.kh.join("refuses"), "security").unwrap();
+    let url = URL.to_string();
+    let out = fx.command().args(["review", "pr", &url]).output().unwrap();
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        (&result["verdict"], &result["reasons"]),
+        (
+            &json!("NOT APPROVED"),
+            &json!([{"code": "specialist_skipped",
+                "message": "⏱️ Partial review — skipped angles: `security`"}])
+        ),
+        "{result}"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.kh.join("posts")).unwrap(),
+        "POST repos/acme/widgets/issues/7/comments\n"
+    );
+    // Readers see NOT APPROVED, never the final editor's raw approval.
+    let report = fs::read_to_string(result["report"].as_str().unwrap()).unwrap();
+    let posted = fs::read_to_string(fx.kh.join("posted")).unwrap();
+    assert!(!posted.contains("VERDICT:") && !report.contains("VERDICT:"));
+    // The next changes-only review covers the whole PR, and the same head
+    // isn't answered from the partial review.
+    let history = History::load(&fx.home, fx.pr().pr_url().unwrap()).unwrap();
+    assert!(history.earlier().unwrap().last().unwrap().partial);
+    fx.command()
+        .args(["review", "pr", &url, "--changes-only"])
+        .output()
+        .unwrap();
+    assert_eq!(fx.opens(), 2);
+}
+
+#[test]
 fn a_finished_review_keeps_its_planned_folder() {
     let fx = Fx::new();
     fs::write(fx.kh.join("finish"), "").unwrap();
@@ -782,7 +831,7 @@ fn a_finished_review_keeps_its_planned_folder() {
     assert_eq!(efforts["aggregator"], "xhigh");
     assert_eq!(
         fs::read_to_string(folder.join("playbook.md")).unwrap(),
-        knightwatch::plan::playbook()
+        knightwatch::plan::playbook().unwrap()
     );
     // Cooks are told to write into out/, so it is there before any is hired.
     assert!(folder.join("out").is_dir());
@@ -893,7 +942,6 @@ fn a_second_review_of_a_pr_under_review_waits_and_answers_from_it() {
             std::thread::sleep(Duration::from_millis(50));
         }
     };
-    let opens = || fx.calls().iter().filter(|c| *c == "open --detach").count();
     let waits = |name: &str| {
         fs::read_to_string(err(name))
             .unwrap()
@@ -910,14 +958,14 @@ fn a_second_review_of_a_pr_under_review_waits_and_answers_from_it() {
         })
     };
     let first = review("first", &[]);
-    wait_for(&|| opens() == 1);
+    wait_for(&|| fx.opens() == 1);
     let second = review("second", &[]);
     wait_for(&|| waits("second"));
     let [(c1, first), (c2, second)] = finish([first, second]);
     // One kitchen and one comment: the second answered from the first.
     let posts = fs::read_to_string(fx.kh.join("posts")).unwrap();
     assert_eq!(
-        (c1, c2, opens(), posts.lines().count()),
+        (c1, c2, fx.opens(), posts.lines().count()),
         (Some(0), Some(0), 1, 1),
         "{}",
         logs()
@@ -928,7 +976,7 @@ fn a_second_review_of_a_pr_under_review_waits_and_answers_from_it() {
     // A push while one waits is what it reviews; the running review refuses.
     fs::remove_file(fx.kh.join("release")).unwrap();
     let running = review("running", &["--force"]);
-    wait_for(&|| opens() == 2);
+    wait_for(&|| fx.opens() == 2);
     let queued = review("queued", &[]);
     wait_for(&|| waits("queued"));
     git(&fx.origin, &["switch", "--quiet", "--detach", &fx.head]);
