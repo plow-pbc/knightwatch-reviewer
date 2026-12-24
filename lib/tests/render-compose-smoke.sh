@@ -29,15 +29,16 @@ mkdir -p "$SECRETS"/codex-account-{a,b,d} "$SECRETS/claude-standards"
 FAKE_HOME="$SANDBOX/fake-home"; mkdir -p "$FAKE_HOME/.pr-reviewer"
 PAUSE_SRC="$FAKE_HOME/.pr-reviewer/gh-rate-limited-until"; : > "$PAUSE_SRC"
 TALLY_SRC="$FAKE_HOME/.pr-reviewer/gh-call-tally"; : > "$TALLY_SRC"
+KID="$SANDBOX/kid-index"; mkdir -p "$KID"
 run_render() {  # the sandbox invocation, shared with the absent-fleet.conf case
     SECRETS_DIR="$SECRETS" FLEET_CONF="$SANDBOX/fleet.conf" \
         CONFIG_ENV="$SANDBOX/config.env" OUT="$SANDBOX/out.yml" \
         HOME="$FAKE_HOME" \
         bash "$REPO_ROOT/lib/render-compose.sh" >"$SANDBOX/render.log" 2>&1
 }
-render() {  # render <fleet-conf> [config-env] -> $SANDBOX/out.yml
+render() {  # render <fleet-conf> [config-env, default KID_ROOT only] -> $SANDBOX/out.yml
     printf '%s\n' "$1" > "$SANDBOX/fleet.conf"
-    printf '%s\n' "${2:-}" > "$SANDBOX/config.env"
+    printf '%s\n' "${2-KID_ROOT=$KID}" > "$SANDBOX/config.env"
     rm -f "$SANDBOX/out.yml"
     run_render
 }
@@ -68,7 +69,7 @@ for token in "  dind-1:" "  reviewer-1:" "  dind-4:" "  reviewer-4:" \
              "./secrets/repo-env:/root/.kwr/repo-env:ro" \
              "./secrets/claude-standards:/root/.claude:ro" \
              '${HOME}/services/kwr-config:/root/.kwr-config:ro' \
-             "KWR_CONFIG_DIR: /root/.kwr-config" "REPO_ENV_DIR: /root/.kwr/repo-env" \
+             "KWR_CLONE_ROOT: /kwr" "KWR_CONFIG_DIR: /root/.kwr-config" "REPO_ENV_DIR: /root/.kwr/repo-env" \
              "REPOS_CONF_FILE: /shared/manifest/repos.conf" \
              '${HOME}/.pr-reviewer/gh-rate-limited-until:/shared/gh-rate-limited-until' \
              '${HOME}/.pr-reviewer/gh-call-tally:/shared/gh-call-tally' \
@@ -92,17 +93,17 @@ grep -qF codex-account-c "$SANDBOX/out.yml" && fail "a commented fleet.conf row 
 [ "$(count 'scenario-shared4:/scenario-shared')" = 2 ] \
     || fail "scenario-shared4 is not bridged on both dind-4 and reviewer-4"
 
-# --- 2. kid wiring is conditional on KID_ROOT -------------------------------
-echo "  2: kid wiring conditional..."
-KID="$SANDBOX/kid-index"; EXTRA="$SANDBOX/plow-kid"; EXTRA2="$SANDBOX/second-kid"
-mkdir -p "$KID" "$EXTRA" "$EXTRA2"
+# --- 2. kid wiring -----------------------------------------------------------
+echo "  2: kid wiring..."
+EXTRA="$SANDBOX/plow-kid"; EXTRA2="$SANDBOX/second-kid"
+mkdir -p "$EXTRA" "$EXTRA2"
 render "1  codex-account-a
 2  codex-account-b" "KID_ROOT=$KID
 KID_EXTRA_MOUNTS=\"$EXTRA $EXTRA2\"" || fail "kid render exited non-zero: $(cat "$SANDBOX/render.log")"
 valid "kid-wired render is not a valid compose project"
 # The extra index mounts at the same host and container path (one KID_PATHS
 # value serves both namespaces).
-for want in "KWR_CLONE_ROOT: /kwr" "$KID:/kwr:ro" "$EXTRA:$EXTRA:ro" "$EXTRA2:$EXTRA2:ro"; do
+for want in "$KID:/kwr:ro" "$EXTRA:$EXTRA:ro" "$EXTRA2:$EXTRA2:ro"; do
     [ "$(count "$want")" = 2 ] || fail "expected '$want' on both units, got $(count "$want")"
 done
 
@@ -113,11 +114,6 @@ render "1  codex-account-a
 2  codex-account-b" "KID_ROOT=$KID" || fail "KID_ROOT alone: $(cat "$SANDBOX/render.log")"
 valid "KID_ROOT-alone render is not a valid compose project"
 [ "$(count "$KID")" = 2 ] || fail "KID_EXTRA_MOUNTS unset but the render emitted an extra mount"
-
-render "1  codex-account-a
-2  codex-account-b" || fail "kid-less render exited non-zero: $(cat "$SANDBOX/render.log")"
-grep -q KWR_CLONE_ROOT "$SANDBOX/out.yml" \
-    && fail "KID_ROOT unset but the render still wired KWR_CLONE_ROOT"
 
 # --- 3. invalid input fails loud, leaving no partial output ------------------
 echo "  3: error cases fail loud..."
@@ -135,6 +131,7 @@ assert_render_fails "duplicate account dir" "1  codex-account-a
 assert_render_fails "malformed row" "1  codex-account-a  extra-field"
 assert_render_fails "non-numeric worker id" "one  codex-account-a"
 assert_render_fails "absent account dir" "1  codex-account-zzz"
+assert_render_fails "KID_ROOT unset" "1  codex-account-a" ""
 assert_render_fails "KID_ROOT names a missing dir" "1  codex-account-a" "KID_ROOT=$SANDBOX/nope"
 assert_render_fails "KID_EXTRA_MOUNTS without KID_ROOT" "1  codex-account-a" \
     "KID_EXTRA_MOUNTS=$EXTRA"
@@ -160,10 +157,7 @@ grep -q 'FATAL' "$SANDBOX/render.log" \
 echo "  legacy flat repos.conf: refuses to render, names the migration..."
 : > "$SECRETS/repos.conf"                       # old layout alongside the new one
 mv "$SECRETS/manifest/repos.conf" "$SANDBOX/mount-away"
-printf '%s\n' "1  codex-account-a" > "$SANDBOX/fleet.conf"
-printf '\n' > "$SANDBOX/config.env"
-rm -f "$SANDBOX/out.yml"
-run_render && fail "legacy flat repos.conf: render succeeded but must die"
+render "1  codex-account-a" && fail "legacy flat repos.conf: render succeeded but must die"
 # Assert on text UNIQUE to the legacy die. Matching just "manifest/repos.conf"
 # also matches the existence loop's not-found message, so the test would pass
 # with the legacy branch unreachable or deleted outright — which is exactly how

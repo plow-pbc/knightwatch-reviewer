@@ -34,6 +34,7 @@ die() { printf 'render-compose: FATAL: %s\n' "$*" >&2; exit 1; }
 # into one and the second read yields KID_ROOT's value.
 kid_cfg="$(
     set +u
+    unset KID_ROOT KID_EXTRA_MOUNTS  # config.env alone decides, never the caller's shell
     [ -f "$CONFIG_ENV" ] && . "$CONFIG_ENV" >/dev/null 2>&1
     printf '%s\n%s.' "${KID_ROOT:-}" "${KID_EXTRA_MOUNTS:-}"
 )"
@@ -42,10 +43,9 @@ KID_EXTRA_MOUNTS="${kid_cfg#*$'\n'}"; KID_EXTRA_MOUNTS="${KID_EXTRA_MOUNTS%.}"
 
 # A missing bind source is auto-created EMPTY by docker, so every reviewer would
 # start clean and silently skip prior art instead of failing — hence -d, here.
-[ -z "$KID_ROOT" ] || [ -d "$KID_ROOT" ] \
-    || die "KID_ROOT=$KID_ROOT is not a directory — docker would auto-create it empty and every reviewer would silently skip prior art"
-[ -z "$KID_EXTRA_MOUNTS" ] || [ -n "$KID_ROOT" ] \
-    || die "KID_EXTRA_MOUNTS is set but KID_ROOT is empty — extra indices are unreachable without the clone root that carries kid_dry_check.py"
+# Unset is refused too: with no /kwr mount every reviewer silently skips prior art.
+[ -d "$KID_ROOT" ] \
+    || die "KID_ROOT='$KID_ROOT' is unset or not a directory. Set it to the kid clone root in $CONFIG_ENV."
 for extra in $KID_EXTRA_MOUNTS; do
     [ -d "$extra" ] \
         || die "KID_EXTRA_MOUNTS: $extra is not a directory — docker would auto-create it empty and every reviewer would silently skip prior art"
@@ -261,6 +261,7 @@ x-reviewer-env: &reviewer-env
   WORKDIRS_DIR: /local/workdirs   # per-container
   LOCAL_STATE_DIR: /local/state   # canonical clone/fetch lock + ephemeral KID query copies + the author-trust enumeration cache (per-container for dispatch isolation — every acting gate re-checks live, so this is not an authorization boundary; quota-pause + fatal-auth offline live in shared STATE_DIR/pool/<WORKER_ID>/, just-test semaphore in shared STATE_DIR)
   DOCKER_HOST: tcp://127.0.0.1:2375
+  KWR_CLONE_ROOT: /kwr            # read-only kid clone root (KID_ROOT)
   CODEX_REVIEWER_USER: codex-reviewer
   CODEX_HOME: /home/codex-reviewer/.codex
   CONFIG_ENV_FILE: /root/.kwr/config.env  # root-only path → reviewer-test (just test) can't read the token file
@@ -302,9 +303,6 @@ for i in "${!ids[@]}"; do
     environment:
       <<: *reviewer-env
       WORKER_ID: "$n"
-EOF
-    [ -n "$KID_ROOT" ] && printf '      KWR_CLONE_ROOT: /kwr\n' >>"$TMP"
-    cat >>"$TMP" <<EOF
     volumes:
       - claims:/shared
       - reviewer$n-local:/local
@@ -319,10 +317,8 @@ EOF
       - \${HOME}/services/kwr-config:/root/.kwr-config:ro
 EOF
     [ ! -f "$APP_KEY" ] || printf '      - %s:%s:ro\n' "$APP_KEY" "$APP_KEY" >>"$TMP"
-    if [ -n "$KID_ROOT" ]; then
-        printf '      - %s:/kwr:ro\n' "$KID_ROOT" >>"$TMP"
-        for extra in $KID_EXTRA_MOUNTS; do printf '      - %s:%s:ro\n' "$extra" "$extra" >>"$TMP"; done
-    fi
+    printf '      - %s:/kwr:ro\n' "$KID_ROOT" >>"$TMP"
+    for extra in $KID_EXTRA_MOUNTS; do printf '      - %s:%s:ro\n' "$extra" "$extra" >>"$TMP"; done
     printf '\n' >>"$TMP"
 done
 
