@@ -1,4 +1,4 @@
-//! Child processes that Ctrl-C, SIGTERM or the review's deadline can cut
+//! Child processes that Ctrl-C, SIGTERM, SIGHUP or the review's deadline can cut
 //! short: a stalled git fetch, gh or kitchen call is killed, not waited on.
 
 use std::cell::RefCell;

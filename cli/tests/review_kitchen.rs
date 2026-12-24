@@ -106,7 +106,10 @@ case "$1" in
           if [ -x "{k}/sous" ]; then "{k}/sous" "$folder" || exit 1; fi
           if [ -f "{k}/finish" ]; then echo '{{"done":true}}' > "$folder/result.json"; fi
           echo '{{}}' ;;
-  close) echo '{{"closed":true}}' ;;
+  close) n=$(cat "{k}/close-keeps" 2>/dev/null || echo 0)
+         if [ "$n" -gt 0 ]; then echo $((n - 1)) > "{k}/close-keeps"
+           echo '{{"closed":true,"deleted":false,"warnings":["The kitchen wasn'"'"'t deleted: an agent may still be running."]}}'
+         else echo '{{"closed":true,"deleted":true}}'; fi ;;
   status) cat "{k}/status" 2>/dev/null || echo '{{"agents":[]}}' ;;
   *) echo "unexpected kitchen $*" >&2; exit 1 ;;
 esac
@@ -874,16 +877,25 @@ fn a_stop_kills_a_stalled_kitchen_call_and_cleans_up() {
 }
 
 #[test]
-fn a_failed_open_still_closes_the_kitchen_it_left() {
-    let fx = Fx::new();
-    fs::write(fx.kh.join("open-fails"), "").unwrap();
-    let err = fx.run(review::DEADLINE, &Arc::default()).unwrap_err();
-    assert!(
-        err.contains("can't take tickets") && err.contains("trust"),
-        "{err}"
-    );
-    fx.assert_closed_and_clean();
-    assert!(!fx.home.join(".knightwatch/repos/acme").exists());
+fn a_failed_open_still_closes_the_kitchen_it_left_retrying_until_deleted() {
+    // A close that keeps the kitchen, answering deleted:false, is asked again.
+    for (keeps, closes) in [(0, 1), (2, 3)] {
+        let fx = Fx::new();
+        fs::write(fx.kh.join("close-keeps"), keeps.to_string()).unwrap();
+        fs::write(fx.kh.join("open-fails"), "").unwrap();
+        let err = fx.run(review::DEADLINE, &Arc::default()).unwrap_err();
+        assert!(
+            err.contains("can't take tickets") && err.contains("trust"),
+            "{err}"
+        );
+        let calls = fx.calls();
+        assert_eq!(
+            calls.iter().filter(|c| c.starts_with("close")).count(),
+            closes
+        );
+        fx.assert_closed_and_clean();
+        assert!(!fx.home.join(".knightwatch/repos/acme").exists());
+    }
 }
 
 #[test]

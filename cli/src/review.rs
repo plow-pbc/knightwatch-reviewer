@@ -59,7 +59,7 @@ pub struct Options<'a> {
 }
 
 /// Runs the review of `target` to a finished folder. On any failure,
-/// the deadline, or `stop` (Ctrl-C, SIGTERM), the kitchen is closed and the
+/// the deadline, or `stop` (Ctrl-C, SIGTERM, SIGHUP), the kitchen is closed and the
 /// worktree, refs and review folder are removed before returning `Err`.
 pub fn run(
     target: &Target,

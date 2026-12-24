@@ -7,7 +7,7 @@ use knightwatch::target::Target;
 use knightwatch::{
     branch, github, merge, print_error, print_result, review, status, storage, update,
 };
-use signal_hook::consts::{SIGINT, SIGTERM};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -322,7 +322,7 @@ fn merge(url: &str, options: &[&str]) -> Result<i32, String> {
 
 fn stop_on_signal() -> Result<Arc<AtomicBool>, String> {
     let stop = Arc::new(AtomicBool::new(false));
-    for signal in [SIGINT, SIGTERM] {
+    for signal in [SIGINT, SIGTERM, SIGHUP] {
         signal_hook::flag::register(signal, stop.clone()).map_err(|e| e.to_string())?;
     }
     Ok(stop)
