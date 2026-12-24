@@ -42,10 +42,9 @@ KID_EXTRA_MOUNTS="${kid_cfg#*$'\n'}"; KID_EXTRA_MOUNTS="${KID_EXTRA_MOUNTS%.}"
 
 # A missing bind source is auto-created EMPTY by docker, so every reviewer would
 # start clean and silently skip prior art instead of failing — hence -d, here.
-[ -z "$KID_ROOT" ] || [ -d "$KID_ROOT" ] \
-    || die "KID_ROOT=$KID_ROOT is not a directory — docker would auto-create it empty and every reviewer would silently skip prior art"
-[ -z "$KID_EXTRA_MOUNTS" ] || [ -n "$KID_ROOT" ] \
-    || die "KID_EXTRA_MOUNTS is set but KID_ROOT is empty — extra indices are unreachable without the clone root that carries kid_dry_check.py"
+# Unset is refused too: with no /kwr mount every reviewer silently skips prior art.
+[ -d "$KID_ROOT" ] \
+    || die "KID_ROOT='$KID_ROOT' is unset or not a directory — set it in config.env to the kid clone root, or every reviewer silently skips prior art"
 for extra in $KID_EXTRA_MOUNTS; do
     [ -d "$extra" ] \
         || die "KID_EXTRA_MOUNTS: $extra is not a directory — docker would auto-create it empty and every reviewer would silently skip prior art"
@@ -303,7 +302,7 @@ for i in "${!ids[@]}"; do
       <<: *reviewer-env
       WORKER_ID: "$n"
 EOF
-    [ -n "$KID_ROOT" ] && printf '      KWR_CLONE_ROOT: /kwr\n' >>"$TMP"
+    printf '      KWR_CLONE_ROOT: /kwr\n' >>"$TMP"
     cat >>"$TMP" <<EOF
     volumes:
       - claims:/shared
@@ -319,10 +318,8 @@ EOF
       - \${HOME}/services/kwr-config:/root/.kwr-config:ro
 EOF
     [ ! -f "$APP_KEY" ] || printf '      - %s:%s:ro\n' "$APP_KEY" "$APP_KEY" >>"$TMP"
-    if [ -n "$KID_ROOT" ]; then
-        printf '      - %s:/kwr:ro\n' "$KID_ROOT" >>"$TMP"
-        for extra in $KID_EXTRA_MOUNTS; do printf '      - %s:%s:ro\n' "$extra" "$extra" >>"$TMP"; done
-    fi
+    printf '      - %s:/kwr:ro\n' "$KID_ROOT" >>"$TMP"
+    for extra in $KID_EXTRA_MOUNTS; do printf '      - %s:%s:ro\n' "$extra" "$extra" >>"$TMP"; done
     printf '\n' >>"$TMP"
 done
 
