@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub const MIN_RELEASE: u32 = 29;
+const CLOSE_TRIES: u32 = 10;
+const CLOSE_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The review kitchen's `.kitchen.json`, keeping review agents closer to
 /// hosted's. The sous loses the plow and switchboard plugins, MCP servers of
@@ -179,7 +181,20 @@ impl Session<'_> {
 impl Drop for Session<'_> {
     fn drop(&mut self) {
         crate::child::disarm();
-        let _ = self.kitchen.run(None, &["close", "--kitchen-id", &self.id]);
+        // Close keeps the kitchen, answering `"deleted": false`, while an
+        // agent may still be running, so it is asked again.
+        for attempt in 1..=CLOSE_TRIES {
+            let kept = self
+                .kitchen
+                .run(None, &["close", "--kitchen-id", &self.id])
+                .ok()
+                .and_then(|out| serde_json::from_str::<Value>(&out).ok())
+                .is_some_and(|answer| answer["deleted"] == false);
+            if !kept || attempt == CLOSE_TRIES {
+                break;
+            }
+            std::thread::sleep(CLOSE_RETRY);
+        }
         let lock = self
             .kitchen
             .root

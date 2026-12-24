@@ -106,7 +106,10 @@ case "$1" in
           if [ -x "{k}/sous" ]; then "{k}/sous" "$folder" || exit 1; fi
           if [ -f "{k}/finish" ]; then echo '{{"done":true}}' > "$folder/result.json"; fi
           echo '{{}}' ;;
-  close) echo '{{"closed":true}}' ;;
+  close) n=$(cat "{k}/close-keeps" 2>/dev/null || echo 0)
+         if [ "$n" -gt 0 ]; then echo $((n - 1)) > "{k}/close-keeps"
+           echo '{{"closed":true,"deleted":false,"warnings":["The kitchen wasn'"'"'t deleted: an agent may still be running."]}}'
+         else echo '{{"closed":true,"deleted":true}}'; fi ;;
   status) cat "{k}/status" 2>/dev/null || echo '{{"agents":[]}}' ;;
   *) echo "unexpected kitchen $*" >&2; exit 1 ;;
 esac
@@ -884,6 +887,23 @@ fn a_failed_open_still_closes_the_kitchen_it_left() {
     );
     fx.assert_closed_and_clean();
     assert!(!fx.home.join(".knightwatch/repos/acme").exists());
+}
+
+#[test]
+fn a_kitchen_close_that_keeps_the_kitchen_is_retried_until_it_deletes_it() {
+    let fx = Fx::new();
+    fs::write(fx.kh.join("close-keeps"), "2").unwrap();
+    fs::write(fx.kh.join("open-fails"), "").unwrap();
+    fx.run(review::DEADLINE, &Arc::default()).unwrap_err();
+    let closes = fx.calls().iter().filter(|c| c.starts_with("close")).count();
+    assert_eq!(closes, 3);
+    assert_eq!(
+        fs::read_to_string(fx.kh.join("close-keeps"))
+            .unwrap()
+            .trim(),
+        "0"
+    );
+    fx.assert_closed_and_clean();
 }
 
 #[test]

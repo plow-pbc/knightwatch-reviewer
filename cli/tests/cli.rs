@@ -299,61 +299,63 @@ fn merge_rejects_auto_merge_without_calling_gh_merge() {
 }
 
 #[test]
-fn ctrl_c_stops_a_stalled_gh_merge() {
-    let dir = merge_fixture("stalled");
-    let mut cli = command(&bin(), dir.path(), HEAD, &["merge", URL, "--", "--squash"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
-    let gh_pid = loop {
-        if let Ok(text) = fs::read_to_string(dir.path().join("merge-pid"))
-            && let Ok(pid) = text.trim().parse::<u32>()
-        {
-            break pid;
+fn ctrl_c_or_a_closed_terminal_stops_a_stalled_gh_merge() {
+    for sig in ["-INT", "-HUP"] {
+        let dir = merge_fixture("stalled");
+        let mut cli = command(&bin(), dir.path(), HEAD, &["merge", URL, "--", "--squash"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let gh_pid = loop {
+            if let Ok(text) = fs::read_to_string(dir.path().join("merge-pid"))
+                && let Ok(pid) = text.trim().parse::<u32>()
+            {
+                break pid;
+            }
+            if Instant::now() >= until || cli.try_wait().unwrap().is_some() {
+                let _ = cli.kill();
+                let out = cli.wait_with_output().unwrap();
+                panic!(
+                    "fake gh never reached merge: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let signal = |name: &str, pid: u32| {
+            Command::new("kill")
+                .args([name, &pid.to_string()])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        let interrupted = signal(sig, cli.id());
+        let until = Instant::now() + Duration::from_secs(5);
+        while cli.try_wait().unwrap().is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
         }
-        if Instant::now() >= until || cli.try_wait().unwrap().is_some() {
-            let _ = cli.kill();
-            let out = cli.wait_with_output().unwrap();
-            panic!(
-                "fake gh never reached merge: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+        let gh_stopped = !signal("-0", gh_pid);
+        if !gh_stopped {
+            signal("-KILL", gh_pid);
         }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let signal = |name: &str, pid: u32| {
-        Command::new("kill")
-            .args([name, &pid.to_string()])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap()
-            .success()
-    };
-    let interrupted = signal("-INT", cli.id());
-    let until = Instant::now() + Duration::from_secs(5);
-    while cli.try_wait().unwrap().is_none() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(10));
+        let _ = cli.kill();
+        let out = cli.wait_with_output().unwrap();
+        assert!(interrupted && gh_stopped, "{sig} left fake gh running");
+        assert_eq!(out.status.code(), Some(2), "{sig}");
+        assert!(out.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            "knightwatch: interrupted\n"
+        );
+        assert!(
+            !fs::read_to_string(dir.path().join("calls"))
+                .unwrap()
+                .contains("--json state")
+        );
     }
-    let gh_stopped = !signal("-0", gh_pid);
-    if !gh_stopped {
-        signal("-KILL", gh_pid);
-    }
-    let _ = cli.kill();
-    let out = cli.wait_with_output().unwrap();
-    assert!(interrupted && gh_stopped, "Ctrl-C left fake gh running");
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8(out.stderr).unwrap(),
-        "knightwatch: interrupted\n"
-    );
-    assert!(
-        !fs::read_to_string(dir.path().join("calls"))
-            .unwrap()
-            .contains("--json state")
-    );
 }
 
 #[test]
