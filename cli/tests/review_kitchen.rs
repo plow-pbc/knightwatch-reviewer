@@ -877,33 +877,25 @@ fn a_stop_kills_a_stalled_kitchen_call_and_cleans_up() {
 }
 
 #[test]
-fn a_failed_open_still_closes_the_kitchen_it_left() {
-    let fx = Fx::new();
-    fs::write(fx.kh.join("open-fails"), "").unwrap();
-    let err = fx.run(review::DEADLINE, &Arc::default()).unwrap_err();
-    assert!(
-        err.contains("can't take tickets") && err.contains("trust"),
-        "{err}"
-    );
-    fx.assert_closed_and_clean();
-    assert!(!fx.home.join(".knightwatch/repos/acme").exists());
-}
-
-#[test]
-fn a_kitchen_close_that_keeps_the_kitchen_is_retried_until_it_deletes_it() {
-    let fx = Fx::new();
-    fs::write(fx.kh.join("close-keeps"), "2").unwrap();
-    fs::write(fx.kh.join("open-fails"), "").unwrap();
-    fx.run(review::DEADLINE, &Arc::default()).unwrap_err();
-    let closes = fx.calls().iter().filter(|c| c.starts_with("close")).count();
-    assert_eq!(closes, 3);
-    assert_eq!(
-        fs::read_to_string(fx.kh.join("close-keeps"))
-            .unwrap()
-            .trim(),
-        "0"
-    );
-    fx.assert_closed_and_clean();
+fn a_failed_open_still_closes_the_kitchen_it_left_retrying_until_deleted() {
+    // A close that keeps the kitchen, answering deleted:false, is asked again.
+    for (keeps, closes) in [(0, 1), (2, 3)] {
+        let fx = Fx::new();
+        fs::write(fx.kh.join("close-keeps"), keeps.to_string()).unwrap();
+        fs::write(fx.kh.join("open-fails"), "").unwrap();
+        let err = fx.run(review::DEADLINE, &Arc::default()).unwrap_err();
+        assert!(
+            err.contains("can't take tickets") && err.contains("trust"),
+            "{err}"
+        );
+        let calls = fx.calls();
+        assert_eq!(
+            calls.iter().filter(|c| c.starts_with("close")).count(),
+            closes
+        );
+        fx.assert_closed_and_clean();
+        assert!(!fx.home.join(".knightwatch/repos/acme").exists());
+    }
 }
 
 #[test]
