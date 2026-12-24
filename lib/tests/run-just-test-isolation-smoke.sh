@@ -73,6 +73,7 @@ echo "DOCKER_CONFIG_VISIBLE=${DOCKER_CONFIG:-<unset>}"
 echo "XDG_CACHE_HOME_VISIBLE=${XDG_CACHE_HOME:-<unset>}"
 echo "UV_CACHE_DIR_VISIBLE=${UV_CACHE_DIR:-<unset>}"
 echo "PIP_CACHE_DIR_VISIBLE=${PIP_CACHE_DIR:-<unset>}"
+echo "RECIPE_ARGS=${*: -2}"
 STUB
 chmod +x "$d/bin"/*
 export PATH="$d/bin:$PATH" DOCKER_HOST="tcp://127.0.0.1:2375" GH_TOKEN="secret-xyz"   # the pinned dind endpoint (docker-compose.yml)
@@ -84,7 +85,8 @@ export REVIEWER_TEST_USER=reviewer-test
 mkdir -p "$d/sshared/plow-scenario-shared"; touch "$d/sshared/plow-scenario-shared/stale"
 mkdir -p "$d/home/.cache/uv" "$d/home/.npm"; touch "$d/home/.cache/uv/stale-wheel" "$d/home/.npm/stale"
 : > "$d/docker.calls"   # phase-scope the call ledger: greps below see only this run
-run_just_test /dev/null "$d/repo" "$d/log" 30s 5s
+run_just_test /dev/null "$d/repo" "$d/log" 30s 5s core installer
+grep -qx "RECIPE_ARGS=core installer" "$d/log" || fail "a repo's .knightwatch/test-args never reached its test recipe, so it runs suites this container can't"
 [ "$(stat -c %a "$d/repo")" = 700 ] || fail "credential-bearing test clone is traversable by other reviewer identities"
 [ ! -e "$d/sshared/plow-scenario-shared" ] || fail "stale bridge entries survived the per-run reset (issue #172 class)"
 [ "$(stat -c %a "$d/sshared")" = "1777" ]  || fail "bridge root not left mode 1777 after the reset"

@@ -356,7 +356,7 @@ cleanup_test_clone() {
     [ -n "${TEST_DIR:-}" ] && rm -rf "$TEST_DIR"; return 0
 }
 
-# run_just_test JUST_FILE REPO_DIR TEST_LOG TEST_TIMEOUT TEST_KILL_AFTER
+# run_just_test JUST_FILE REPO_DIR TEST_LOG TEST_TIMEOUT TEST_KILL_AFTER [TEST_ARGS...]
 #
 # Runs `just test` under a timeout that escalates to SIGKILL, so a wedged or
 # SIGTERM-ignoring test (the chat-postgres/pytest deadlock that motivated this)
@@ -370,6 +370,7 @@ cleanup_test_clone() {
 # the production orchestrator log. Cosmetic, but keeps post-mortem greps clean.
 run_just_test() {
     local just_file="$1" repo_dir="$2" test_log="$3" test_timeout="$4" test_kill_after="$5"
+    shift 5
     # Containerized deployment sets REVIEWER_TEST_USER to an unprivileged
     # account. PR-controlled `just test` is the most dangerous code the reviewer
     # runs, so drop to that user with an allowlisted env: it cannot read the
@@ -436,7 +437,7 @@ run_just_test() {
                 XDG_CACHE_HOME="$scenario_shared" \
                 UV_CACHE_DIR="$test_home/.cache/uv" \
                 PIP_CACHE_DIR="$test_home/.cache/pip" \
-                just --justfile "$just_file" --working-directory "$repo_dir" test \
+                just --justfile "$just_file" --working-directory "$repo_dir" test "$@" \
             > "$test_log" 2>&1 || rc=$?
         # The test ran as reviewer-test on a reviewer-test-owned tree; everything
         # after (git log/show, the .codex-scratch wipe + write_scratch) runs as
@@ -458,7 +459,7 @@ run_just_test() {
         return "$rc"
     else
         timeout -k "$test_kill_after" "$test_timeout" \
-            env -u LOG_FILE just --justfile "$just_file" --working-directory "$repo_dir" test \
+            env -u LOG_FILE just --justfile "$just_file" --working-directory "$repo_dir" test "$@" \
             > "$test_log" 2>&1
     fi
 }

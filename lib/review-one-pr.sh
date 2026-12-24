@@ -1010,6 +1010,15 @@ for n in justfile Justfile JUSTFILE .justfile .Justfile .JUSTFILE; do
     [ -f "$TEST_DIR/$n" ] && { JUST_FILE="$TEST_DIR/$n"; break; }
 done
 
+# Arguments for the repo's test recipe, from .knightwatch/test-args on the base
+# branch (e.g. the suites a repo's full gate needs that this container can't
+# give: user namespaces, root). ABSENT or empty runs a bare `just test`.
+TEST_ARGS_LINE=$(read_knightwatch_file "$REPO_DIR" "$BASE_REF_SHA" "test-args")
+case $? in
+    0|1) read -r -a TEST_ARGS <<<"$TEST_ARGS_LINE" ;;
+    *) log "$PR_ID: knightwatch-config error reading test-args — aborting"; exit 1 ;;
+esac
+
 # Convention DETECTION (lib/conventions.sh) — operator-defined via the kwr-config
 # repo, read from the trusted BASE_REF_SHA, never PR head (a PR adding a marker on
 # its head must not flip detection). A convention repo may declare its own test
@@ -1145,12 +1154,12 @@ _test_job_exit() {
             TEST_SUMMARY="not run (worker timeout budget exhausted by queue wait)"
             : > "$TEST_LOG"
         else
-            log "$PR_ID: running \`just --justfile $JUST_FILE test\` (timeout ${TEST_WINDOW})..."
+            log "$PR_ID: running \`just --justfile $JUST_FILE test ${TEST_ARGS[*]}\` (timeout ${TEST_WINDOW})..."
             # 30s kill-after: `just test` runs in its own process group (run_just_test's
             # inner `timeout` creates it), so the dispatcher's outer `timeout -k` can't
             # reach a SIGTERM-ignoring pytest tree — only this inner -k can. The subtree
             # shares the inner group, so the SIGKILL reaps it wholesale.
-            run_just_test "$JUST_FILE" "$TEST_DIR" "$TEST_LOG" "$TEST_WINDOW" 30s
+            run_just_test "$JUST_FILE" "$TEST_DIR" "$TEST_LOG" "$TEST_WINDOW" 30s "${TEST_ARGS[@]}"
             TEST_EXIT=$?
             release_just_test_lock
             IFS=$'\t' read -r TESTS_RAN TEST_SUMMARY < <(classify_just_test_outcome "$TEST_EXIT" "$TEST_LOG" "$TEST_WINDOW")

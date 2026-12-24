@@ -54,11 +54,14 @@ ARG UV_SHA256=aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c
 #     audio conversion + test_ffmpeg_real_conversion. plow CI declares exactly this
 #     one apt dep (.github/workflows/test.yml). Pairs with the compose plugin (#157)
 #     to fully restore what the host had pre-containerization.
+#   - bubblewrap: latch-cli's test runner refuses its Rust suites without bwrap on
+#     PATH. Its sandbox tests still can't run here (docker's seccomp denies user
+#     namespaces), so latch-cli's .knightwatch/test-args leaves them out.
 # (No shellcheck: the suite syntax-checks with `bash -n`; the repo's
 # `# shellcheck source=` lines are directives for external linting, not runs.)
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git ca-certificates curl gnupg coreutils procps openssl python3 python3-venv \
-      sqlite3 ffmpeg \
+      sqlite3 ffmpeg bubblewrap \
  && curl -fsSL "https://github.com/jqlang/jq/releases/download/jq-${JQ_VERSION}/jq-linux-amd64" -o /usr/local/bin/jq \
  && echo "${JQ_SHA256}  /usr/local/bin/jq" | sha256sum -c - \
  && chmod +x /usr/local/bin/jq \
@@ -102,6 +105,15 @@ RUN curl -fsSL "https://static.rust-lang.org/dist/rust-${RUST_VERSION}-x86_64-un
  && /tmp/rust/install.sh --prefix=/usr/local \
       --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu,rustfmt-preview,clippy-preview \
  && rm -rf /tmp/rust /tmp/rust.tar.xz
+
+# cargo-nextest: latch-cli's `just test` runs its Rust tests with it (same pin as
+# its CI); without it the recipe exit-127s → "🧪 Tests not run".
+ARG NEXTEST_VERSION=0.9.148
+ARG NEXTEST_SHA256=223ba936714cc861a9cdedad5a8eb664dfdd69d6fbdf6cea6aa8184f523290dc
+RUN curl -fsSL "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/nextest.tgz \
+ && echo "${NEXTEST_SHA256}  /tmp/nextest.tgz" | sha256sum -c - \
+ && tar -xzf /tmp/nextest.tgz -C /usr/local/bin cargo-nextest \
+ && rm /tmp/nextest.tgz
 
 # vulture: invoked by a reviewed repo's .knightwatch/dead-code.sh (the dead-code
 # static pre-pass). install.sh installs it on the host; the container was
