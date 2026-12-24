@@ -69,7 +69,7 @@ for token in "  dind-1:" "  reviewer-1:" "  dind-4:" "  reviewer-4:" \
              "./secrets/repo-env:/root/.kwr/repo-env:ro" \
              "./secrets/claude-standards:/root/.claude:ro" \
              '${HOME}/services/kwr-config:/root/.kwr-config:ro' \
-             "KWR_CONFIG_DIR: /root/.kwr-config" "REPO_ENV_DIR: /root/.kwr/repo-env" \
+             "KWR_CLONE_ROOT: /kwr" "KWR_CONFIG_DIR: /root/.kwr-config" "REPO_ENV_DIR: /root/.kwr/repo-env" \
              "REPOS_CONF_FILE: /shared/manifest/repos.conf" \
              '${HOME}/.pr-reviewer/gh-rate-limited-until:/shared/gh-rate-limited-until' \
              '${HOME}/.pr-reviewer/gh-call-tally:/shared/gh-call-tally' \
@@ -103,7 +103,7 @@ KID_EXTRA_MOUNTS=\"$EXTRA $EXTRA2\"" || fail "kid render exited non-zero: $(cat 
 valid "kid-wired render is not a valid compose project"
 # The extra index mounts at the same host and container path (one KID_PATHS
 # value serves both namespaces).
-for want in "KWR_CLONE_ROOT: /kwr" "$KID:/kwr:ro" "$EXTRA:$EXTRA:ro" "$EXTRA2:$EXTRA2:ro"; do
+for want in "$KID:/kwr:ro" "$EXTRA:$EXTRA:ro" "$EXTRA2:$EXTRA2:ro"; do
     [ "$(count "$want")" = 2 ] || fail "expected '$want' on both units, got $(count "$want")"
 done
 
@@ -157,10 +157,7 @@ grep -q 'FATAL' "$SANDBOX/render.log" \
 echo "  legacy flat repos.conf: refuses to render, names the migration..."
 : > "$SECRETS/repos.conf"                       # old layout alongside the new one
 mv "$SECRETS/manifest/repos.conf" "$SANDBOX/mount-away"
-printf '%s\n' "1  codex-account-a" > "$SANDBOX/fleet.conf"
-printf 'KID_ROOT=%s\n' "$KID" > "$SANDBOX/config.env"
-rm -f "$SANDBOX/out.yml"
-run_render && fail "legacy flat repos.conf: render succeeded but must die"
+render "1  codex-account-a" && fail "legacy flat repos.conf: render succeeded but must die"
 # Assert on text UNIQUE to the legacy die. Matching just "manifest/repos.conf"
 # also matches the existence loop's not-found message, so the test would pass
 # with the legacy branch unreachable or deleted outright — which is exactly how

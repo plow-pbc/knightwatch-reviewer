@@ -34,6 +34,7 @@ die() { printf 'render-compose: FATAL: %s\n' "$*" >&2; exit 1; }
 # into one and the second read yields KID_ROOT's value.
 kid_cfg="$(
     set +u
+    unset KID_ROOT KID_EXTRA_MOUNTS  # config.env alone decides, never the caller's shell
     [ -f "$CONFIG_ENV" ] && . "$CONFIG_ENV" >/dev/null 2>&1
     printf '%s\n%s.' "${KID_ROOT:-}" "${KID_EXTRA_MOUNTS:-}"
 )"
@@ -44,7 +45,7 @@ KID_EXTRA_MOUNTS="${kid_cfg#*$'\n'}"; KID_EXTRA_MOUNTS="${KID_EXTRA_MOUNTS%.}"
 # start clean and silently skip prior art instead of failing — hence -d, here.
 # Unset is refused too: with no /kwr mount every reviewer silently skips prior art.
 [ -d "$KID_ROOT" ] \
-    || die "KID_ROOT='$KID_ROOT' is unset or not a directory — set it in config.env to the kid clone root, or every reviewer silently skips prior art"
+    || die "KID_ROOT='$KID_ROOT' is unset or not a directory. Set it to the kid clone root in $CONFIG_ENV."
 for extra in $KID_EXTRA_MOUNTS; do
     [ -d "$extra" ] \
         || die "KID_EXTRA_MOUNTS: $extra is not a directory — docker would auto-create it empty and every reviewer would silently skip prior art"
@@ -260,6 +261,7 @@ x-reviewer-env: &reviewer-env
   WORKDIRS_DIR: /local/workdirs   # per-container
   LOCAL_STATE_DIR: /local/state   # canonical clone/fetch lock + ephemeral KID query copies + the author-trust enumeration cache (per-container for dispatch isolation — every acting gate re-checks live, so this is not an authorization boundary; quota-pause + fatal-auth offline live in shared STATE_DIR/pool/<WORKER_ID>/, just-test semaphore in shared STATE_DIR)
   DOCKER_HOST: tcp://127.0.0.1:2375
+  KWR_CLONE_ROOT: /kwr            # read-only kid clone root (KID_ROOT)
   CODEX_REVIEWER_USER: codex-reviewer
   CODEX_HOME: /home/codex-reviewer/.codex
   CONFIG_ENV_FILE: /root/.kwr/config.env  # root-only path → reviewer-test (just test) can't read the token file
@@ -301,9 +303,6 @@ for i in "${!ids[@]}"; do
     environment:
       <<: *reviewer-env
       WORKER_ID: "$n"
-EOF
-    printf '      KWR_CLONE_ROOT: /kwr\n' >>"$TMP"
-    cat >>"$TMP" <<EOF
     volumes:
       - claims:/shared
       - reviewer$n-local:/local
