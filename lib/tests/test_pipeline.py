@@ -312,6 +312,7 @@ class TestValidateScopeEstimate(unittest.TestCase):
             "0": 0,
             "-53": -53,
             "+-53": -53,
+            "+1,155": 1155,
         }
         with TemporaryDirectory() as d:
             intent_out = Path(d) / "intent.md"

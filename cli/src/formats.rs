@@ -179,7 +179,7 @@ pub fn parse_intent(text: &str) -> Result<IntentBlock, String> {
         return Err("there must be exactly one 'Minimal fix estimate: ' line and one 'Smaller fix sketch: ' line".into());
     };
     let estimate = ESTIMATE
-        .captures(estimate)
+        .captures(&estimate.replace(',', ""))
         .and_then(|c| c[1].trim_start_matches('+').parse::<i64>().ok());
     let sketch = sketch["Smaller fix sketch: ".len()..].trim();
     match estimate {
@@ -249,6 +249,8 @@ mod tests {
         );
         let plus = ok.replace("+-12", "+40");
         assert_eq!(parse_intent(&plus).unwrap().estimate, 40);
+        let grouped = ok.replace("+-12", "+1,155");
+        assert_eq!(parse_intent(&grouped).unwrap().estimate, 1155);
         for bad in [
             ok.replace("Inferred intent: ", "Intent: "),
             ok.replace("Minimal fix estimate: +-12 net LOC\n", ""),
