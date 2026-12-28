@@ -206,7 +206,7 @@ def _attention(m, resolved_sources):
     for a in m["accounts"] or []:
         c = f"{PROJECT}-reviewer-{a['account']}-1"
         if a["status"] == "offline":
-            out.append((f"Reviewer {a['account']}", "Login required",
+            out.append((f"Reviewer {a['account']}", "Login or plan",
                         _ssh(f"docker exec -it {c} runuser -u codex-reviewer -- env HOME=/home/codex-reviewer CODEX_HOME=/home/codex-reviewer/.codex codex login --device-auth", tty=True)))
         elif a["status"] == "not running":
             out.append((f"Reviewer {a['account']}", f"No heartbeat · {_dur(a['tick_age'])}",
