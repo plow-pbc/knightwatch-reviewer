@@ -1,5 +1,4 @@
 """Tests for lib/pipeline.py — mocked codex subprocess."""
-import contextlib
 import json
 import os
 import signal
@@ -2392,21 +2391,22 @@ class TestRunPipeline(unittest.TestCase):
         leave tool output there)."""
         model = ("ERROR: The 'gpt-6.3-astra' model is not supported when using "
                  "Codex with a ChatGPT account.\n")
+        failed = (1, "")
         cases = (
-            ("refresh_token_reused", _codex_auth_fatal_line(), True),
+            ("refresh_token_reused", _codex_auth_fatal_line(), True, failed),
             ("token_invalidated", "ERROR: Your authentication token has been "
-             "invalidated (token_invalidated). Please try signing in again.\n", True),
-            ("plan lacks model", model, True),
-            ("reflected plan error", model + "ERROR: something else\n", False),
-            ("bare sign-in phrase", "tool output: please remember to sign in again later\n", False),
+             "invalidated (token_invalidated). Please try signing in again.\n", True, failed),
+            ("plan lacks model", model, True, failed),
+            ("reflected plan error", model + "ERROR: something else\n", False, failed),
+            ("killed on plan error", model, False, "TIMEOUT"),
+            ("bare sign-in phrase", "tool output: please remember to sign in again later\n", False, failed),
         )
-        killed = patch("pipeline._wait_with_watchdog", return_value=(124, "stale", False))
-        for label, err, offline in cases + (("killed on plan error", model, False),):
-            with self.subTest(label), (killed if label.startswith("killed") else contextlib.nullcontext()):
+        for label, err, offline, outcome in cases:
+            with self.subTest(label):
                 for f in self.run_dir.glob("_codex_*.txt"):
                     f.unlink()
                 mock_popen.side_effect = _make_codex_stub(
-                    plan={"intent": (1, "")},
+                    plan={"intent": outcome},
                     before_write=_inject_intent_stream("err", err))
                 self.assertNotEqual(self._run(), 0)
                 self.assertEqual((self.run_dir / "_codex_auth_fatal.txt").exists(), offline)
