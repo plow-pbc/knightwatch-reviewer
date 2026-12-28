@@ -6,6 +6,8 @@
 #       Writes the canonical "test-org/probe-repo" repos.conf the worker
 #       sources via tracked-repos.sh. Must declare exactly one tracked
 #       repo because the smokes drive scenarios off that single PR.
+#   copy_orchestrator_libs <project_root> <lib_dir>
+#       Copies the lib/ files review.sh sources into a sandbox lib dir.
 #   write_worker_flock_stub_if_missing <bindir>
 #       Production uses util-linux flock(1). On macOS dev hosts brew's
 #       flock formula explicitly excludes the binary; this stub uses
@@ -34,6 +36,14 @@ declare -A SOURCE_PATHS=()
 # env-prefix reaches it. Empty (the default) means nobody is allowlisted.
 declare -A TRUSTED_AUTHORS=(["test-org"]="${MOCK_ALLOWLISTED:-}")
 CONF
+}
+
+copy_orchestrator_libs() {
+    local f
+    for f in bootstrap.sh state-io.sh auth.sh github-app.sh gh-retry.sh locking.sh \
+        tracked-repos.sh gh-comments.sh run-dir.sh pr-enumerate.sh queue.sh prune-runs.sh; do
+        cp "$1/lib/$f" "$2/$f"
+    done
 }
 
 write_worker_flock_stub_if_missing() {

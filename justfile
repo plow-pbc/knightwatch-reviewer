@@ -166,6 +166,10 @@ test:
     bash lib/tests/finalize-meta-smoke.sh
 
     echo ""
+    echo "=== prune-runs smoke test ==="
+    bash lib/tests/prune-runs-smoke.sh
+
+    echo ""
     echo "=== review-header smoke test ==="
     bash lib/tests/review-header-smoke.sh
 
