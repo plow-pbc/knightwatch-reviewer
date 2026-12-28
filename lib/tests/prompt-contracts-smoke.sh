@@ -206,8 +206,8 @@ assert_grep "aggregator.md should describe per-line specialist attribution" \
     "[from: <specialist>]" prompts/aggregator.md
 
 # The rendering contract is UNCONDITIONAL — Path 1 (redirect) and Path 2
-# (re-eval banner) change the Overview framing, the probe count, and the
-# verdict floor, never how a probe renders. Path 1 used to strip the
+# (re-eval banner) change the Overview framing and the probe count (Path 1
+# also sets the verdict floor), never how a probe renders. Path 1 used to strip the
 # `[severity]` / `[from:]` markers, which silently killed the props/critique
 # calibration loop (nothing to attribute), contradicted the "For AI authors"
 # footer's `[open]` vocabulary, and zeroed the T2 blocker-stall count series
@@ -230,6 +230,11 @@ assert_grep "Path 1 c must route its 3 structural probes through the shared rend
 # restatement is the regression, not a missing pointer.
 assert_no_grep "the verdict floor must not be re-stated per-path — step 9 is the single statement" \
     "Verdict stays \`COMMENT\`" prompts/aggregator.md
+# The Path 2 banner is a note, never a downgrade: a probe-free round under the
+# banner must still approve, or a converged PR can't merge where an approving
+# review is required (plowco-wiki#42).
+assert_no_grep "the verdict floor is Path 1's alone — a Path 2 banner must not force COMMENT" \
+    "If Path 1 or Path 2 fired" prompts/aggregator.md
 
 # Negative fence: the old default ("attributed [from: aggregator]") was
 # replaced with specialist attribution as the default for cross-angle

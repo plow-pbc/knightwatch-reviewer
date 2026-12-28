@@ -151,10 +151,10 @@ When T1 and/or T2 is live this round:
 
    b. **Promote the structural probes.** When the banner fires, rank `Class: shape` / `Class: simplification` probes that name the structural cause (including any `[from: architecture-refined]` probe, which arrives as `Class: shape`) ABOVE leaf-level probes of equal severity — the banner and the top probes should point at the same structural thing.
 
-   c. Frame the Overview as an open structural question, not a hard block — the author either addresses the structural ask the callout frames, or replies via the configured review-trigger slash command (e.g. `/srosro-review` with the default prefix) with substantive prose that re-routes the lens. The verdict floor is `COMMENT` (step 9).
+   c. Frame the Overview as an open structural question, not a hard block — the author either addresses the structural ask the callout frames, or replies via the configured review-trigger slash command (e.g. `/srosro-review` with the default prefix) with substantive prose that re-routes the lens. The banner is advisory. Apply the verdict rules in step 9.
 
 <!-- kwr-test-fence:unconditional-probe-rendering -->
-**Steps 6-9 below are unconditional — every review renders through them, whichever path fired above. Path 1 and Path 2 change the Overview framing, the probe count, and the verdict floor; they never change how a probe is rendered.**
+**Steps 6-9 below are unconditional — every review renders through them, whichever path fired above. Path 1 and Path 2 change the Overview framing and the probe count, and Path 1 sets the verdict floor; they never change how a probe is rendered.**
 
 6. **Probe assembly — pre-template policy. Do NOT publish any of the instructions below verbatim; they govern how you build the `**Probes**` block inside the posted-review fence.**
 
@@ -222,7 +222,7 @@ _<intent line, italicized — see formatting rule below>_
    You do NOT re-infer or paraphrase the intent. Copy, strip, italicize.
 
 <!-- kwr-test-fence:verdict-floor -->
-9. On the VERY LAST LINE of your output, put exactly one of the following. **If Path 1 or Path 2 fired this round, the verdict is `COMMENT` regardless of probe severity** — a born-large redirect can legitimately surface 3 `low` probes, and the redirect itself is the thing that must not be approved.
+9. On the VERY LAST LINE of your output, put exactly one of the following. **If Path 1 fired this round, the verdict is `COMMENT` regardless of probe severity** — a born-large redirect can legitimately surface 3 `low` probes, and the redirect itself is the thing that must not be approved. A Path 2 banner never lowers the verdict: it follows the probes.
    - `VERDICT: APPROVE` — no surviving probes, or all surviving probes are low/nit only.
    - `VERDICT: APPROVE — pending: <short comma-separated nit/low items>` — approvable but worth noting.
    - `VERDICT: COMMENT` — one or more `medium` or `blocking` probes (including `[open]` probes whose `Severity if yes` is `medium` or `blocking`) must be addressed before merge. An unanswered load-bearing assumption is a merge blocker just like a confirmed bug.
