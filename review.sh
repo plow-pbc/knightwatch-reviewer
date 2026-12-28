@@ -47,6 +47,8 @@ require_tracked_targets
 # Shared work-list: one container per ENUMERATE_SECS window refreshes the
 # eligible-PR queue under the election flock; every container consumes it.
 . "$REVIEWER_LIB_DIR/queue.sh"
+# Daily runs/ retention; reads the open-PR list refresh_queue writes.
+. "$REVIEWER_LIB_DIR/prune-runs.sh"
 ENUMERATE_SECS="${ENUMERATE_SECS:-60}"
 # Idempotency key for the "author has no push access" notice. Distinct from
 # BOT_AUTO_POST_MARKER, which rides every bot post and so cannot identify it.
@@ -121,6 +123,9 @@ refresh_queue() {
     }
     # Closed PRs leave their comments cache behind; an idle open PR just refetches.
     find "$STATE_DIR/comments-cache" -type f -mtime +14 -delete 2>/dev/null || true
+    # What is open now, as run-dir slugs: prune_runs keeps these PRs' history.
+    jq -r '.[] | "\(.repository.nameWithOwner | gsub("/"; "_"))__\(.number)"' <<< "$ALL_PRS" \
+        > "$STATE_DIR/open-prs.tmp" && mv "$STATE_DIR/open-prs.tmp" "$STATE_DIR/open-prs"
     # No early empty-list return: an empty ALL_PRS yields zero specs below
     # (jq '.[]' on [] emits nothing), and the single tail write handles the
     # 0-eligible case — one writer, not two copies of the same empty write.
@@ -826,6 +831,8 @@ if queue_needs_refresh "$STATE_DIR" "$ENUMERATE_SECS" "$NOW_EPOCH" \
         refresh_queue
     fi
     release_enumerator_lock
+    # After the election lock, so a long prune stalls only this container.
+    runs_retention_due "$STATE_DIR" && log "$(prune_runs "$STATE_DIR" "${RUNS_RETENTION:-dry-run}" 2>&1)"
 fi
 # Never claim from a stale queue — another container's refresh is still running
 # (we lost the election) or ours failed. See consume_queue for why.
