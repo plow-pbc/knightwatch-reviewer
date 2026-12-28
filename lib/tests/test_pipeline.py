@@ -1,4 +1,5 @@
 """Tests for lib/pipeline.py — mocked codex subprocess."""
+import contextlib
 import json
 import os
 import signal
@@ -2387,7 +2388,8 @@ class TestRunPipeline(unittest.TestCase):
         plan lacked the pinned model and aborted 21 reviews). Codex streams
         tool output to stderr too, so a PR must not be able to spoof it: the
         codes are first-party tokens, and the plan error counts only as codex's
-        terminal line."""
+        terminal line of a codex that exited on its own (a watchdog kill can
+        leave tool output there)."""
         model = ("ERROR: The 'gpt-6.3-astra' model is not supported when using "
                  "Codex with a ChatGPT account.\n")
         cases = (
@@ -2398,8 +2400,9 @@ class TestRunPipeline(unittest.TestCase):
             ("reflected plan error", model + "ERROR: something else\n", False),
             ("bare sign-in phrase", "tool output: please remember to sign in again later\n", False),
         )
-        for label, err, offline in cases:
-            with self.subTest(label):
+        killed = patch("pipeline._wait_with_watchdog", return_value=(124, "stale", False))
+        for label, err, offline in cases + (("killed on plan error", model, False),):
+            with self.subTest(label), (killed if label.startswith("killed") else contextlib.nullcontext()):
                 for f in self.run_dir.glob("_codex_*.txt"):
                     f.unlink()
                 mock_popen.side_effect = _make_codex_stub(

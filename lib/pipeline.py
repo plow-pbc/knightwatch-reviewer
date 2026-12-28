@@ -633,7 +633,8 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
         if m:
             sentinel = agent.parent.parent / "_codex_quota.txt"
             sentinel.write_text(m.group(1).strip() + "\n")
-        elif _CODEX_AUTH_FATAL_RE.search(err_text) or _CODEX_PLAN_MODEL_RE.fullmatch(terminal_err):
+        elif _CODEX_AUTH_FATAL_RE.search(err_text) or (
+                kill_reason is None and _CODEX_PLAN_MODEL_RE.fullmatch(terminal_err)):
             # Fatal auth (not a usage cap): the worker can't recover on its own,
             # so review-one-pr.sh takes it OFFLINE until an operator re-login
             # rather than spin-aborting + commenting on every PR.
