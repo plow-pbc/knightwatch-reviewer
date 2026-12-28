@@ -61,24 +61,22 @@ prune_runs() {
     [ ! -d "$state_dir/replays" ] \
         || replays=$(find "$state_dir/replays" -mindepth 2 -maxdepth 2 -type d -printf '%f\n') || return 1
     listing=$(find "$runs" -mindepth 1 -maxdepth 1 -type d -printf '%f\n') || return 1
-    local -A open_pr=() replay_run=()
-    while IFS= read -r name; do [ -n "$name" ] && open_pr[$name]=1; done <<< "$open_list"
-    while IFS= read -r name; do [ -n "$name" ] && replay_run[$name]=1; done <<< "$replays"
-
+    # Run dir names and PR slugs carry no whitespace or glob characters, so the
+    # listings split on words.
     local cutoff
     cutoff=$(date -u -d "@$(( $(date +%s) - RUNS_KEEP_DAYS * 86400 ))" +%Y%m%dT%H%M%S)
     local -a old=() doomed=() kept=()
-    local -A recent_pr=()
-    while IFS= read -r name; do
+    local -A keep_pr=() replay_run=()
+    for name in $replays; do replay_run[$name]=1; done
+    for name in $listing; do
         [[ "$name" =~ $RUN_NAME_RE ]] || continue
-        if [[ "${BASH_REMATCH[2]}" < "$cutoff" ]]; then old+=("$name"); else recent_pr[${BASH_REMATCH[1]}]=1; fi
-    done <<< "$listing"
+        if [[ "${BASH_REMATCH[2]}" < "$cutoff" ]]; then old+=("$name"); else keep_pr[${BASH_REMATCH[1]}]="recent run"; fi
+    done
+    for name in $open_list; do keep_pr[$name]="open PR"; done
     for name in "${old[@]}"; do
         [[ "$name" =~ $RUN_NAME_RE ]]
-        if [ -n "${open_pr[${BASH_REMATCH[1]}]:-}" ]; then
-            kept+=("open PR ${BASH_REMATCH[1]}")
-        elif [ -n "${recent_pr[${BASH_REMATCH[1]}]:-}" ]; then
-            kept+=("recent run ${BASH_REMATCH[1]}")
+        if [ -n "${keep_pr[${BASH_REMATCH[1]}]:-}" ]; then
+            kept+=("${keep_pr[${BASH_REMATCH[1]}]} ${BASH_REMATCH[1]}")
         elif [ -n "${replay_run[$name]:-}" ]; then
             kept+=("replay source ${BASH_REMATCH[1]}")
         else

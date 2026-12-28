@@ -124,8 +124,9 @@ refresh_queue() {
     # Closed PRs leave their comments cache behind; an idle open PR just refetches.
     find "$STATE_DIR/comments-cache" -type f -mtime +14 -delete 2>/dev/null || true
     # What is open now, as run-dir slugs: prune_runs keeps these PRs' history.
+    local open_tmp; open_tmp=$(mktemp "$TMPDIR/open-prs.XXXXXX")
     jq -r '.[] | "\(.repository.nameWithOwner | gsub("/"; "_"))__\(.number)"' <<< "$ALL_PRS" \
-        > "$STATE_DIR/open-prs.tmp" && mv "$STATE_DIR/open-prs.tmp" "$STATE_DIR/open-prs"
+        > "$open_tmp" && mv -f "$open_tmp" "$STATE_DIR/open-prs"
     # No early empty-list return: an empty ALL_PRS yields zero specs below
     # (jq '.[]' on [] emits nothing), and the single tail write handles the
     # 0-eligible case — one writer, not two copies of the same empty write.
