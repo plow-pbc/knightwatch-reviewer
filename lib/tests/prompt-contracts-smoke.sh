@@ -206,30 +206,27 @@ assert_grep "aggregator.md should describe per-line specialist attribution" \
     "[from: <specialist>]" prompts/aggregator.md
 
 # The rendering contract is UNCONDITIONAL — Path 1 (redirect) and Path 2
-# (re-eval banner) change the Overview framing, the probe count, and the
-# verdict floor, never how a probe renders. Path 1 used to strip the
+# (re-eval banner) change the Overview framing and the probe count, never
+# how a probe renders or the verdict. Path 1 used to strip the
 # `[severity]` / `[from:]` markers, which silently killed the props/critique
 # calibration loop (nothing to attribute), contradicted the "For AI authors"
 # footer's `[open]` vocabulary, and zeroed the T2 blocker-stall count series
-# for a round. Three rules are fenced below, per the header's pin carve-out:
-# the two global statements are marker-anchored, so each gets a marker
+# for a round. The global statement is marker-anchored, so it gets a marker
 # assertion plus a token proving the rule under it still exists; Path 1 c is
 # unmarked and pinned by token alone.
-echo "  asserting unconditional-rendering + verdict-floor contract markers..."
+echo "  asserting unconditional-rendering contract + no verdict floor..."
 assert_grep "aggregator.md must carry the unconditional-probe-rendering contract marker" \
     "<!-- kwr-test-fence:unconditional-probe-rendering -->" prompts/aggregator.md
 assert_grep "the unconditional-rendering statement must survive under its marker" \
     "never change how a probe is rendered" prompts/aggregator.md
-assert_grep "aggregator.md must carry the verdict-floor contract marker — without it a born-large redirect carrying 3 \`low\` probes reads APPROVE" \
-    "<!-- kwr-test-fence:verdict-floor -->" prompts/aggregator.md
-assert_grep "the verdict-floor override must survive under its marker" \
-    "regardless of probe severity" prompts/aggregator.md
 assert_grep "Path 1 c must route its 3 structural probes through the shared rendering format" \
     "like any other probe" prompts/aggregator.md
-# Negative fence stays: the floor belongs to step 9 alone, so a per-path
-# restatement is the regression, not a missing pointer.
-assert_no_grep "the verdict floor must not be re-stated per-path — step 9 is the single statement" \
-    "Verdict stays \`COMMENT\`" prompts/aggregator.md
+# A banner or redirect is a note, never a verdict: no path may floor the
+# verdict at COMMENT, so a round with no blocking probes can be approved.
+assert_no_grep "no path may force COMMENT on a round whose probes would approve" \
+    "regardless of probe severity" prompts/aggregator.md
+assert_no_grep "no per-path verdict floor" \
+    "verdict floor is \`COMMENT\`" prompts/aggregator.md
 
 # Negative fence: the old default ("attributed [from: aggregator]") was
 # replaced with specialist attribution as the default for cross-angle
