@@ -18,7 +18,9 @@ NEW="$(date -u +%Y%m%dT%H%M%S)000Z"
 mkrun() { mkdir -p "$T/runs/$1" && echo x > "$T/runs/$1/run.log"; }
 mkrun "o_closed__1__${OLD}__aaaaaaa"          # old, PR closed → removed
 mkrun "o_open__2__${OLD}__bbbbbbb"            # old, PR open → kept
-mkrun "o_closed__1__${NEW}__ccccccc"          # inside the window → kept
+mkrun "o_new__5__${NEW}__ccccccc"             # inside the window → kept
+mkrun "o_active__6__${OLD}__1111111"          # old, but its PR ran recently → kept
+mkrun "o_active__6__${NEW}__2222222"
 mkrun "o_ab__3__${OLD}__ddddddd"              # old, a replay's source → kept
 mkrun "not-a-run-${OLD}"                      # unparseable → never touched
 mkdir -p "$T/replays/ab/o_ab__3__${OLD}__ddddddd" "$T/runs-trash/x__9__${OLD}__eeeeeee"
@@ -29,6 +31,7 @@ out=$(prune_runs "$T" dry-run)
 echo "$out" | sed 's/^/    /'
 check "reports one run to remove" '[[ "$out" == *"would remove 1 run dirs"* ]]'
 check "names the open PR it keeps" '[[ "$out" == *"open PR o_open__2"* ]]'
+check "names the recently active PR it keeps" '[[ "$out" == *"recent run o_active__6"* ]]'
 check "names the replay source it keeps" '[[ "$out" == *"replay source o_ab__3"* ]]'
 check "dry-run leaves the old closed run" '[ -d "$T/runs/o_closed__1__${OLD}__aaaaaaa" ]'
 check "dry-run leaves runs-trash" '[ -d "$T/runs-trash" ]'
@@ -38,7 +41,8 @@ prune_runs "$T" enforce >/dev/null
 check "old closed run removed" '[ ! -e "$T/runs/o_closed__1__${OLD}__aaaaaaa" ]'
 check "runs-trash removed" '[ ! -e "$T/runs-trash" ]'
 check "open PR run kept" '[ -d "$T/runs/o_open__2__${OLD}__bbbbbbb" ]'
-check "recent run kept" '[ -d "$T/runs/o_closed__1__${NEW}__ccccccc" ]'
+check "recent run kept" '[ -d "$T/runs/o_new__5__${NEW}__ccccccc" ]'
+check "old run of a recently active PR kept" '[ -d "$T/runs/o_active__6__${OLD}__1111111" ]'
 check "replay source kept" '[ -d "$T/runs/o_ab__3__${OLD}__ddddddd" ]'
 check "unparseable dir kept" '[ -d "$T/runs/not-a-run-${OLD}" ]'
 
@@ -52,10 +56,16 @@ rm -f "$T/open-prs"
 prune_runs "$T" enforce >/dev/null 2>&1; rc=$?
 check "missing list returns 1" '[ "$rc" -eq 1 ]'
 
-echo "=== the daily gate fires once per day ==="
-runs_retention_due "$T"; first=$?
-runs_retention_due "$T"; second=$?
-check "first call is due, second is not" '[ "$first" -eq 0 ] && [ "$second" -ne 0 ]'
+echo "=== the daily gate: a refusal retries within the hour, a success waits a day ==="
+D=$(mktemp -d -t prune-runs-daily-XXXXXX); mkdir -p "$D/runs"
+refused=$(run_daily_retention "$D" enforce)
+check "refusal is reported" '[[ "$refused" == *"refusing to prune"* ]]'
+check "refusal leaves the stamp due again within the hour" \
+    '[ -n "$(find "$D/runs-retention.stamp" -mmin +1370)" ]'
+touch "$D/open-prs"; touch -d '2 days ago' "$D/runs-retention.stamp"
+first=$(run_daily_retention "$D" dry-run); second=$(run_daily_retention "$D" dry-run)
+check "a due run reports, the same day's next call is silent" '[[ "$first" == *"runs retention (dry-run)"* ]] && [ -z "$second" ]'
+rm -rf "$D"
 
 [ "$fails" -eq 0 ] || { echo "prune-runs smoke: $fails failure(s)"; exit 1; }
 echo "prune-runs smoke: all passed"

@@ -832,7 +832,8 @@ if queue_needs_refresh "$STATE_DIR" "$ENUMERATE_SECS" "$NOW_EPOCH" \
     fi
     release_enumerator_lock
     # After the election lock, so a long prune stalls only this container.
-    runs_retention_due "$STATE_DIR" && log "$(prune_runs "$STATE_DIR" "${RUNS_RETENTION:-dry-run}" 2>&1)"
+    retention=$(run_daily_retention "$STATE_DIR" "${RUNS_RETENTION:-dry-run}")
+    [ -z "$retention" ] || log "$retention"
 fi
 # Never claim from a stale queue — another container's refresh is still running
 # (we lost the election) or ours failed. See consume_queue for why.

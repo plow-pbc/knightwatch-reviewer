@@ -4,9 +4,11 @@
 # Every review writes runs/<repo_slug>__<pr>__<UTC ts>__<sha7>/ and nothing
 # reaped it, so the shared volume grew without bound. prune_runs keeps the
 # last RUNS_KEEP_DAYS days plus every older run something still reads:
-#   - all runs of a PR that is open now: prior reviews, carried-forward
-#     probes, KNOWN_SHA and the LOC-trend baseline walk a PR's whole history
-#     (run-dir.sh author_visible_runs_iter, loc-trend.sh);
+#   - all runs of a PR that is open now, or that has a run inside the
+#     window: prior reviews, carried-forward probes, KNOWN_SHA and the
+#     LOC-trend baseline walk a PR's whole history (run-dir.sh
+#     author_visible_runs_iter, loc-trend.sh). The recent-run half also
+#     covers a PR the GitHub search happened to omit;
 #   - every run named by a dir under replays/<set>/, since a replay reads its
 #     source run in place.
 # The status page reads 56 days back, inside the window. The retired
@@ -23,18 +25,22 @@
 #   prune_runs STATE_DIR MODE         MODE: dry-run (report only) | enforce
 #   lib/prune-runs.sh [--enforce]     by hand, against ${STATE_DIR:-/shared}
 #
-# review.sh runs it once a day with MODE=${RUNS_RETENTION:-dry-run}.
+# review.sh calls run_daily_retention with MODE=${RUNS_RETENTION:-dry-run}.
 
 RUNS_KEEP_DAYS="${RUNS_KEEP_DAYS:-60}"
 RUNS_RETENTION_EVERY_MIN=1440
 OPEN_PRS_MAX_AGE_MIN=60
 RUN_NAME_RE='^(.+__[0-9]+)__([0-9]{8}T[0-9]{6})[0-9]{3}Z__[0-9a-f]+$'
 
-# runs_retention_due STATE_DIR — true at most once per RUNS_RETENTION_EVERY_MIN,
-# claiming the slot as it answers so the next tick's container doesn't repeat it.
-runs_retention_due() {
+# run_daily_retention STATE_DIR MODE — prune_runs at most once per
+# RUNS_RETENTION_EVERY_MIN. The stamp is claimed before the run so the next
+# tick's container doesn't start a second one; a refused or failed run
+# backdates it to retry in an hour. Prints prune_runs' report.
+run_daily_retention() {
     local stamp="$1/runs-retention.stamp"
-    [ -z "$(find "$stamp" -mmin -"$RUNS_RETENTION_EVERY_MIN" 2>/dev/null)" ] && touch "$stamp"
+    [ -z "$(find "$stamp" -mmin -"$RUNS_RETENTION_EVERY_MIN" 2>/dev/null)" ] || return 0
+    touch "$stamp"
+    prune_runs "$1" "$2" 2>&1 || touch -d "-$((RUNS_RETENTION_EVERY_MIN - 60)) minutes" "$stamp"
 }
 
 _gib() { awk -v kb="$1" 'BEGIN { printf "%.1f", kb / 1048576 }'; }
@@ -56,18 +62,24 @@ prune_runs() {
 
     local cutoff
     cutoff=$(date -u -d "@$(( $(date +%s) - RUNS_KEEP_DAYS * 86400 ))" +%Y%m%dT%H%M%S)
-    local -a doomed=() kept=()
+    local -a old=() doomed=() kept=()
+    local -A recent_pr=()
     while IFS= read -r name; do
         [[ "$name" =~ $RUN_NAME_RE ]] || continue
-        [[ "${BASH_REMATCH[2]}" < "$cutoff" ]] || continue
+        if [[ "${BASH_REMATCH[2]}" < "$cutoff" ]]; then old+=("$name"); else recent_pr[${BASH_REMATCH[1]}]=1; fi
+    done < <(find "$runs" -mindepth 1 -maxdepth 1 -type d -printf '%f\n')
+    for name in "${old[@]}"; do
+        [[ "$name" =~ $RUN_NAME_RE ]]
         if [ -n "${open_pr[${BASH_REMATCH[1]}]:-}" ]; then
             kept+=("open PR ${BASH_REMATCH[1]}")
+        elif [ -n "${recent_pr[${BASH_REMATCH[1]}]:-}" ]; then
+            kept+=("recent run ${BASH_REMATCH[1]}")
         elif [ -n "${replay_run[$name]:-}" ]; then
             kept+=("replay source ${BASH_REMATCH[1]}")
         else
             doomed+=("$name")
         fi
-    done < <(find "$runs" -mindepth 1 -maxdepth 1 -type d -printf '%f\n')
+    done
 
     local kb=0 trash_kb=0
     [ "${#doomed[@]}" -eq 0 ] \
