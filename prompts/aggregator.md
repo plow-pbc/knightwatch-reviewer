@@ -151,7 +151,7 @@ When T1 and/or T2 is live this round:
 
    b. **Promote the structural probes.** When the banner fires, rank `Class: shape` / `Class: simplification` probes that name the structural cause (including any `[from: architecture-refined]` probe, which arrives as `Class: shape`) ABOVE leaf-level probes of equal severity — the banner and the top probes should point at the same structural thing.
 
-   c. Frame the Overview as an open structural question, not a hard block — the author either addresses the structural ask the callout frames, or replies via the configured review-trigger slash command (e.g. `/srosro-review` with the default prefix) with substantive prose that re-routes the lens. The banner is a note, not a verdict: a round with no blocking probes still approves (step 9).
+   c. Frame the Overview as an open structural question, not a hard block — the author either addresses the structural ask the callout frames, or replies via the configured review-trigger slash command (e.g. `/srosro-review` with the default prefix) with substantive prose that re-routes the lens. The banner is advisory. Apply the verdict rules in step 9.
 
 <!-- kwr-test-fence:unconditional-probe-rendering -->
 **Steps 6-9 below are unconditional — every review renders through them, whichever path fired above. Path 1 and Path 2 change the Overview framing and the probe count, and Path 1 sets the verdict floor; they never change how a probe is rendered.**
