@@ -27,7 +27,7 @@
 #
 # review.sh calls run_daily_retention with MODE=${RUNS_RETENTION:-dry-run}.
 
-RUNS_KEEP_DAYS="${RUNS_KEEP_DAYS:-60}"
+RUNS_KEEP_DAYS=60
 RUNS_RETENTION_EVERY_MIN=1440
 OPEN_PRS_MAX_AGE_MIN=60
 RUN_NAME_RE='^(.+__[0-9]+)__([0-9]{8}T[0-9]{6})[0-9]{3}Z__[0-9a-f]+$'
@@ -54,11 +54,16 @@ prune_runs() {
         return 1
     fi
 
+    # Every listing is read whole and checked: a partial one would drop
+    # protections and let enforce delete a run something still reads.
+    local open_list replays="" listing name
+    open_list=$(cat "$open") || return 1
+    [ ! -d "$state_dir/replays" ] \
+        || replays=$(find "$state_dir/replays" -mindepth 2 -maxdepth 2 -type d -printf '%f\n') || return 1
+    listing=$(find "$runs" -mindepth 1 -maxdepth 1 -type d -printf '%f\n') || return 1
     local -A open_pr=() replay_run=()
-    local name
-    while IFS= read -r name; do [ -n "$name" ] && open_pr[$name]=1; done < "$open"
-    while IFS= read -r name; do replay_run[$name]=1; done \
-        < <(find "$state_dir/replays" -mindepth 2 -maxdepth 2 -type d -printf '%f\n' 2>/dev/null)
+    while IFS= read -r name; do [ -n "$name" ] && open_pr[$name]=1; done <<< "$open_list"
+    while IFS= read -r name; do [ -n "$name" ] && replay_run[$name]=1; done <<< "$replays"
 
     local cutoff
     cutoff=$(date -u -d "@$(( $(date +%s) - RUNS_KEEP_DAYS * 86400 ))" +%Y%m%dT%H%M%S)
@@ -67,7 +72,7 @@ prune_runs() {
     while IFS= read -r name; do
         [[ "$name" =~ $RUN_NAME_RE ]] || continue
         if [[ "${BASH_REMATCH[2]}" < "$cutoff" ]]; then old+=("$name"); else recent_pr[${BASH_REMATCH[1]}]=1; fi
-    done < <(find "$runs" -mindepth 1 -maxdepth 1 -type d -printf '%f\n')
+    done <<< "$listing"
     for name in "${old[@]}"; do
         [[ "$name" =~ $RUN_NAME_RE ]]
         if [ -n "${open_pr[${BASH_REMATCH[1]}]:-}" ]; then
@@ -91,8 +96,8 @@ prune_runs() {
     [ "${#kept[@]}" -eq 0 ] || printf '%s\n' "${kept[@]}" | sort | uniq -c | sed 's/^ */  /'
 
     [ "$mode" = enforce ] || return 0
-    for name in "${doomed[@]}"; do rm -rf -- "${runs:?}/$name"; done
-    [ ! -d "$trash" ] || rm -rf -- "$trash"
+    for name in "${doomed[@]}"; do rm -rf -- "${runs:?}/$name" || return 1; done
+    [ ! -d "$trash" ] || rm -rf -- "$trash" || return 1
     echo "runs retention (enforce): done"
 }
 
