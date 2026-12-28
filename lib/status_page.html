@@ -193,7 +193,7 @@ panel('queue',D.queue,['snapshot'],Q=>Q.specs.length?`<div class="scroll"><table
 panel('gh',D.gh,['gh'],G=>`<table><tr><th>API</th><th>Used</th><th></th><th class="n">Reset in</th></tr>${['core','graphql'].map(k=>{const b=G[k];
  return `<tr><td>${k}</td><td>${(b.limit-b.remaining).toLocaleString()} / ${b.limit.toLocaleString()} ${b.red?pill('bad','low'):''}</td><td><div class="bar"><i style="width:${100-100*b.remaining/b.limit}%"></i></div></td><td class="n">${dur(b.reset-D.generated_at)}</td></tr>`}).join('')}</table>`);
 // fleet: one box per reviewer container, its running reviews inside
-const ST={active:'Active',throttled:'Pacing','quota-paused':'Paused',offline:'Login required','not running':'No heartbeat'};
+const ST={active:'Active',throttled:'Pacing','quota-paused':'Paused',offline:'Login or plan','not running':'No heartbeat'};
 const LV={ok:'ok',amber:'warnp',red:'bad'};
 const job=f=>`<div class="job"><div class="jh">${prLink(f.repo,f.pr)}<span class="lva">${f.stuck?pill('bad',`${dur(f.age)} · stuck?`):dur(f.age)}</span></div>
  <div class="small ell" title="${esc(f.title)}">${esc(f.title)}</div>

@@ -141,7 +141,7 @@ while true; do
     # cap, so without this it would fall through and spin-abort every PR.
     if auth_offline_active; then
         # Container recipe, not the host-side CODEX_HOME one line 64 prints:
-        log "[review-loop] codex auth invalid — worker OFFLINE until re-login (docker compose exec reviewer-${WORKER_ID} runuser -u $CODEX_REVIEWER_USER -- env HOME=/home/$CODEX_REVIEWER_USER CODEX_HOME=$CODEX_HOME codex login --device-auth); skipping tick"
+        log "[review-loop] codex login unusable (auth or plan) — worker OFFLINE until re-login (docker compose exec reviewer-${WORKER_ID} runuser -u $CODEX_REVIEWER_USER -- env HOME=/home/$CODEX_REVIEWER_USER CODEX_HOME=$CODEX_HOME codex login --device-auth); skipping tick"
         sleep "$POLL_SECS"; continue
     fi
     rm -f "$(auth_offline_file)"  # absent or re-logged (newer auth.json); resume claiming

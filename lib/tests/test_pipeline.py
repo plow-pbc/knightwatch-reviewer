@@ -2379,56 +2379,39 @@ class TestRunPipeline(unittest.TestCase):
         self.assertFalse((self.run_dir / "_codex_rate_limit.txt").exists())
 
     @patch("pipeline.subprocess.Popen")
-    def test_codex_auth_fatal_writes_sentinel(self, mock_popen):
-        """A fatal codex auth error (invalidated/reused refresh token) on
-        stderr writes _codex_auth_fatal.txt so review-one-pr.sh takes the
-        worker OFFLINE until re-login, instead of spin-aborting every PR.
-        Originating incident: 2026-05-30 — a reviewer sharing one ChatGPT
-        login rotated the refresh token out from under itself and 401'd on
-        every PR, posting 'review aborted' comments instead of going offline."""
-        mock_popen.side_effect = _make_codex_stub(
-            plan={"intent": (1, "")},
-            before_write=_inject_intent_stream("err", _codex_auth_fatal_line()),
+    def test_codex_auth_fatal_classification(self, mock_popen):
+        """Account-level failures only the operator can fix write
+        _codex_auth_fatal.txt, so review-one-pr.sh takes the worker OFFLINE
+        until re-login instead of spin-aborting every PR (2026-05-30: a shared
+        login's rotated refresh token 401'd every PR; 2026-12-27: worker 4's
+        plan lacked the pinned model and aborted 21 reviews). Codex streams
+        tool output to stderr too, so a PR must not be able to spoof it: the
+        codes are first-party tokens, and the plan error counts only as codex's
+        terminal line of a codex that exited on its own (a watchdog kill can
+        leave tool output there)."""
+        model = ("ERROR: The 'gpt-6.3-astra' model is not supported when using "
+                 "Codex with a ChatGPT account.\n")
+        failed = (1, "")
+        cases = (
+            ("refresh_token_reused", _codex_auth_fatal_line(), True, failed),
+            ("token_invalidated", "ERROR: Your authentication token has been "
+             "invalidated (token_invalidated). Please try signing in again.\n", True, failed),
+            ("plan lacks model", model, True, failed),
+            ("reflected plan error", model + "ERROR: something else\n", False, failed),
+            ("killed on plan error", model, False, "TIMEOUT"),
+            ("bare sign-in phrase", "tool output: please remember to sign in again later\n", False, failed),
         )
-        rc = self._run()
-        self.assertNotEqual(rc, 0)
-        self.assertTrue((self.run_dir / "_codex_auth_fatal.txt").exists())
-        # An auth failure is NOT a usage cap — don't write the quota sentinel.
-        self.assertFalse((self.run_dir / "_codex_quota.txt").exists())
-
-    @patch("pipeline.subprocess.Popen")
-    def test_codex_auth_fatal_matches_token_invalidated_form(self, mock_popen):
-        """Both observed fatal-auth markers trip detection: refresh_token_reused
-        (above) and token_invalidated here — codex prints either depending on
-        whether the refresh token was reused or the session was revoked."""
-        mock_popen.side_effect = _make_codex_stub(
-            plan={"intent": (1, "")},
-            before_write=_inject_intent_stream(
-                "err",
-                "ERROR: Your authentication token has been invalidated "
-                "(token_invalidated). Please try signing in again.\n",
-            ),
-        )
-        rc = self._run()
-        self.assertNotEqual(rc, 0)
-        self.assertTrue((self.run_dir / "_codex_auth_fatal.txt").exists())
-
-    @patch("pipeline.subprocess.Popen")
-    def test_codex_auth_fatal_ignores_bare_signin_phrase(self, mock_popen):
-        """Codex streams tool/reasoning activity to stderr (err.txt), so the
-        fatal-auth scan must key on the first-party error CODES
-        (refresh_token_reused / token_invalidated), NOT the natural-language
-        "sign in again" instruction — otherwise a PR whose tool output contains
-        that phrase could spoof the sentinel and DoS a reviewer offline."""
-        mock_popen.side_effect = _make_codex_stub(
-            plan={"intent": (1, "")},
-            before_write=_inject_intent_stream(
-                "err", "tool output: please remember to sign in again later\n"
-            ),
-        )
-        rc = self._run()
-        self.assertNotEqual(rc, 0)
-        self.assertFalse((self.run_dir / "_codex_auth_fatal.txt").exists())
+        for label, err, offline, outcome in cases:
+            with self.subTest(label):
+                for f in self.run_dir.glob("_codex_*.txt"):
+                    f.unlink()
+                mock_popen.side_effect = _make_codex_stub(
+                    plan={"intent": outcome},
+                    before_write=_inject_intent_stream("err", err))
+                self.assertNotEqual(self._run(), 0)
+                self.assertEqual((self.run_dir / "_codex_auth_fatal.txt").exists(), offline)
+                # An account failure is not a usage cap.
+                self.assertFalse((self.run_dir / "_codex_quota.txt").exists())
 
     @patch("pipeline.subprocess.Popen")
     def test_codex_auth_fatal_no_sentinel_on_unrelated_failure(self, mock_popen):
