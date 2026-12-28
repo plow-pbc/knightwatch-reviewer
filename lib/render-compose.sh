@@ -257,6 +257,7 @@ x-reviewer: &reviewer
 # Shared reviewer env; per-service blocks merge this and add WORKER_ID.
 x-reviewer-env: &reviewer-env
   STATE_DIR: /shared              # per-PR lock + runs/ (SHARED across containers)
+  RUNS_RETENTION: enforce         # daily runs/ retention deletes (lib/prune-runs.sh); unset = dry-run report only
   REPOS_DIR: /local/repos         # per-container
   WORKDIRS_DIR: /local/workdirs   # per-container
   LOCAL_STATE_DIR: /local/state   # canonical clone/fetch lock + ephemeral KID query copies + the author-trust enumeration cache (per-container for dispatch isolation — every acting gate re-checks live, so this is not an authorization boundary; quota-pause + fatal-auth offline live in shared STATE_DIR/pool/<WORKER_ID>/, just-test semaphore in shared STATE_DIR)
