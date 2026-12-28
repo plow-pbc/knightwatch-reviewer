@@ -1822,7 +1822,7 @@ if [ "$PIPELINE_EXIT" -ne 0 ] || [ ! -s "$AGG_OUT" ]; then
         # an operator re-login — auto-clears it. A cheap stat, no reset timer.
         # Marker first so pool_status in the body reflects this account.
         mark_auth_offline
-        EYES_ABORT_BODY="⏸ knightwatch offline — codex auth for reviewer account ${WORKER_ID} is invalid (token reused/revoked, not a usage cap). This PR stays queued; any active account picks it up on an upcoming tick. This account resumes automatically once the operator re-authenticates it. Pool: $(pool_status)"
+        EYES_ABORT_BODY="⏸ knightwatch offline — codex auth for reviewer account ${WORKER_ID} can't run reviews (token reused/revoked, or its plan lacks the review model; not a usage cap). This PR stays queued; any active account picks it up on an upcoming tick. This account resumes automatically once the operator re-authenticates it. Pool: $(pool_status)"
         log "$PR_ID: codex auth invalid — worker OFFLINE until re-login (auth-offline marker @ mtime=$(head -n1 "$(auth_offline_file)" 2>/dev/null))"
     fi
     exit 1

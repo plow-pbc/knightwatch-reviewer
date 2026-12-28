@@ -2414,6 +2414,25 @@ class TestRunPipeline(unittest.TestCase):
         self.assertTrue((self.run_dir / "_codex_auth_fatal.txt").exists())
 
     @patch("pipeline.subprocess.Popen")
+    def test_codex_model_unsupported_for_plan_takes_worker_offline(self, mock_popen):
+        """An account whose ChatGPT plan can't run the pinned model fails every
+        call the same way; only the operator can fix it, so it goes offline like
+        fatal auth (2026-12-27: worker 4 aborted 21 reviews in a row on it)."""
+        line = ("ERROR: The 'gpt-6.3-astra' model is not supported when using "
+                "Codex with a ChatGPT account.\n")
+        # Only codex's terminal line counts: the same text earlier in the
+        # stream may be PR content reflected through tool output.
+        for err, offline in ((line, True), (line + "ERROR: something else\n", False)):
+            with self.subTest(offline=offline):
+                for f in self.run_dir.glob("_codex_*.txt"):
+                    f.unlink()
+                mock_popen.side_effect = _make_codex_stub(
+                    plan={"intent": (1, "")},
+                    before_write=_inject_intent_stream("err", err))
+                self.assertNotEqual(self._run(), 0)
+                self.assertEqual((self.run_dir / "_codex_auth_fatal.txt").exists(), offline)
+
+    @patch("pipeline.subprocess.Popen")
     def test_codex_auth_fatal_ignores_bare_signin_phrase(self, mock_popen):
         """Codex streams tool/reasoning activity to stderr (err.txt), so the
         fatal-auth scan must key on the first-party error CODES
