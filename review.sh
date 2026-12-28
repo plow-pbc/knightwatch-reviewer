@@ -834,7 +834,9 @@ if queue_needs_refresh "$STATE_DIR" "$ENUMERATE_SECS" "$NOW_EPOCH" \
     release_enumerator_lock
     # After the election lock, so a long prune stalls only this container.
     retention=$(run_daily_retention "$STATE_DIR" "${RUNS_RETENTION:-dry-run}")
-    [ -z "$retention" ] || log "$retention"
+    # Container stream only: the keep-list names private open PRs, and the
+    # shared orchestrator log is world-readable.
+    [ -z "$retention" ] || LOG_FILE= log "$retention"
 fi
 # Never claim from a stale queue — another container's refresh is still running
 # (we lost the election) or ours failed. See consume_queue for why.
