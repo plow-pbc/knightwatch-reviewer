@@ -106,9 +106,8 @@ runuser -u "$CODEX_REVIEWER_USER" -- \
 
 # An UNPROVISIONED account (compose bind-mounts a codex-account-N dir that was
 # never logged in — docker silently auto-creates it empty) has no auth.json.
-# That state can't reach the offline path: _CODEX_AUTH_FATAL_RE (lib/pipeline.py)
-# is pinned to refresh_token_reused|token_invalidated and excludes the "sign in"
-# phrasing a logged-out codex emits, so no marker is written, the loop keeps
+# That state can't reach the offline path: the fatal-auth matches in lib/pipeline.py
+# exclude the "sign in" phrasing a logged-out codex emits, so no marker is written, the loop keeps
 # claiming, and the account spin-aborts every PR it steals from a healthy
 # sibling. Fail loud at startup instead — the container restart-loops visibly.
 [ -s "$(codex_auth_json)" ] || {
