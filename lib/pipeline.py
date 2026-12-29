@@ -178,7 +178,7 @@ _CODEX_QUOTA_RE = re.compile(
 # carry that phrase and spoof the sentinel to DoS a reviewer offline. The codes
 # are structured first-party tokens a PR can't plausibly reflect.
 _CODEX_AUTH_FATAL_RE = re.compile(
-    r"refresh_token_reused|token_invalidated",
+    r"refresh_token_reused|token_invalidated|token_revoked",
     re.IGNORECASE,
 )
 # Codex's terminal line when the account's ChatGPT plan can't run the pinned

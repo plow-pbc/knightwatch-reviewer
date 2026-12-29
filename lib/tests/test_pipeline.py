@@ -2396,6 +2396,9 @@ class TestRunPipeline(unittest.TestCase):
             ("refresh_token_reused", _codex_auth_fatal_line(), True, failed),
             ("token_invalidated", "ERROR: Your authentication token has been "
              "invalidated (token_invalidated). Please try signing in again.\n", True, failed),
+            ("token_revoked", "auth error: 401, auth error code: token_revoked\n"
+             "ERROR: Your access token could not be refreshed because your refresh "
+             "token was revoked. Please log out and sign in again.\n", True, failed),
             ("plan lacks model", model, True, failed),
             ("reflected plan error", model + "ERROR: something else\n", False, failed),
             ("killed on plan error", model, False, "TIMEOUT"),
