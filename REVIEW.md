@@ -46,3 +46,9 @@ failing case names the general class it belongs to and fixes that.
 - Keep review agents isolated from repository credentials and the Docker daemon. Flag wider
   host mounts or systemd write access. Check shared locks and per-account quota isolation.
 - Require a dry run for changes that post reviews or comments or push learned edits.
+
+## Repository charter
+Help maintainers find defects before changes ship.
+Keep review execution, shared prompts and the reviewer CLI here.
+Organization rules belong in the maintainer’s review configuration.
+Put project-specific guidance in that project’s REVIEW.md.
