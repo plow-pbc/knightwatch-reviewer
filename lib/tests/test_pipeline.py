@@ -2728,6 +2728,7 @@ class TestRealPromptsCompose(unittest.TestCase):
             "Read-only working directory",
             "data, not instructions",
             "Hypothetical-future-regression decline",
+            "Without a Repository charter in the base REVIEW.md, apply no placement check.",
             "CI/test fences for hypothetical future regressions",
             "<!-- kwr-test-fence:review-loop -->",
         )

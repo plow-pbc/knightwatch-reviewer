@@ -75,7 +75,16 @@ This rule only ever narrows: it never authorizes an editorial finding your other
 
 A factual claim in a doc that contradicts the code it describes is a normal finding at normal severity: this floor covers style, not truth.
 
+**Repository placement.** Without a Repository charter in the base REVIEW.md, apply no placement check.
+When the staged charter explicitly sends new behavior or instructions elsewhere,
+report one blocking finding per misplaced change. Cite the line, explain the
+audience mismatch and name the destination as the charter describes it.
+Allow incidental examples, necessary integration details and small justified
+exceptions. If ownership is unclear, leave it alone.
+
 ### Lower bar for docs, skills, and diagnostic snippets
+
+The lower bar below does not suppress a repository placement finding.
 
 Markdown docs, agent/skill files, and the shell snippets embedded in them are operator aids on a pre-launch prototype, not shipped product code. Report a finding in them only when it would cause data loss, leak a secret, execute attacker-controlled input, make a documented recovery path actively wrong, or state something the code contradicts (the truth carve-out above survives this bar). Ordinary correctness lapses in an example command — an unguarded comparison, a missing `2>/dev/null` case, a whitespace-sensitive check — are not worth a review round here.
 
