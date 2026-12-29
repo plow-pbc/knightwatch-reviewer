@@ -2731,6 +2731,7 @@ class TestRealPromptsCompose(unittest.TestCase):
             "Without a Repository charter in the base REVIEW.md, apply no placement check.",
             "CI/test fences for hypothetical future regressions",
             "<!-- kwr-test-fence:review-loop -->",
+            "This repository's visibility is private. When it is public, describe a bypass or weakness by its class and `file:line` only",
         )
         for kind, agent in (
             ("specialist", "security"),

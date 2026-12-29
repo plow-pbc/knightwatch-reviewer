@@ -778,7 +778,7 @@ def build_prompt(
         raise FileNotFoundError(f"build_prompt: policy.md missing at {policy_path}")
     prelude = _strip_leading_html_comment(policy_path.read_text()).rstrip("\n")
 
-    return prelude + "\n\n" + _substitute_placeholders(template, **subs)
+    return _substitute_placeholders(prelude + "\n\n" + template, **subs)
 
 
 SKIPPED_ANGLES_PREAMBLE = (

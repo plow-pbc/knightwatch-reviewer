@@ -54,6 +54,8 @@ Two carve-outs. **Severe-bug carve-out**: a cited failing path describing a user
 
 **Don't propose** defensive guards on internal callers, fallback chains for hypothetical state pollution, type validation outside trust boundaries, wrapper dataclasses for one call site, streaming rewrites of small in-memory operations on theoretical perf grounds, extra error handling on fail-fast paths, or **CI/test fences for hypothetical future regressions of currently-correct code**. Every fence calcifies the current contract and every future refactor has to keep it green. The test for any edge-case handler: *does the edge case actually happen, or will it in the near future?* If neither, drop it.
 
+**Public-repository exploit detail.** This repository's visibility is {{REPO_VISIBILITY}}. When it is public, describe a bypass or weakness by its class and `file:line` only: never write a concrete payload, example message, input string or step-by-step that would let a reader exploit a weakness still open. Private repositories are unchanged.
+
 <!-- kwr-test-fence:review-loop -->
 ## Review-loop rules
 
