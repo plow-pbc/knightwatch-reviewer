@@ -77,7 +77,7 @@ pub struct Facts {
     pub has_pr: bool,
 }
 
-/// `step`'s prompt: the policy, then the step's template with its
+/// `step`'s prompt: the policy, then the step's template, with their
 /// placeholders filled. An unknown step, or a placeholder nothing fills, is
 /// an error.
 pub fn assemble(step: &str, facts: &Facts) -> Result<String, String> {
@@ -126,12 +126,13 @@ pub fn assemble(step: &str, facts: &Facts) -> Result<String, String> {
             "the {step} prompt has placeholders knightwatch can't fill: {unfilled:?}"
         ));
     }
-    // One replace per key, in this order, as the fleet does.
-    let body = subs
-        .iter()
-        .fold(template, |t, (k, v)| t.replace(&format!("{{{{{k}}}}}"), v));
     let policy = strip_leading_comment(file("policy.md").unwrap()).trim_end_matches('\n');
-    Ok(format!("{policy}\n\n{body}"))
+    // One replace per key, in this order, as the fleet does.
+    Ok(subs
+        .iter()
+        .fold(format!("{policy}\n\n{template}"), |t, (k, v)| {
+            t.replace(&format!("{{{{{k}}}}}"), v)
+        }))
 }
 
 /// The keys of `{{KEY}}` placeholders in `text`.
