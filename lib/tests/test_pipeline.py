@@ -2401,6 +2401,7 @@ class TestRunPipeline(unittest.TestCase):
              "token was revoked. Please log out and sign in again.\n", True, failed),
             ("plan lacks model", model, True, failed),
             ("reflected plan error", model + "ERROR: something else\n", False, failed),
+            ("reflected revoked code", "tool output: token_revoked\nERROR: something else\n", False, failed),
             ("killed on plan error", model, False, "TIMEOUT"),
             ("bare sign-in phrase", "tool output: please remember to sign in again later\n", False, failed),
         )

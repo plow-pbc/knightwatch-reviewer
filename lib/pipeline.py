@@ -178,13 +178,17 @@ _CODEX_QUOTA_RE = re.compile(
 # carry that phrase and spoof the sentinel to DoS a reviewer offline. The codes
 # are structured first-party tokens a PR can't plausibly reflect.
 _CODEX_AUTH_FATAL_RE = re.compile(
-    r"refresh_token_reused|token_invalidated|token_revoked",
+    r"refresh_token_reused|token_invalidated",
     re.IGNORECASE,
 )
-# Codex's terminal line when the account's ChatGPT plan can't run the pinned
-# model. Like fatal auth, only the operator can fix it (plan or re-login).
-_CODEX_PLAN_MODEL_RE = re.compile(
+# Codex's terminal line when its ChatGPT plan can't run the pinned model or its
+# refresh token was revoked. Like fatal auth, only the operator can fix it (plan
+# or re-login). Matched as the whole terminal line, since a bare code such as
+# token_revoked can appear in PR content codex echoes to stderr.
+_CODEX_ACCOUNT_FATAL_LINE_RE = re.compile(
     r"ERROR: The '[^']+' model is not supported when using Codex with a ChatGPT account\."
+    r"|ERROR: Your access token could not be refreshed because your refresh token "
+    r"was revoked\. Please log out and sign in again\."
 )
 # Codex prints this when it exhausts its OWN retries against a transient
 # server-side rate limit (HTTP 429) — distinct from a usage cap (which names a
@@ -634,7 +638,7 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
             sentinel = agent.parent.parent / "_codex_quota.txt"
             sentinel.write_text(m.group(1).strip() + "\n")
         elif _CODEX_AUTH_FATAL_RE.search(err_text) or (
-                kill_reason is None and _CODEX_PLAN_MODEL_RE.fullmatch(terminal_err)):
+                kill_reason is None and _CODEX_ACCOUNT_FATAL_LINE_RE.fullmatch(terminal_err)):
             # Fatal auth (not a usage cap): the worker can't recover on its own,
             # so review-one-pr.sh takes it OFFLINE until an operator re-login
             # rather than spin-aborting + commenting on every PR.
