@@ -782,7 +782,7 @@ skipped_angles_stay_skipped() {
     python3 -c "import sys
 sys.path.insert(0, sys.argv[1] + '/..')
 from lib.pipeline import _active_specialists
-sys.exit(bool(set(open(sys.argv[2]).read().split()) & set(_active_specialists(int(sys.argv[3]))[0])))" \
+sys.exit(not set(open(sys.argv[2]).read().split()).isdisjoint(_active_specialists(int(sys.argv[3]))[0]))" \
         "$(dirname "${BASH_SOURCE[0]}")" "$1/_skipped_angles.txt" "$2"
 }
 
