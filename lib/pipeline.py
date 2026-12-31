@@ -264,13 +264,15 @@ _codex_slots = threading.BoundedSemaphore(CODEX_MAX_CONCURRENCY)
 # A head that moves during the specialists aborts the run before its critics and aggregator
 # (review-one-pr.sh), unless the PR's previous run ended that way: the second in a row finishes.
 HEAD_MOVED_RC, LATE_ABORT_MARK = 75, "late-head-abort"
-_head_lock, _head = threading.Lock(), {}
+_head_lock, _head = threading.Lock(), dict(at=0.0, sha="", want="")
 
 
 def _current_head() -> str:
+    # Through gh-retry.sh's gh(), so the read honors the fleet-wide rate-limit pause and tally.
+    cmd = '. "$1/gh-retry.sh"; gh pr view "$2" --json headRefOid --jq .headRefOid'
     try:
-        return subprocess.run(["gh", "pr", "view", os.environ["PR_NUM"], "--repo", os.environ["REPO"], "--json",
-                               "headRefOid", "--jq", ".headRefOid"], capture_output=True, text=True, timeout=30).stdout.strip()
+        return subprocess.run(["bash", "-c", cmd, "_", str(Path(__file__).resolve().parent), os.environ["PR_URL"]],
+                              capture_output=True, text=True, timeout=60).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""  # fail open, like the pre-spend gate
 
@@ -1268,7 +1270,7 @@ def run_pipeline(
         return _abort(f"{pr_id}: intent inference failed (exit={intent_rc}) — aborting")
     if _head_moved():
         (run / LATE_ABORT_MARK).touch()
-        log(f"{pr_id}: LATE_HEAD_ABORT head moved to {_head['sha'][:7]} before critics/aggregator — aborting")
+        log(f"{pr_id}: LATE_HEAD_ABORT head moved to {_head['sha'][:7]} before the final review — aborting")
         return HEAD_MOVED_RC
 
     timed_out: list[str] = []
