@@ -126,7 +126,7 @@ panel('overview',T,['snapshot'],T=>`<a href="#fleet"><b>${T.inflight}</b> runnin
  const n=D.accounts.filter(a=>a.status===s).length;return n?`<a href="#fleet"><b>${n}</b> ${l}</a>`:''}).join(''));
 $('running-count').textContent=D.inflight==null?'· —':`· ${D.inflight.length} running`;
 $('waiting-count').textContent=D.queue==null?'· —':`· ${D.queue.specs.length}`;
-panel('stats',T,['snapshot'],T=>`<span><b>${T.reviews7}</b> review runs · 7d</span><span><b>${T.late7}</b> stale runs stopped before final review · 7d</span><span><b>${T.incr7}</b> incremental despite skipped angles · 7d</span><span><b>${dur(T.total50)}</b> median review</span><span><b>${T.repos30}</b> repos · 30d</span>`);
+panel('stats',T,['snapshot'],T=>`<span><b>${T.reviews7}</b> review runs · 7d</span><span><b>${T.late7}</b> stale runs stopped before final review · 7d</span><span><b>${T.incr7}</b> incremental runs after specialist skips · 7d</span><span><b>${dur(T.total50)}</b> median review</span><span><b>${T.repos30}</b> repos · 30d</span>`);
 // anatomy timeline
 const GROUPS=[['Setup','setup',[['intent','Infers the intended outcome.'],['dead-code-search','Finds orphaned code.'],['momentum','Reads review history.'],['test-gate','Waits for test results.']]],
  ['Specialists','spec',[['security'],['data-integrity'],['architecture-refined'],['contract-drift'],['tests'],['shape'],['consumers','Starts after the size screen.'],['copy']]],
