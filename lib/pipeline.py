@@ -557,6 +557,8 @@ def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
     # only the direct child and leaves tool processes orphaned to PID 1
     # with reviewer credentials (sandbox disabled by `pr-reviewer.service`).
     with _codex_slots:
+        if name.startswith("critic-") and _head_moved():  # checked after the slot wait, not before it
+            return HEAD_MOVED_RC
         for attempt in (1, 2):
             if attempt == 2:
                 # Archive attempt-1 artifacts + drop any half-written output.md so the
@@ -944,8 +946,6 @@ def run_specialist(
         _stage_scratch(scratch_path, layered.encode())
         return 0
 
-    if _head_moved():
-        return HEAD_MOVED_RC
     crit_prompt = build_prompt(
         kind="critic", agent=f"critic-{specialist}", prompts_dir=prompts_dir,
         pr_id=pr_id, pr_title=pr_title, pr_url=pr_url, pr_author=pr_author,
