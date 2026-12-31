@@ -272,7 +272,7 @@ def _current_head() -> str:
     cmd = '. "$1/gh-retry.sh"; gh pr view "$2" --json headRefOid --jq .headRefOid'
     try:
         return subprocess.run(["bash", "-c", cmd, "_", str(Path(__file__).resolve().parent), os.environ["PR_URL"]],
-                              capture_output=True, text=True, timeout=60).stdout.strip()
+                              stdout=subprocess.PIPE, text=True, timeout=60).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""  # fail open, like the pre-spend gate
 
