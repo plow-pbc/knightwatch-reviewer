@@ -654,6 +654,10 @@ roster=$(bakeoff_roster_for_run "$_sanr_dir")
 rm -f "$_sanr_dir/_skipped_angles.txt"
 [ "$(bakeoff_roster_for_run "$_sanr_dir")" = "security,data-integrity,architecture-refined,contract-drift,tests,shape,consumers,copy,aggregator" ] \
     || { echo "FAIL: roster with every angle run — got: $(bakeoff_roster_for_run "$_sanr_dir")"; exit 1; }
+echo "  skipped_angles_stay_skipped: incremental only while every prior skip stays under its floor..."
+printf 'consumers\n' > "$_sanr_dir/_skipped_angles.txt"   # consumers' floor: 200 changed lines
+skipped_angles_stay_skipped "$_sanr_dir" 150 || { echo "FAIL: consumers still under its floor must allow the increment"; exit 1; }
+! skipped_angles_stay_skipped "$_sanr_dir" 250 || { echo "FAIL: consumers crossing its floor must force the full review"; exit 1; }
 rm -rf "$_sanr_dir"
 
 # ===== review_is_approval (coverage-loss + failing-test refusals) =====

@@ -1699,15 +1699,16 @@ if ! grep -qF "$LOC_LINE12" "$IN12/reeval-status.md"; then
 fi
 
 # ===== Scenario 12b: when a prior round does not narrow the next one to its increment =====
-# A prior round that timed out security or skipped it under its floor never had
-# security read its commits; one that diffed against another base branch saw
-# commits that are new against this one, and if the head has not moved since,
-# the retarget alone must still earn a review. Each takes the full PR diff;
-# the same-base row proves the clean incremental is otherwise taken. Rows:
-# prior head (old|new):prior base:sentinel:want. The gh stub's PR targets main.
-for row in "old:main:_wave_b_timeouts.txt:full" "old:main:_skipped_angles.txt:full" \
-           "old:main::narrow" "old:dev::full" "new:dev::full"; do
-    IFS=: read -r prior_head prior_base sentinel want <<<"$row"
+# A prior round that timed out an angle never had it read its commits, and one
+# that skipped an angle the PR has since grown past (shape: floor 0) didn't
+# either; an angle still under its floor (security: 20, this PR is smaller)
+# stays skipped, so the increment hides nothing. One that diffed against another
+# base branch saw commits that are new against this one, and if the head has not
+# moved since, the retarget alone must still earn a review. Rows: prior head
+# (old|new):prior base:sentinel:angle:want. The gh stub's PR targets main.
+for row in "old:main:_wave_b_timeouts.txt:security:full" "old:main:_skipped_angles.txt:shape:full" \
+           "old:main:_skipped_angles.txt:security:narrow" "old:main:::narrow" "old:dev:::full" "new:dev:::full"; do
+    IFS=: read -r prior_head prior_base sentinel angle want <<<"$row"
     prior_sha=$OLD_PR_SHA; [ "$prior_head" = new ] && prior_sha=$NEW_PR_SHA
     echo "  scenario: prior round at $prior_head head, base '$prior_base'${sentinel:+, $sentinel} → $want diff..."
     STATE12B="$TMPDIR/state-12b-${row//[:.]/-}"
@@ -1717,7 +1718,7 @@ for row in "old:main:_wave_b_timeouts.txt:full" "old:main:_skipped_angles.txt:fu
     cp -r "$STATE12/runs/$SEED12_ID/." "$STATE12B/runs/$SEED12_ID/"
     jq --arg b "$prior_base" --arg s "$prior_sha" '.base_ref = $b | .reviewed_sha = $s' \
         "$STATE12/runs/$SEED12_ID/meta.json" > "$STATE12B/runs/$SEED12_ID/meta.json"
-    [ -n "$sentinel" ] && echo "security" > "$STATE12B/runs/$SEED12_ID/$sentinel"
+    [ -n "$sentinel" ] && echo "$angle" > "$STATE12B/runs/$SEED12_ID/$sentinel"
     GH_STUB_TRUSTED_USERS="someuser" run_worker_in_state "$STATE12B" \
         "test-org/probe-repo" "1" "$NEW_PR_SHA" "feat/test" "Prior round" "false" "someuser" || true
     RUN12B=$(find "$STATE12B/runs" -maxdepth 1 -type d -name 'test-org_probe-repo__1__*' ! -name "$SEED12_ID" | head -1)
@@ -1728,6 +1729,8 @@ for row in "old:main:_wave_b_timeouts.txt:full" "old:main:_skipped_angles.txt:fu
         [ -f "$RUN12B/run.log" ] && { echo "--- run.log ---"; tail -n 30 "$RUN12B/run.log"; }
         exit 1
     fi
+    [ "$sentinel:$want" != "_skipped_angles.txt:narrow" ] || grep -q SKIPPED_ANGLE_INCREMENTAL "$RUN12B/run.log" \
+        || { echo "FAIL: scenario 12b ($row) — no SKIPPED_ANGLE_INCREMENTAL marker"; exit 1; }
 done
 
 # ===== Scenario 17: `just test` in its own clone, overlapped with the LLM stages =====
