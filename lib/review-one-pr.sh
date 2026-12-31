@@ -1733,7 +1733,7 @@ fi
 # critic, no splitter. Aggregator output written to a deterministic path
 # we read after.
 PIPELINE_START_TS=$(date +%s)
-LAST_RUN_DIR=$(find "$STATE_DIR/runs" -maxdepth 1 -type d -name "${REPO_SLUG_FOR_RUN}__${PR_NUM}__*" ! -path "$RUN_DIR" | sort | tail -n 1)
+LAST_RUN_DIR=$(find "$STATE_DIR/runs" -maxdepth 1 -type d -name "${REPO_SLUG_FOR_RUN}__${PR_NUM}__*" ! -name "$RUN_ID" | sort | tail -n 1)
 HEAD_CHECK_SHA="$REVIEWED_SHA" LAST_RUN_DIR="$LAST_RUN_DIR" REPO="$REPO" PR_NUM="$PR_NUM" \
 PR_ID="$PR_ID" \
 PR_TITLE="$PR_TITLE" \
