@@ -1854,6 +1854,18 @@ class TestRunPipeline(unittest.TestCase):
             self.assertEqual(t["rc"], 0, name)
 
     @patch("pipeline.subprocess.Popen")
+    def test_head_moved_during_specialists_aborts_unless_the_last_run_did(self, mock_popen):
+        mock_popen.side_effect = _make_codex_stub()
+        last, agg = Path(self.tmp.name), self.run_dir / "agents" / "aggregator" / "output.md"
+        with patch.dict(os.environ, {"HEAD_CHECK_SHA": "a", "LAST_RUN_DIR": str(last)}), \
+                patch("pipeline._current_head", return_value="b") as head:
+            self.assertEqual(self._run(), pipeline.HEAD_MOVED_RC)
+            self.assertEqual(head.call_count, 1)  # one gh read across the parallel critics
+            self.assertFalse(agg.exists() or list((self.run_dir / "agents").glob("critic-*/output.md")))
+            (self.run_dir / pipeline.LATE_ABORT_MARK).rename(last / pipeline.LATE_ABORT_MARK)
+            self.assertEqual((self._run(), head.call_count, agg.exists()), (0, 1, True))
+
+    @patch("pipeline.subprocess.Popen")
     def test_one_angle_failure_aborts_pipeline(self, mock_popen):
         mock_popen.side_effect = _make_codex_stub({
             "intent": (0, "Inferred intent: stub.\n"),

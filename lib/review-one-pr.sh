@@ -1733,6 +1733,8 @@ fi
 # critic, no splitter. Aggregator output written to a deterministic path
 # we read after.
 PIPELINE_START_TS=$(date +%s)
+LAST_RUN_DIR=$(find "$STATE_DIR/runs" -maxdepth 1 -type d -name "${REPO_SLUG_FOR_RUN}__${PR_NUM}__*" ! -name "$RUN_ID" | sort | tail -n 1)
+HEAD_CHECK_SHA="$REVIEWED_SHA" LAST_RUN_DIR="$LAST_RUN_DIR" \
 PR_ID="$PR_ID" \
 PR_TITLE="$PR_TITLE" \
 PR_URL="$PR_URL" \
@@ -1757,6 +1759,8 @@ python3 "$_LIB_DIR/quota_throttle.py" record \
     --out "$(usage_snapshot_file)" 2>/dev/null \
     || log "$PR_ID: no codex usage snapshot found — throttle idle this round"
 AGG_OUT="$RUN_DIR/agents/aggregator/output.md"
+# pipeline.py HEAD_MOVED_RC; the failure block below still handles account sentinels, then aborts.
+[ "$PIPELINE_EXIT" -eq 75 ] && EYES_ABORT_BODY="⏭ review superseded — head moved from \`${REVIEWED_SHA:0:7}\` during the specialists; aborted before the final review. The next eligible run reviews the new head."
 
 # Aggregator output is what gets posted to GitHub — abort on any pipeline
 # error even if a partial output happens to be non-empty, so a truncated
