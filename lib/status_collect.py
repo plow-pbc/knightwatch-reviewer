@@ -109,6 +109,7 @@ def run_record(path, t, locks):
             "total": (meta.get("timings") or {}).get("total"),
             "span": {k: [round(v["start"] - t0), round(v["end"] - t0)] for k, v in nodes.items()},
             "skipped": skipped,
+            "late_abort": (path / "late-head-abort").exists(),  # pipeline.LATE_ABORT_MARK
             # [slug, missing|excluded, reason] per sibling it could not search; None when the run kept no file.
             "unsearched": [w[:3] for w in map(str.split, roots.read_text().splitlines())
                            if len(w) >= 2 and w[1] in ("missing", "excluded")] if roots.exists() else None}

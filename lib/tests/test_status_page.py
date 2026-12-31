@@ -64,6 +64,7 @@ class TestCollect(unittest.TestCase):
         _w(runs / run_name("o/r", 11, NOW - 60) / "meta.json", {"repo": "o/r", "pr_num": 11})
         _w(runs / run_name("o/r", 11, NOW - 60) / "timings.json", "{corrupt")             # corrupt timings
         (runs / "not-a-run-dir").mkdir()
+        (runs / run_name("o/r", 11, NOW - 60) / "late-head-abort").touch()
         _w(runs / run_name("o/r", 12, NOW - 60) / "meta.json", {"repo": "o/r", "pr_num": 12, "worker": "3"})  # running: lock held
         _w(self.shared / "locks" / "o_r__12", "")
         self.held = os.open(self.shared / "locks" / "o_r__12", os.O_RDONLY)
@@ -95,6 +96,7 @@ class TestCollect(unittest.TestCase):
         self.assertEqual(runs[7]["span"], {"intent": [0, 14], "security": [14, 136]})
         self.assertEqual(runs[7]["skipped"], ["consumers", "dead-code-search"])  # its only reader skipped
         self.assertEqual(runs[11]["span"], {})
+        self.assertEqual([runs[p]["late_abort"] for p in (7, 11)], [False, True])
 
     def test_running_review_names_its_worker_and_the_image_its_os_and_models(self):
         snap = self.snap()
@@ -150,6 +152,10 @@ def src(runs, **over):
 
 
 class TestBuild(unittest.TestCase):
+    def test_late_head_aborts_count_over_seven_days(self):
+        runs = [run(1, 3600) | {"late_abort": True}, run(2, 8 * 86400) | {"late_abort": True}, run(3, 60)]
+        self.assertEqual(status_page.build(src(runs), {}, NOW)["tiles"]["late7"], 1)
+
     def test_inflight_preserves_skipped_stages_for_progress(self):
         running = run(1, 300, finished=False, live=True)
         running["skipped"] = ["consumers", "security"]

@@ -261,6 +261,26 @@ _IN_BAND_REFUSAL_RE = re.compile(r"\bI can[’']t\b")
 CODEX_MAX_CONCURRENCY = 4
 _codex_slots = threading.BoundedSemaphore(CODEX_MAX_CONCURRENCY)
 
+# A head that moves during the specialists aborts the run before its critics and aggregator
+# (review-one-pr.sh), unless the PR's previous run ended that way: the second in a row finishes.
+HEAD_MOVED_RC, LATE_ABORT_MARK = 75, "late-head-abort"
+_head_lock, _head = threading.Lock(), {}
+
+
+def _current_head() -> str:
+    try:
+        return subprocess.run(["gh", "pr", "view", os.environ["PR_NUM"], "--repo", os.environ["REPO"], "--json",
+                               "headRefOid", "--jq", ".headRefOid"], capture_output=True, text=True, timeout=30).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""  # fail open, like the pre-spend gate
+
+
+def _head_moved() -> bool:
+    with _head_lock:  # at most one gh read a minute across the parallel critics
+        if _head["want"] and _head["sha"] in ("", _head["want"]) and time.time() - _head["at"] >= 60:
+            _head.update(at=time.time(), sha=_current_head())
+        return _head["sha"] not in ("", _head["want"])
+
 # How often the test-gate node re-checks for the worker's test-outcome.tsv.
 TEST_GATE_POLL_SEC = 5.0
 # Headroom the gate leaves in front of review.sh's WORKER_DEADLINE_EPOCH, which
@@ -922,6 +942,8 @@ def run_specialist(
         _stage_scratch(scratch_path, layered.encode())
         return 0
 
+    if _head_moved():
+        return HEAD_MOVED_RC
     crit_prompt = build_prompt(
         kind="critic", agent=f"critic-{specialist}", prompts_dir=prompts_dir,
         pr_id=pr_id, pr_title=pr_title, pr_url=pr_url, pr_author=pr_author,
@@ -1123,6 +1145,8 @@ def run_pipeline(
 
     repo = Path(repo_dir)
     run = Path(run_dir)
+    prev = Path(os.environ.get("LAST_RUN_DIR") or run)
+    _head.update(at=0.0, sha="", want="" if (prev / LATE_ABORT_MARK).exists() else os.environ.get("HEAD_CHECK_SHA", ""))
     scratch = repo / ".codex-scratch"
     scratch.mkdir(parents=True, exist_ok=True)
 
@@ -1242,6 +1266,10 @@ def run_pipeline(
     # inside dead_code_node (it stages a marked-failed dead-code.md, returns 0).
     if intent_rc != 0:
         return _abort(f"{pr_id}: intent inference failed (exit={intent_rc}) — aborting")
+    if _head_moved():
+        (run / LATE_ABORT_MARK).touch()
+        log(f"{pr_id}: LATE_HEAD_ABORT head moved to {_head['sha'][:7]} before critics/aggregator — aborting")
+        return HEAD_MOVED_RC
 
     timed_out: list[str] = []
     hard_failures: list[str] = []
