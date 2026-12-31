@@ -270,7 +270,7 @@ def build(src, errors, now):
     tiles = None
     if snap:
         recent = [r for r in runs if now - r["t"] < 7 * DAY]
-        tiles = {"reviews7": len(recent), "late7": sum(bool(r.get("late_abort")) for r in recent), "total50": anatomy["total50"],
+        tiles = {"reviews7": len(recent), "late7": sum(bool(r.get("late_abort")) for r in recent), "incr7": sum(bool(r.get("skip_incr")) for r in recent), "total50": anatomy["total50"],
                  "repos30": len({r["repo"] for r in runs}), "queued": len(queue["specs"]),
                  "inflight": len(inflight) if inflight is not None else None,
                  "working": sum(a["level"] != "red" for a in accounts), "fleet": len(accounts)}

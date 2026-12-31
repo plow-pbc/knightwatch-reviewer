@@ -31,8 +31,7 @@ Commands (URL is https://github.com/OWNER/REPO/pull/N):
       verdict isn't on the PR yet. --force reviews it again. --no-post
       writes nothing to GitHub: comment is null, comment.md is still
       saved. GitHub checks are not read: --guidance is the only way to run
-      tests during review. As hosted's re-reviews and
-      /srosro-update-review, a re-review covers only what changed since
+      tests during review. A re-review covers only what changed since
       the CLI's latest complete review of the PR, with the full diff as
       context; it reviews the full diff when there is no clean delta (a
       rebase, a merge, a new base, the same head again, or the latest

@@ -775,6 +775,17 @@ print(','.join([s for s in SPECIALISTS if s not in sk] + ['screened-' + s for s 
         "$(dirname "${BASH_SOURCE[0]}")"
 }
 
+# skipped_angles_stay_skipped RUN_DIR FULL_LOC — succeeds when no angle RUN_DIR skipped under
+# its floor would run at FULL_LOC, so an increment past that run hides nothing; fails otherwise.
+skipped_angles_stay_skipped() {
+    [ -s "$1/_skipped_angles.txt" ] || return 0
+    python3 -c "import sys
+sys.path.insert(0, sys.argv[1] + '/..')
+from lib.pipeline import _active_specialists
+sys.exit(not set(open(sys.argv[2]).read().split()).isdisjoint(_active_specialists(int(sys.argv[3]))[0]))" \
+        "$(dirname "${BASH_SOURCE[0]}")" "$1/_skipped_angles.txt" "$2"
+}
+
 # prepend_review_header COMMENT_BODY NOTE [NOTE...]
 #
 # Renders the unified deterministic registry as one blockquote line right

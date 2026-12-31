@@ -923,17 +923,20 @@ fi
 # Rebase/force-push or a merge from main would leak merge-from-main content or
 # misframe an off-branch SHA; a retarget makes commits the prior round saw
 # against the old base new against this one; an angle the prior round timed
-# out or skipped under its floor never saw that round's commits, and an
-# increment past them would never show it. Any of these
-# leaves KID_INPUT_DIFF as the full PR diff and lets `prepend_review_header`
+# out never saw that round's commits, and an increment past them would never
+# show it — likewise one it skipped under its floor that clears it now. Any of these
+# (or an empty increment, whose commits cancel out) leaves KID_INPUT_DIFF as the full PR diff and lets `prepend_review_header`
 # emit a `fallback:<sha>` scope disclosure (via REVIEW_SCOPE).
 if [ -n "$KNOWN_SHA" ] && [ "$FORCE_WHOLE_PR" != "true" ]; then
-    if [ ! -s "$PREV_RUN_DIR/_wave_b_timeouts.txt" ] && [ ! -s "$PREV_RUN_DIR/_skipped_angles.txt" ] \
+    if [ ! -s "$PREV_RUN_DIR/_wave_b_timeouts.txt" ] && skipped_angles_stay_skipped "$PREV_RUN_DIR" "$FULL_PR_LOC" \
         && is_clean_incremental_available "$REPO_DIR" "$KNOWN_SHA" \
-        && [ "$(review_base_for_run "$PREV_RUN_DIR")" = "$BASE_REF" ]; then
-        KID_INPUT_DIFF=$(git -C "$REPO_DIR" diff "$KNOWN_SHA..$REVIEWED_SHA")
+        && [ "$(review_base_for_run "$PREV_RUN_DIR")" = "$BASE_REF" ] \
+        && INCREMENT=$(git -C "$REPO_DIR" diff "$KNOWN_SHA..$REVIEWED_SHA") && [ -n "$INCREMENT" ]; then
+        KID_INPUT_DIFF=$INCREMENT
         PR_DIFF_LOC=$(changed_lines "$KNOWN_SHA..$REVIEWED_SHA")
         log "$PR_ID: clean incremental diff since ${KNOWN_SHA:0:7} = ${PR_DIFF_LOC} changed lines (effort scales on this; specialist floors stay on the full PR's ${FULL_PR_LOC})"
+        [ -s "$PREV_RUN_DIR/_skipped_angles.txt" ] && log "$PR_ID: SKIPPED_ANGLE_INCREMENTAL prior skips still under their floors" \
+            && touch "$RUN_DIR/skipped-angle-incremental"
     else
         USED_FALLBACK=true
         log "$PR_ID: clean incremental unavailable for ${KNOWN_SHA:0:7}; using full PR diff"

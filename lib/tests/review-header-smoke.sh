@@ -651,6 +651,9 @@ echo "  bakeoff_roster_for_run: skipped angles become screened-<angle> lanes; ag
 roster=$(bakeoff_roster_for_run "$_sanr_dir")
 [ "$roster" = "data-integrity,architecture-refined,contract-drift,tests,shape,copy,screened-security,screened-consumers,aggregator" ] \
     || { echo "FAIL: roster with skipped angles — got: $roster"; exit 1; }
+echo "  skipped_angles_stay_skipped: incremental only while every prior skip stays under its floor..."
+skipped_angles_stay_skipped "$_sanr_dir" 12 || { echo "FAIL: security (20) and consumers (200) both stay skipped at 12 lines"; exit 1; }
+! skipped_angles_stay_skipped "$_sanr_dir" 150 || { echo "FAIL: security now runs at 150 lines while consumers stays skipped"; exit 1; }
 rm -f "$_sanr_dir/_skipped_angles.txt"
 [ "$(bakeoff_roster_for_run "$_sanr_dir")" = "security,data-integrity,architecture-refined,contract-drift,tests,shape,consumers,copy,aggregator" ] \
     || { echo "FAIL: roster with every angle run — got: $(bakeoff_roster_for_run "$_sanr_dir")"; exit 1; }
