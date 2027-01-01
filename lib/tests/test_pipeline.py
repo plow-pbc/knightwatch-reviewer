@@ -2325,27 +2325,17 @@ class TestRunPipeline(unittest.TestCase):
         so review-one-pr.sh patches the placeholder with the real cause.
         Originating incident: 2026-05-21 ChatGPT/Codex 5h rolling-window
         throttle — ~100 generic 'review aborted' comments piled up across
-        10 PRs before the cause was visible from the PR side."""
-        mock_popen.side_effect = _make_codex_stub(
-            plan={"intent": (1, "")},
-            before_write=_inject_intent_stream("err", _codex_quota_line("6:26 PM")),
-        )
-        rc = self._run()
-        self.assertNotEqual(rc, 0)
-        sentinel = self.run_dir / "_codex_quota.txt"
-        self.assertEqual(sentinel.read_text().strip(), "6:26 PM")
-
-    @patch("pipeline.subprocess.Popen")
-    def test_codex_stderr_keeps_only_its_tail(self, mock_popen):
-        """A long codex transcript still yields the quota reset time, and
-        err.txt keeps only its last ERR_TAIL_BYTES, ending with that line."""
+        10 PRs before the cause was visible from the PR side. A long
+        transcript still yields the reset time, and err.txt keeps only its
+        last ERR_TAIL_BYTES, ending with that line."""
         quota = _codex_quota_line("6:26 PM")
         mock_popen.side_effect = _make_codex_stub(
             plan={"intent": (1, "")},
             before_write=_inject_intent_stream("err", "exec ls\n" * 20000 + quota),
         )
         self.assertNotEqual(self._run(), 0)
-        self.assertEqual((self.run_dir / "_codex_quota.txt").read_text().strip(), "6:26 PM")
+        sentinel = self.run_dir / "_codex_quota.txt"
+        self.assertEqual(sentinel.read_text().strip(), "6:26 PM")
         err = self.run_dir / "agents" / "intent" / "err.txt"
         self.assertEqual(err.stat().st_size, pipeline.ERR_TAIL_BYTES)
         self.assertTrue(err.read_text().endswith(quota))

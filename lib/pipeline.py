@@ -455,20 +455,15 @@ def _terminal_err_line(err_file: Path) -> str:
 ERR_TAIL_BYTES = 65536
 
 
-def _keep_tail(path: Path) -> None:
-    if path.exists() and path.stat().st_size > ERR_TAIL_BYTES:
-        with path.open("rb") as f:
-            f.seek(-ERR_TAIL_BYTES, os.SEEK_END)
-            path.write_bytes(f.read())
-
-
 def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
               effort: str = "high") -> int:
     try:
         return _run_codex(name, repo_dir, prompt, agent_dir, effort)
     finally:
         for err in ("err.txt", "err.attempt1.txt"):
-            _keep_tail(Path(agent_dir) / err)
+            path = Path(agent_dir) / err
+            if path.exists() and path.stat().st_size > ERR_TAIL_BYTES:
+                path.write_bytes(path.read_bytes()[-ERR_TAIL_BYTES:])
 
 
 def _run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
