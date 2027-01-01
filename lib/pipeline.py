@@ -449,8 +449,30 @@ def _terminal_err_line(err_file: Path) -> str:
     return lines[-1] if lines else ""
 
 
+# codex streams its whole tool transcript to stderr (~250KB per agent), and
+# runs/ keeps it for RUNS_KEEP_DAYS. After the scans in _run_codex nothing
+# reads more than the terminal lines, so only the tail is kept.
+ERR_TAIL_BYTES = 65536
+
+
+def _keep_tail(path: Path) -> None:
+    if path.exists() and path.stat().st_size > ERR_TAIL_BYTES:
+        with path.open("rb") as f:
+            f.seek(-ERR_TAIL_BYTES, os.SEEK_END)
+            path.write_bytes(f.read())
+
+
 def run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
               effort: str = "high") -> int:
+    try:
+        return _run_codex(name, repo_dir, prompt, agent_dir, effort)
+    finally:
+        for err in ("err.txt", "err.attempt1.txt"):
+            _keep_tail(Path(agent_dir) / err)
+
+
+def _run_codex(name: str, repo_dir: str, prompt: str, agent_dir: str,
+               effort: str = "high") -> int:
     """Wrap one `codex exec` invocation. Writes prompt.txt/output.md/log.txt
     under agent_dir. Returns codex exit code, 3 for empty output, or 4 for
     probe-contract violation (specialist roles only).
